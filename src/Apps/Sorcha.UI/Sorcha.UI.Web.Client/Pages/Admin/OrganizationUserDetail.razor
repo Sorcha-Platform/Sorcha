@@ -13,6 +13,7 @@
 @inject IOrganizationAdminService OrganizationService
 @inject NavigationManager Navigation
 @inject IInlineFeedback Feedback
+@inject Microsoft.Extensions.Logging.ILogger<OrganizationUserDetail> Logger
 
 <PageTitle>User Detail - Sorcha Platform</PageTitle>
 
@@ -211,7 +212,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to update user: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to update user");
         }
     }
 
@@ -234,7 +235,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to verify email: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to verify email");
         }
     }
 

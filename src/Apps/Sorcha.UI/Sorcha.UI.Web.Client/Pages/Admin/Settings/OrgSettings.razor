@@ -17,6 +17,7 @@
 @inject IOrgCertificateAdminService CertService
 @inject IDialogService DialogService
 @inject IInlineFeedback Feedback
+@inject Microsoft.Extensions.Logging.ILogger<OrgSettings> Logger
 
 <PageTitle>Organization Settings - Sorcha Platform</PageTitle>
 
@@ -451,7 +452,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Error: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to update retention");
         }
         finally
         {

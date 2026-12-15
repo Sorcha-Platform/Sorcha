@@ -114,7 +114,7 @@ public partial class AiDesignerPane : ComponentBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to connect: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to connect to the designer assistant");
         }
     }
 
@@ -431,7 +431,7 @@ public partial class AiDesignerPane : ComponentBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to start directed build: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to start directed build");
             _isProcessing = false;
             StateHasChanged();
         }
@@ -467,7 +467,7 @@ public partial class AiDesignerPane : ComponentBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to send message: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to send message");
             _isProcessing = false;
         }
     }
@@ -485,7 +485,7 @@ public partial class AiDesignerPane : ComponentBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to cancel: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to cancel");
         }
     }
 
@@ -523,7 +523,7 @@ public partial class AiDesignerPane : ComponentBase, IAsyncDisposable
             }
             catch (Exception ex)
             {
-                Feedback.ShowError($"Could not attach {file.Name}: {ex.Message}", autoDismissMs: 0);
+                Feedback.ShowFailure(Logger, ex, $"Could not attach {file.Name}");
             }
         }
 
@@ -655,7 +655,7 @@ public partial class AiDesignerPane : ComponentBase, IAsyncDisposable
             }
             catch (Exception ex)
             {
-                Feedback.ShowError($"Failed to read dropped files: {ex.Message}", autoDismissMs: 0);
+                Feedback.ShowFailure(Logger, ex, "Failed to read dropped files");
             }
             StateHasChanged();
         });

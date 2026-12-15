@@ -15,6 +15,7 @@
 @inject CustomAuthenticationStateProvider AuthStateProvider
 @inject NavigationManager Navigation
 @inject IInlineFeedback Feedback
+@inject Microsoft.Extensions.Logging.ILogger<OrgSwitcher> Logger
 
 @if (_organizations.Count > 1)
 {
@@ -89,7 +90,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Error switching organisation: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to switch organisation");
         }
         finally
         {

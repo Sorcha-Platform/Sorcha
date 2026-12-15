@@ -6,6 +6,7 @@
 @inject IOrganizationAdminService OrganizationService
 @inject IDialogService DialogService
 @inject IInlineFeedback Feedback
+@inject Microsoft.Extensions.Logging.ILogger<UserList> Logger
 
 <MudStack Spacing="4">
     <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center">
@@ -213,7 +214,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to verify email: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to verify email");
         }
     }
 
@@ -290,7 +291,7 @@
             }
             catch (Exception ex)
             {
-                Feedback.ShowError($"Failed to remove user: {ex.Message}", autoDismissMs: 0);
+                Feedback.ShowFailure(Logger, ex, "Failed to remove user");
             }
         }
     }

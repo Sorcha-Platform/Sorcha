@@ -2,6 +2,7 @@
 @using Sorcha.Blueprint.Models
 @using Sorcha.Blueprint.Schemas.Client
 @using Sorcha.UI.Core.Services
+@using Microsoft.Extensions.Logging
 @using Sorcha.UI.Core.Services.Feedback
 @using System.Text.Json
 @using Microsoft.AspNetCore.Components.Forms
@@ -138,6 +139,9 @@
     [Inject]
     private IInlineFeedback Feedback { get; set; } = null!;
 
+    [Inject]
+    private ILogger<InstructionsTab> Logger { get; set; } = null!;
+
     private string _overview = string.Empty;
     private List<string> _staleInstructions = [];
     private readonly InstructionExportService _exportService = new();
@@ -188,9 +192,17 @@
             StateHasChanged();
             Feedback.ShowSuccess("Translations imported successfully");
         }
+        catch (JsonException ex)
+        {
+            // The user's own file is at fault, so say where rather than "try again".
+            Logger.LogWarning(ex, "Translation import rejected: not valid JSON");
+            var where = ex.LineNumber is { } line ? $" (line {line + 1})" : string.Empty;
+            Feedback.ShowError(
+                $"Import failed. The file must be JSON containing only text values{where}.", autoDismissMs: 0);
+        }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Import failed: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Import failed");
         }
     }
 

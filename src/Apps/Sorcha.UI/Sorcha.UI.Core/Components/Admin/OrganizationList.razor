@@ -6,6 +6,7 @@
 @inject IOrganizationAdminService OrganizationService
 @inject IDialogService DialogService
 @inject IInlineFeedback Feedback
+@inject Microsoft.Extensions.Logging.ILogger<OrganizationList> Logger
 
 <MudStack Spacing="4">
     @if (!CompactMode)
@@ -225,7 +226,7 @@
             }
             catch (Exception ex)
             {
-                Feedback.ShowError($"Failed to deactivate: {ex.Message}", autoDismissMs: 0);
+                Feedback.ShowFailure(Logger, ex, "Failed to deactivate the organisation");
             }
         }
     }

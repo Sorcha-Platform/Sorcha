@@ -94,8 +94,7 @@ public partial class DesignerToolbar : ComponentBase, IDisposable
         }
         catch (Exception ex)
         {
-            Logger.LogError(ex, "Failed to save blueprint");
-            Feedback.ShowError($"Error saving blueprint: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to save blueprint");
         }
         finally
         {
@@ -141,8 +140,7 @@ public partial class DesignerToolbar : ComponentBase, IDisposable
         }
         catch (Exception ex)
         {
-            Logger.LogError(ex, "Failed to open Load Blueprint dialog");
-            Feedback.ShowError($"Error opening Load dialog: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to open the Load dialog");
         }
     }
 
