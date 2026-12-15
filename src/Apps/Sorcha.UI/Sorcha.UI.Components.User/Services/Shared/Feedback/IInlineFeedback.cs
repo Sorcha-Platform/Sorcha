@@ -21,6 +21,11 @@ namespace Sorcha.UI.Core.Services.Feedback;
 /// value &lt;= 0 to disable auto-dismiss and require an explicit
 /// <see cref="Dismiss"/> call (e.g. for errors that warrant acknowledgement).
 /// </para>
+/// <para>
+/// The host also dismisses non-expiring <b>errors</b> when the user leaves the page they were raised
+/// on. Non-expiring warnings survive navigation, because submissions raise must-acknowledge warnings
+/// and then navigate (issue #1277).
+/// </para>
 /// </remarks>
 public interface IInlineFeedback
 {
@@ -42,7 +47,7 @@ public interface IInlineFeedback
     /// </summary>
     void Dismiss(Guid messageId);
 
-    /// <summary>Drop every currently-displayed message. Used when a page unmounts or navigates away.</summary>
+    /// <summary>Drop every currently-displayed message, including warnings awaiting acknowledgement.</summary>
     void Clear();
 
     /// <summary>Snapshot of the messages the host should currently render.</summary>
