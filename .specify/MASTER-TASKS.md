@@ -4,10 +4,13 @@
 > **Deferred research:** See [tasks/deferred-tasks.md](tasks/deferred-tasks.md) for long-term research items (TRUST-1 to TRUST-10, governance enhancements, advanced features).
 
 **Version:** 7.40
-**Last Updated:** 2026-10-01
+**Last Updated:** 2026-12-15
 **Status:** MVD Complete — Preparing for First Release
 **Related:** [MASTER-PLAN.md](MASTER-PLAN.md) | [development-status.md](../docs/reference/development-status.md)
 
+> **▶ 2026-12-15 — Inline feedback hardening (no issue):** `InlineFeedbackHost` retires sticky errors when the user leaves
+> the page they were raised on (sticky warnings survive, #1277); `DefaultInboxDetailRouter` refuses `//host`, backslash,
+> control-character and bare-scheme hrefs; graphify output is git- and docker-ignored. Follow-up: replace raw `ex.Message`.
 > **▶ 2026-10-01 — #1466 system blueprint lifecycle (Feature 197) — ✅ MERGED + LIVE on n1 and tiny (#1774):**
 > `specs/197-system-blueprint-lifecycle/`. An upgrade is an explicit SystemAdmin operator act on the node holding the SSR's
 > `sorcha:blueprint-publish` key (`sorcha system-register publish <id>` / `POST /api/system-register/blueprints/{id}/publish`,

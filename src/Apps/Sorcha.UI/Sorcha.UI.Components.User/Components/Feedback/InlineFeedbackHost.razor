@@ -6,6 +6,7 @@
 @inject NavigationManager Navigation
 @using Sorcha.UI.Components.User.Services.Shared
 @inject IInboxDetailRouter DetailRouter
+@using Microsoft.AspNetCore.Components.Routing
 @using Microsoft.Extensions.Logging
 @using MudBlazor
 @using Sorcha.UI.Core.Services.Feedback
@@ -55,10 +56,63 @@
 @code {
     private IReadOnlyList<InlineFeedbackMessage> _snapshot = Array.Empty<InlineFeedbackMessage>();
 
+    // The page each visible message was raised on, so leaving that page can retire its errors.
+    private readonly Dictionary<Guid, string> _raisedOn = new();
+
     protected override void OnInitialized()
     {
         Feedback.Changed += OnChanged;
+        Navigation.LocationChanged += OnLocationChanged;
+        RefreshSnapshot();
+    }
+
+    private string CurrentPath => new Uri(Navigation.Uri).AbsolutePath;
+
+    private void RefreshSnapshot()
+    {
         _snapshot = Feedback.CurrentMessages;
+
+        var path = CurrentPath;
+        foreach (var entry in _snapshot)
+        {
+            _raisedOn.TryAdd(entry.Id, path);
+        }
+
+        foreach (var id in _raisedOn.Keys.Except(_snapshot.Select(m => m.Id)).ToList())
+        {
+            _raisedOn.Remove(id);
+        }
+    }
+
+    /// <summary>
+    /// Retires sticky errors raised on a page the user has since left.
+    /// </summary>
+    /// <remarks>
+    /// Deliberately NOT <c>Feedback.Clear()</c>. Pages routinely show a result and then navigate, and
+    /// sticky warnings (issue #1277 — "your portrait was dropped") must survive until acknowledged.
+    /// Timed messages expire on their own. Origin is compared, rather than dismissing everything
+    /// present, because the router hears LocationChanged first: an incoming page that fails while
+    /// initialising has already raised its error by the time this runs. Query-only changes (a filter,
+    /// a designer stage) are the same page.
+    /// </remarks>
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        InvokeAsync(() =>
+        {
+            var path = CurrentPath;
+            var stale = _snapshot
+                .Where(m => m.Severity == InlineFeedbackSeverity.Error
+                            && m.AutoDismissMs <= 0
+                            && _raisedOn.TryGetValue(m.Id, out var origin)
+                            && !string.Equals(origin, path, StringComparison.OrdinalIgnoreCase))
+                .Select(m => m.Id)
+                .ToList();
+
+            foreach (var id in stale)
+            {
+                Feedback.Dismiss(id);
+            }
+        });
     }
 
     /// <summary>
@@ -70,7 +124,7 @@
     {
         InvokeAsync(() =>
         {
-            _snapshot = Feedback.CurrentMessages;
+            RefreshSnapshot();
             StateHasChanged();
         });
     }
@@ -103,5 +157,6 @@
     public void Dispose()
     {
         Feedback.Changed -= OnChanged;
+        Navigation.LocationChanged -= OnLocationChanged;
     }
 }

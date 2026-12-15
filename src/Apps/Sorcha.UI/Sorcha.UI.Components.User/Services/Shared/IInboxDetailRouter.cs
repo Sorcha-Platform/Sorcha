@@ -59,6 +59,17 @@ public class DefaultInboxDetailRouter : IInboxDetailRouter
         // An absolute URL is never an in-app route. Refuse rather than leave the app.
         if (href.Contains("://", StringComparison.Ordinal)) return null;
 
+        // Nor is anything else a browser would resolve off-app WITHOUT "://" appearing in it:
+        // "//host" is protocol-relative, "\\" is normalised to "/", tabs and newlines are stripped
+        // before parsing (so "/<tab>/host" is "//host"), and "javascript:" / "data:" are schemes.
+        if (href.StartsWith("//", StringComparison.Ordinal)
+            || href.Contains('\\')
+            || href.Any(char.IsControl)
+            || SchemePrefix.IsMatch(href))
+        {
+            return null;
+        }
+
         // Raw API routes are service-consumer references, not destinations for a browser.
         if (href.StartsWith("/api/", StringComparison.OrdinalIgnoreCase)
             || href.StartsWith("api/", StringComparison.OrdinalIgnoreCase))
@@ -78,6 +89,10 @@ public class DefaultInboxDetailRouter : IInboxDetailRouter
         var match = InstanceHref.Match(href);
         return match.Success ? match.Groups["id"].Value : null;
     }
+
+    private static readonly Regex SchemePrefix = new(
+        @"^[a-zA-Z][a-zA-Z0-9+.\-]*:",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Regex InstanceHref = new(
         @"^/?api/instances/(?<id>[0-9a-fA-F-]{36})/?$",

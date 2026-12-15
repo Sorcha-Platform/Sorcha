@@ -102,3 +102,6 @@ yarn-error.log*
 # Tool output
 tools/
 .tools/
+
+# graphify knowledge-graph output and extraction cache
+**/graphify-out/
