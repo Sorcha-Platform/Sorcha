@@ -337,3 +337,6 @@ src/Services/**/*.xml
 # agent config are already covered by demos/AIAS/.gitignore.)
 demos/**/logs/
 .governance-livetest/
+
+# graphify knowledge-graph output and extraction cache (any depth) - local only
+graphify-out/

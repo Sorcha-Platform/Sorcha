@@ -56,4 +56,28 @@ public sealed class InboxDetailRouterTests
     [InlineData("   ")]
     public void Default_TreatsAbsentHrefAsNotNavigable(string? href)
         => _default.Resolve(href).Should().BeNull();
+
+    /// <summary>
+    /// None of these contains "://", yet a browser resolves every one of them away from the app:
+    /// "//host" is protocol-relative, "\\" is normalised to "/", tabs and newlines are stripped
+    /// before parsing, and a bare scheme needs no slashes at all.
+    /// </summary>
+    [Theory]
+    [InlineData("//evil.example")]
+    [InlineData("  //evil.example/path")]
+    [InlineData("/\\evil.example")]
+    [InlineData("\\\\evil.example")]
+    [InlineData("/\t/evil.example")]
+    [InlineData("/\n/evil.example")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("data:text/html,x")]
+    [InlineData("mailto:someone@example.test")]
+    public void Refuses_HrefsABrowserResolvesOutsideTheApp(string href)
+        => _default.Resolve(href).Should().BeNull();
+
+    [Theory]
+    [InlineData("my-actions?filter=a:b")]
+    [InlineData("/wallets/abc#section")]
+    public void Allows_InAppRoutes_WithColonInQueryOrFragment(string href)
+        => _default.Resolve(href).Should().Be(href);
 }
