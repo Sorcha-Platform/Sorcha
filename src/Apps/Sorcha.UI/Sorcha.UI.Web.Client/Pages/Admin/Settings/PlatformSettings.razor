@@ -10,6 +10,7 @@
 
 @inject IPlatformSettingsAdminService PlatformService
 @inject IInlineFeedback Feedback
+@inject Microsoft.Extensions.Logging.ILogger<PlatformSettings> Logger
 
 <PageTitle>Platform Settings - Sorcha Platform</PageTitle>
 
@@ -171,7 +172,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Error: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to update public organisation setting");
         }
         finally
         {
@@ -203,7 +204,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Error: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to update organisation limit");
         }
         finally
         {

@@ -12,6 +12,7 @@
 @inject IDialogService DialogService
 @inject IJSRuntime JS
 @inject IInlineFeedback Feedback
+@inject Microsoft.Extensions.Logging.ILogger<InvitationsPanel> Logger
 
 <MudExpansionPanel MaxHeight="480"
                    Expanded="@Expanded"
@@ -263,7 +264,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Unexpected error: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to revoke invitation");
         }
         finally
         {

@@ -168,8 +168,7 @@
         }
         catch (Exception ex)
         {
-            Logger.LogError(ex, "Rename device failed");
-            Feedback.ShowError($"Rename failed: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to rename the device");
         }
         finally
         {
@@ -205,8 +204,7 @@
         }
         catch (Exception ex)
         {
-            Logger.LogError(ex, "Revoke device failed");
-            Feedback.ShowError($"Revoke failed: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to revoke the device");
         }
         finally
         {

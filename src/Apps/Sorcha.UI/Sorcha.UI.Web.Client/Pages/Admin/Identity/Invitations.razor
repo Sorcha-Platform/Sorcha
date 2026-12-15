@@ -12,6 +12,7 @@
 
 @inject IInvitationClientService InvitationService
 @inject IInlineFeedback Feedback
+@inject Microsoft.Extensions.Logging.ILogger<Invitations> Logger
 
 <PageTitle>Invitations - Sorcha Platform</PageTitle>
 
@@ -166,7 +167,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to load invitations: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to load invitations");
         }
         finally
         {
@@ -190,7 +191,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to send invitation: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to send invitation");
         }
     }
 

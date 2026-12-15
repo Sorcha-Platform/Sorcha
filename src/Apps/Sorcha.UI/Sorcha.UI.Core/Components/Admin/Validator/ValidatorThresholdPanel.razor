@@ -7,6 +7,7 @@
 @inject IValidatorAdminService ValidatorService
 @inject IDialogService DialogService
 @inject IInlineFeedback Feedback
+@inject Microsoft.Extensions.Logging.ILogger<ValidatorThresholdPanel> Logger
 
 <MudStack Spacing="4" Class="pa-4">
     @if (_isLoading)
@@ -175,7 +176,7 @@
             }
             catch (Exception ex)
             {
-                Feedback.ShowError($"Failed to setup threshold: {ex.Message}", autoDismissMs: 0);
+                Feedback.ShowFailure(Logger, ex, "Failed to setup threshold");
             }
         }
     }

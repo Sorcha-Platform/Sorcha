@@ -3,6 +3,7 @@
 @attribute [Authorize]
 @using Sorcha.UI.Core.Models.Registers
 @using Sorcha.UI.Core.Components.Wallet
+@using Microsoft.Extensions.Logging
 @using Sorcha.UI.Core.Services.Feedback
 @using Sorcha.UI.Core.Components.Forms
 @implements IAsyncDisposable
@@ -11,6 +12,7 @@
 @inject WalletHubConnection HubConnection
 @inject NavigationManager Navigation
 @inject IInlineFeedback Feedback
+@inject ILogger<WalletDetail> Logger
 @inject IDialogService DialogService
 
 <PageTitle>Wallet Details - Sorcha Platform</PageTitle>
@@ -545,7 +547,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to load wallet: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to load wallet");
         }
         finally
         {
@@ -563,7 +565,8 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowWarning($"Failed to load addresses: {ex.Message}");
+            Logger.LogWarning(ex, "Failed to load addresses");
+            Feedback.ShowWarning($"Failed to load addresses. {InlineFeedbackExtensions.DescribeReason(ex)}");
         }
         finally
         {
@@ -617,7 +620,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to sign data: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to sign data");
         }
         finally
         {
@@ -657,7 +660,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to register address: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to register address");
         }
         finally
         {
@@ -700,7 +703,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to delete wallet: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to delete wallet");
         }
     }
 

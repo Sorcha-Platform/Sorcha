@@ -12,6 +12,7 @@
 
 @inject IIdpConfigurationClientService IdpService
 @inject IInlineFeedback Feedback
+@inject Microsoft.Extensions.Logging.ILogger<IdpConfiguration> Logger
 
 <PageTitle>IDP Configuration - Sorcha Platform</PageTitle>
 
@@ -169,7 +170,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to load IDP configurations: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to load IDP configurations");
         }
     }
 
@@ -182,7 +183,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Discovery failed: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to discover the identity provider");
         }
     }
 
@@ -205,7 +206,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to add provider: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to add provider");
         }
     }
 

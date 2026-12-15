@@ -12,6 +12,7 @@
 
 @inject IAuditService AuditService
 @inject IInlineFeedback Feedback
+@inject Microsoft.Extensions.Logging.ILogger<AuditLog> Logger
 
 <PageTitle>Audit Log - Sorcha Platform</PageTitle>
 
@@ -175,7 +176,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to load audit events: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to load audit events");
         }
     }
 }

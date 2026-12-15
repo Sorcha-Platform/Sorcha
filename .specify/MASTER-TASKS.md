@@ -23,6 +23,9 @@
 > later with no action on tiny; the next proposal pinned v2; zero pin fallbacks, zero VAL_GOV_DEF_001/VAL_BP_VERSION_001.
 > Note: the `system-blueprints` health check refreshes every 10 min, so it lags `/drift` after a publish. Follow-ups:
 > #1775 (multi-validator time-dependent raise check), #1776 (hardening), #1777 + #1778 (security, pre-existing class).
+> **▶ 2026-12-15 — Raw exception text removed from inline feedback (no issue):** 61 `IInlineFeedback` calls showed `ex.Message`
+> to users, mostly unlogged. They now use `ShowFailure`, which logs the detail and shows a plain reason. Still open: pages and
+> dialogs that put `ex.Message` in their own inline error fields, and client services that return it in result objects.
 > **▶ 2026-09-29 — #1759 + TODO(095) + #1768 — ✅ MERGED + LIVE on n1 and tiny (#1770, #1772):** every IETF status list
 > is now signed under a DID a verifier can resolve — Blueprint lists by the issuing org's VC-issuance key inside the
 > Wallet Service (no ephemeral key), citizen-device lists by a per-list recorded signer (org DID, or `did:key` of

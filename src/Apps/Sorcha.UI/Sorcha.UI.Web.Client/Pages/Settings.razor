@@ -19,6 +19,7 @@
 @inject IJSRuntime JSRuntime
 @inject IDialogService DialogService
 @inject IInlineFeedback Feedback
+@inject Microsoft.Extensions.Logging.ILogger<Settings> Logger
 @inject NavigationManager Navigation
 @inject ILocalizationService Loc
 @inject IThemeService ThemeService
@@ -554,7 +555,7 @@
             }
             catch (Exception ex)
             {
-                Feedback.ShowError($"Push error: {ex.Message}", autoDismissMs: 0);
+                Feedback.ShowFailure(Logger, ex, "Failed to enable push notifications");
             }
         }
         else
@@ -570,7 +571,7 @@
             }
             catch (Exception ex)
             {
-                Feedback.ShowError($"Push error: {ex.Message}", autoDismissMs: 0);
+                Feedback.ShowFailure(Logger, ex, "Failed to disable push notifications");
             }
         }
     }
@@ -593,7 +594,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"{Loc.T("common.error")}: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to load preferences");
         }
     }
 
@@ -656,7 +657,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"{Loc.T("common.error")}: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to save preferences");
         }
     }
 
@@ -671,7 +672,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"{Loc.T("common.error")}: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to load connection profiles");
         }
         finally
         {
@@ -694,7 +695,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"{Loc.T("common.error")}: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to activate the connection profile");
         }
     }
 
@@ -771,7 +772,7 @@
             }
             catch (Exception ex)
             {
-                Feedback.ShowError($"{Loc.T("common.error")}: {ex.Message}", autoDismissMs: 0);
+                Feedback.ShowFailure(Logger, ex, "Failed to delete the connection profile");
             }
         }
     }

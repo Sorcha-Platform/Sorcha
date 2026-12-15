@@ -15,6 +15,7 @@
 @inject DesignerContext Context
 @inject IJSRuntime JS
 @inject IInlineFeedback Feedback
+@inject Microsoft.Extensions.Logging.ILogger<AiDesignerPane> Logger
 @implements IAsyncDisposable
 
 <div class="ai-pane" id="ai-pane-root" data-testid="ai-tab-panel">

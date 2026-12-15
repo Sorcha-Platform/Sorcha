@@ -12,6 +12,7 @@
 
 @inject IOrganizationAdminService OrgService
 @inject IInlineFeedback Feedback
+@inject Microsoft.Extensions.Logging.ILogger<UserManagement> Logger
 
 <PageTitle>User Management - Sorcha Platform</PageTitle>
 
@@ -211,7 +212,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to change role: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to change role");
         }
     }
 
@@ -226,7 +227,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to suspend user: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to suspend user");
         }
     }
 
@@ -241,7 +242,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to reactivate user: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to reactivate user");
         }
     }
 
@@ -256,7 +257,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to unlock user: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to unlock user");
         }
     }
 

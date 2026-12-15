@@ -11,6 +11,7 @@
 @inject NavigationManager Navigation
 @inject IDialogService DialogService
 @inject IInlineFeedback Feedback
+@inject Microsoft.Extensions.Logging.ILogger<WalletList> Logger
 @inject IJSRuntime JS
 
 <PageTitle>My Wallets - Sorcha Platform</PageTitle>
@@ -103,7 +104,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to set default wallet: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to set default wallet");
         }
     }
 
@@ -181,7 +182,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Failed to delete wallet: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to delete wallet");
         }
     }
 }

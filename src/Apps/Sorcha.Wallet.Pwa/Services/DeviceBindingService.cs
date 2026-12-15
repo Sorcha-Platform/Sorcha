@@ -362,7 +362,7 @@ public sealed class DeviceBindingService : IDeviceBindingService
         {
             throw new DeviceBindingException(
                 DeviceBindingFailure.PresentationRequestInvalid,
-                $"The identity check could not be started: {ex.Message}",
+                "The identity check could not be started, so nothing was bound.",
                 retryable: false, ex);
         }
 
@@ -404,7 +404,7 @@ public sealed class DeviceBindingService : IDeviceBindingService
         {
             throw new DeviceBindingException(
                 DeviceBindingFailure.HolderSigningFailed,
-                $"The identity check could not be signed: {ex.Message}",
+                "The identity check could not be signed, so nothing was bound.",
                 retryable: false, ex);
         }
 

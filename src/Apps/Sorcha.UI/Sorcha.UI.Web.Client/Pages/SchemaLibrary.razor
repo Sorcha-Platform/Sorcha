@@ -8,6 +8,7 @@
 @inject ISchemaLibraryApiService SchemaApiService
 @inject NavigationManager Navigation
 @inject IInlineFeedback Feedback
+@inject Microsoft.Extensions.Logging.ILogger<SchemaLibrary> Logger
 
 <PageTitle>Schema Library - Sorcha Platform</PageTitle>
 
@@ -171,7 +172,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Error loading schemas: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to load schemas");
         }
         finally
         {

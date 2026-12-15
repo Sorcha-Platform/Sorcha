@@ -16,6 +16,7 @@
 @inject CustomAuthenticationStateProvider AuthStateProvider
 @inject NavigationManager Navigation
 @inject IInlineFeedback Feedback
+@inject Microsoft.Extensions.Logging.ILogger<CreateWallet> Logger
 
 <PageTitle>Create Wallet - Sorcha Platform</PageTitle>
 
@@ -242,13 +243,9 @@
             currentStep = WizardStep.MnemonicDisplay;
             Feedback.ShowSuccess($"Wallet '{request.Name}' created successfully!");
         }
-        catch (HttpRequestException ex)
-        {
-            Feedback.ShowError($"Failed to create wallet: {ex.Message}", autoDismissMs: 0);
-        }
         catch (Exception ex)
         {
-            Feedback.ShowError($"An unexpected error occurred: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to create wallet");
         }
         finally
         {

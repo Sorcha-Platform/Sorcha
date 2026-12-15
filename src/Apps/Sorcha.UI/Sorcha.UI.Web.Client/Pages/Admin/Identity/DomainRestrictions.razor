@@ -12,6 +12,7 @@
 
 @inject IDomainRestrictionClientService DomainService
 @inject IInlineFeedback Feedback
+@inject Microsoft.Extensions.Logging.ILogger<DomainRestrictions> Logger
 
 <PageTitle>Domain Restrictions - Sorcha Platform</PageTitle>
 
@@ -144,7 +145,7 @@
             }
             catch (Exception ex)
             {
-                Feedback.ShowError($"Failed to load restrictions: {ex.Message}", autoDismissMs: 0);
+                Feedback.ShowFailure(Logger, ex, "Failed to load restrictions");
             }
         }
 
@@ -189,7 +190,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Error: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to save domain restrictions");
         }
         finally
         {

@@ -1,10 +1,12 @@
 @page "/wallets/recover"
 @rendermode @(new InteractiveWebAssemblyRenderMode(prerender: false))
 @attribute [Authorize]
+@using Microsoft.Extensions.Logging
 @using Sorcha.UI.Core.Services.Feedback
 @inject IWalletApiService WalletService
 @inject NavigationManager Navigation
 @inject IInlineFeedback Feedback
+@inject ILogger<RecoverWallet> Logger
 
 <PageTitle>Recover Wallet - Sorcha Platform</PageTitle>
 
@@ -229,25 +231,15 @@
 
             Navigation.NavigateTo($"wallets/{wallet.Address}");
         }
-        catch (HttpRequestException ex)
-        {
-            if (ex.Message.Contains("409") || ex.Message.Contains("Conflict"))
-            {
-                validationError = "A wallet with this recovery phrase already exists";
-            }
-            else if (ex.Message.Contains("400") || ex.Message.Contains("BadRequest"))
-            {
-                validationError = "Invalid recovery phrase. Please check your words and try again.";
-            }
-            else
-            {
-                validationError = $"Failed to recover wallet: {ex.Message}";
-            }
-            Feedback.ShowError(validationError, autoDismissMs: 0);
-        }
         catch (Exception ex)
         {
-            validationError = $"An unexpected error occurred: {ex.Message}";
+            Logger.LogError(ex, "Failed to recover wallet");
+            validationError = (ex as HttpRequestException)?.StatusCode switch
+            {
+                System.Net.HttpStatusCode.Conflict => "A wallet with this recovery phrase already exists",
+                System.Net.HttpStatusCode.BadRequest => "Invalid recovery phrase. Please check your words and try again.",
+                _ => $"Failed to recover wallet. {InlineFeedbackExtensions.DescribeReason(ex)}",
+            };
             Feedback.ShowError(validationError, autoDismissMs: 0);
         }
         finally

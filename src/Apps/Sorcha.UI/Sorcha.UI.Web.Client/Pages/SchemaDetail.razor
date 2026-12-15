@@ -8,6 +8,7 @@
 @inject ISchemaLibraryApiService SchemaApiService
 @inject NavigationManager Navigation
 @inject IInlineFeedback Feedback
+@inject Microsoft.Extensions.Logging.ILogger<SchemaDetail> Logger
 @inject IJSRuntime JSRuntime
 
 <PageTitle>@(_detail?.Title ?? "Schema Detail") - Sorcha Platform</PageTitle>
@@ -275,7 +276,7 @@
         }
         catch (Exception ex)
         {
-            Feedback.ShowError($"Error loading schema: {ex.Message}", autoDismissMs: 0);
+            Feedback.ShowFailure(Logger, ex, "Failed to load schema");
         }
         finally
         {

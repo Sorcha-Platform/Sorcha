@@ -316,6 +316,8 @@ Full architecture: `specs/118-notifications-architecture/spec.md`. Design ration
 
 **Dialog content** is its own micro-rule: dialog success closes the dialog with `MudDialog.Close(DialogResult.Ok(...))` and the parent surfaces inline feedback; dialog errors render an inline `<MudAlert Severity="Severity.Error" Dense="true" Class="mb-2">…</MudAlert>` inside the `DialogContent` body. Do NOT call `IInlineFeedback` from inside a dialog — `InlineFeedbackHost` mounts in the layout, not inside dialog surfaces.
 
+**Never show `ex.Message` to the user.** In a catch block call `Feedback.ShowFailure(Logger, ex, "Failed to delete wallet")`: it logs the exception and shows a plain reason derived from the HTTP status. Only exception types whose message is written for the user (`DeviceBindingException`, `InvitationApiException`) may show it. Guarded by `RawExceptionFeedbackGuardTests`.
+
 A CI gate at `scripts/check-no-snackbar.ps1` enforces the ratchet via `.snackbar-allowlist`. The allowlist may only shrink — any new `Snackbar.Add(` or `ISnackbar` reference outside the allowed paths fails the build.
 
 Full architecture: `specs/118-notifications-architecture/MIGRATION.md`.
