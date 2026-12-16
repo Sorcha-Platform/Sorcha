@@ -56,5 +56,25 @@
 	<string>Sorcha uses Bluetooth to show your credential to a verifier standing in front of you, without sending anything over the internet.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Sorcha uses the camera to scan a verifier's QR code when you present a credential. Nothing is recorded or stored.</string>
+	<!-- Scene life cycle. Apps built with the iOS 27 SDK (Xcode 27) do not launch without it.
+	     No UISceneStoryboardFile on purpose: SceneDelegate creates the window in code, and the
+	     key would make iOS build a second, unused web view on every launch. -->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>Default Configuration</string>
+					<key>UISceneDelegateClassName</key>
+					<string>$(PRODUCT_MODULE_NAME).SceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
 </dict>
 </plist>
