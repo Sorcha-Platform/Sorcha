@@ -7,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Console;
 using Serilog;
+using Serilog.Events;
 
 namespace Microsoft.Extensions.Hosting;
 
@@ -50,6 +51,9 @@ public static class SerilogExtensions
         RemoveDefaultConsoleLoggerProvider(builder.Services);
 
         builder.Host.UseSerilog((context, services, config) => config
+            // Polly writes two Information lines for every successful HTTP call; retries and failures are
+            // Warning or above. Set before configuration so Serilog:MinimumLevel:Override:Polly can undo it.
+            .MinimumLevel.Override("Polly", LogEventLevel.Warning)
             .ReadFrom.Configuration(context.Configuration)
             .ReadFrom.Services(services)
             .Enrich.FromLogContext()

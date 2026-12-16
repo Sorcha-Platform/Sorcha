@@ -52,7 +52,7 @@ public class RegisterServiceClient : IRegisterServiceClient
             _httpClient.BaseAddress = new Uri(_serviceAddress.TrimEnd('/') + "/");
         }
 
-        _logger.LogInformation(
+        _logger.LogDebug(
             "RegisterServiceClient initialized (Address: {Address}, Protocol: HTTP)",
             _serviceAddress);
     }

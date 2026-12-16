@@ -69,7 +69,7 @@ public class PeerServiceClient : IPeerServiceClient, IDisposable
             _httpClient = httpClient;
         }
 
-        _logger.LogInformation("PeerServiceClient initialized (gRPC: {Address}, HTTP: {HttpAddress}, PeerId: {PeerId})",
+        _logger.LogDebug("PeerServiceClient initialized (gRPC: {Address}, HTTP: {HttpAddress}, PeerId: {PeerId})",
             _serviceAddress, httpAddress, _localPeerId);
     }
 

@@ -48,7 +48,7 @@ public class WalletServiceClient : IWalletServiceClient
             _httpClient.BaseAddress = new Uri(_serviceAddress);
         }
 
-        _logger.LogInformation(
+        _logger.LogDebug(
             "WalletServiceClient initialized (Address: {Address})", _serviceAddress);
     }
 
