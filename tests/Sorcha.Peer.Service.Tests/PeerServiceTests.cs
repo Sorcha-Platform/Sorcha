@@ -245,7 +245,7 @@ public class PeerServiceTests : IDisposable
             x => x.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Initializing")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Initializing")),
                 It.IsAny<Exception>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.AtLeastOnce);
@@ -265,7 +265,7 @@ public class PeerServiceTests : IDisposable
             x => x.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Stopping") || v.ToString()!.Contains("shutting down")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Stopping") || v.ToString()!.Contains("shutting down")),
                 It.IsAny<Exception>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.AtLeastOnce);
@@ -285,7 +285,7 @@ public class PeerServiceTests : IDisposable
             x => x.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Node ID")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Node ID")),
                 It.IsAny<Exception>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.AtLeastOnce);

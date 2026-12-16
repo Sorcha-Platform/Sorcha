@@ -413,7 +413,7 @@ public class ExceptionResponseHandlerTests
             x => x.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains(response.ExceptionId)),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains(response.ExceptionId)),
                 null,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);

@@ -232,7 +232,7 @@ public class ValidatorRegistryBeltAndBracesTests
                 LogLevel.Warning,
                 It.IsAny<EventId>(),
                 It.Is<It.IsAnyType>((v, _) =>
-                    v.ToString()!.Contains("KeyExists==false immediately after")),
+                    v!.ToString()!.Contains("KeyExists==false immediately after")),
                 It.IsAny<Exception>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.AtLeastOnce(),

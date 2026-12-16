@@ -955,7 +955,7 @@ public class ConsensusFailureHandlerTests
             x => x.Log(
                 LogLevel.Warning,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Handling consensus failure")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Handling consensus failure")),
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -976,7 +976,7 @@ public class ConsensusFailureHandlerTests
             x => x.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("no recovery needed")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("no recovery needed")),
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -997,7 +997,7 @@ public class ConsensusFailureHandlerTests
             x => x.Log(
                 LogLevel.Error,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Max retries") && v.ToString()!.Contains("abandoning")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Max retries") && v.ToString()!.Contains("abandoning")),
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -1017,7 +1017,7 @@ public class ConsensusFailureHandlerTests
             x => x.Log(
                 LogLevel.Error,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Abandoning docket")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Abandoning docket")),
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -1041,7 +1041,7 @@ public class ConsensusFailureHandlerTests
             x => x.Log(
                 LogLevel.Warning,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Failed to persist rejected status")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Failed to persist rejected status")),
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -1065,7 +1065,7 @@ public class ConsensusFailureHandlerTests
             x => x.Log(
                 LogLevel.Warning,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Failed to return transactions")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Failed to return transactions")),
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -1088,7 +1088,7 @@ public class ConsensusFailureHandlerTests
             x => x.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Recovery succeeded")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Recovery succeeded")),
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);

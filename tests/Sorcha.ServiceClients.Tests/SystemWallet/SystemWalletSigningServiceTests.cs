@@ -391,7 +391,7 @@ public class SystemWalletSigningServiceTests
             l => l.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, _) => v.ToString()!.Contains(expectedOutcome)),
+                It.Is<It.IsAnyType>((v, _) => v!.ToString()!.Contains(expectedOutcome)),
                 null,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.AtLeastOnce);

@@ -323,7 +323,7 @@ public class ActionExecutionServiceEncryptionTests
             x => x.Log(
                 LogLevel.Warning,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Skipped")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Skipped")),
                 It.IsAny<Exception>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.AtLeastOnce);

@@ -8,8 +8,8 @@
     <PackageVersion Include="Anthropic.SDK" Version="5.10.0" />
     <PackageVersion Include="Azure.Communication.Email" Version="1.1.0" />
     <PackageVersion Include="Microsoft.Bcl.Memory" Version="10.0.16" />
-    <PackageVersion Include="ModelContextProtocol" Version="2.2.0" />
-    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.2.0" />
+    <PackageVersion Include="ModelContextProtocol" Version="2.4.1" />
+    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
     <!-- .NET Aspire — Aspire 13.x transitively requires MCP ≥ 1.3.0; MCP itself is on 2.2.0. -->
     <PackageVersion Include="Aspire.Hosting.AppHost" Version="13.6.5" />
     <PackageVersion Include="Aspire.Hosting.MongoDB" Version="13.6.5" />
@@ -27,11 +27,11 @@
     <PackageVersion Include="AutoFixture.Xunit3" Version="4.19.0" />
     <!-- Azure -->
     <PackageVersion Include="Azure.Identity" Version="1.21.0" />
-    <PackageVersion Include="Azure.Security.KeyVault.Keys" Version="4.10.0" />
+    <PackageVersion Include="Azure.Security.KeyVault.Keys" Version="4.11.0" />
     <!-- Security -->
-    <PackageVersion Include="BCrypt.Net-Next" Version="4.2.0" />
+    <PackageVersion Include="BCrypt.Net-Next" Version="4.2.1" />
     <!-- Benchmarking -->
-    <PackageVersion Include="BenchmarkDotNet" Version="0.15.7" />
+    <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
     <!-- NB Blazored.LocalStorage 4.5.0 IS current (nuget flatcontainer verified 2026-08-16); ignore any "not found at the sources" from dotnet list. -->
     <!-- Blazor -->
     <PackageVersion Include="Blazored.LocalStorage" Version="4.5.0" />
@@ -43,32 +43,33 @@
     <!-- Cryptography - XMLDSig (ETSI TS 119 612 trusted-list signing, feature 181) -->
     <PackageVersion Include="System.Security.Cryptography.Xml" Version="10.0.16" />
     <!-- Testing - Blazor -->
-    <PackageVersion Include="bunit" Version="2.9.0" />
+    <PackageVersion Include="bunit" Version="2.15.2" />
     <!-- Testing - Coverage -->
-    <PackageVersion Include="coverlet.collector" Version="10.0.1" />
+    <PackageVersion Include="coverlet.collector" Version="10.1.1" />
     <!-- Authentication -->
-    <PackageVersion Include="Fido2.AspNet" Version="4.0.1" />
+    <PackageVersion Include="Fido2.AspNet" Version="4.3.3" />
     <!-- Testing - Assertions -->
-    <PackageVersion Include="FluentAssertions" Version="8.10.0" />
+    <PackageVersion Include="FluentAssertions" Version="8.11.0" />
     <!-- Validation -->
-    <PackageVersion Include="FluentValidation" Version="12.1.1" />
-    <PackageVersion Include="FluentValidation.DependencyInjectionExtensions" Version="12.1.1" />
+    <PackageVersion Include="FluentValidation" Version="12.2.0" />
+    <PackageVersion Include="FluentValidation.DependencyInjectionExtensions" Version="12.2.0" />
     <!-- gRPC -->
     <PackageVersion Include="Google.Protobuf" Version="3.37.0" />
-    <PackageVersion Include="Grpc.AspNetCore" Version="2.83.0" />
-    <PackageVersion Include="Grpc.AspNetCore.Server.Reflection" Version="2.83.0" />
-    <PackageVersion Include="Grpc.Net.Client" Version="2.83.0" />
-    <PackageVersion Include="Grpc.Net.ClientFactory" Version="2.83.0" />
-    <PackageVersion Include="Grpc.Tools" Version="2.83.0" />
+    <PackageVersion Include="Grpc.AspNetCore" Version="2.85.0" />
+    <PackageVersion Include="Grpc.AspNetCore.Server.Reflection" Version="2.85.0" />
+    <PackageVersion Include="Grpc.Net.Client" Version="2.85.0" />
+    <PackageVersion Include="Grpc.Net.ClientFactory" Version="2.85.0" />
+    <PackageVersion Include="Grpc.Tools" Version="2.86.0" />
     <!-- SD-JWT -->
     <PackageVersion Include="HeroSD-JWT" Version="1.1.7" />
     <!-- JSON Processing. JsonSchema.Net evaluation is sensitive (CLAUDE.md Pattern #4) — covered by
-         blueprint schema-evaluation + generation tests. -->
+         blueprint schema-evaluation + generation tests.
+         Held below latest: anything on Json.More.Net 3.1+ pulls in .NET 11 libraries. Revisit with .NET 11. -->
     <PackageVersion Include="JsonE.Net" Version="3.0.1" />
     <PackageVersion Include="JsonLogic" Version="6.1.0" />
-    <PackageVersion Include="JsonPath.Net" Version="3.0.2" />
-    <PackageVersion Include="JsonSchema.Net" Version="9.4.0" />
-    <PackageVersion Include="JsonSchema.Net.Generation" Version="7.3.11" />
+    <PackageVersion Include="JsonPath.Net" Version="3.0.3" />
+    <PackageVersion Include="JsonSchema.Net" Version="9.6.0" />
+    <PackageVersion Include="JsonSchema.Net.Generation" Version="7.4.1" />
     <!-- Microsoft ASP.NET Core -->
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.16" />
@@ -79,7 +80,7 @@
     <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="10.0.16" />
     <PackageVersion Include="Microsoft.AspNetCore.DataProtection" Version="10.0.16" />
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.16" />
-    <PackageVersion Include="Microsoft.AspNetCore.OData" Version="9.5.0" />
+    <PackageVersion Include="Microsoft.AspNetCore.OData" Version="9.7.0" />
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
     <PackageVersion Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.16" />
     <PackageVersion Include="Microsoft.AspNetCore.SignalR.StackExchangeRedis" Version="10.0.16" />
@@ -126,36 +127,36 @@
     <!-- Microsoft JSInterop -->
     <PackageVersion Include="Microsoft.JSInterop" Version="10.0.16" />
     <!-- Testing - SDK -->
-    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.9.0" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <!-- Testing - Playwright -->
-    <PackageVersion Include="Microsoft.Playwright.NUnit" Version="1.62.0" />
+    <PackageVersion Include="Microsoft.Playwright.NUnit" Version="1.66.0" />
     <!-- Source Link -->
-    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="10.0.400" />
+    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="10.0.405" />
     <!-- MongoDB. Bumped 3.7.1 → 3.9.0 to pull patched Snappier (≥1.1.6, NU1903 GHSA-pggp-6c3x-2xmx)
          and SharpCompress (≥0.36.0, NU1902 GHSA-6c8g-7p36-r338) transitively. -->
-    <PackageVersion Include="MongoDB.Driver" Version="3.11.0" />
+    <PackageVersion Include="MongoDB.Driver" Version="3.14.1" />
     <!-- Testing - Mocking -->
-    <PackageVersion Include="Moq" Version="4.20.72" />
+    <PackageVersion Include="Moq" Version="4.21.0" />
     <!-- Blazor UI -->
-    <PackageVersion Include="MudBlazor" Version="9.8.0" />
+    <PackageVersion Include="MudBlazor" Version="9.16.0" />
     <!-- Crypto - Bitcoin. Major bump (9 → 10) on the wallet crypto core — covered by Cryptography/Wallet tests. -->
-    <PackageVersion Include="NBitcoin" Version="10.0.9" />
+    <PackageVersion Include="NBitcoin" Version="10.0.26" />
     <!-- Load Testing -->
-    <PackageVersion Include="NBomber" Version="6.5.0" />
+    <PackageVersion Include="NBomber" Version="6.7.1" />
     <PackageVersion Include="NBomber.Http" Version="6.2.1" />
     <!-- Crypto - BLS -->
     <PackageVersion Include="Nethermind.MclBindings" Version="1.0.5" />
     <!-- Email -->
-    <PackageVersion Include="MailKit" Version="4.17.0" />
+    <PackageVersion Include="MailKit" Version="4.18.2" />
     <!-- JSON Serialization -->
     <PackageVersion Include="Newtonsoft.Json" Version="13.0.4" />
     <!-- PostgreSQL -->
-    <PackageVersion Include="Npgsql.DependencyInjection" Version="10.0.3" />
-    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
+    <PackageVersion Include="Npgsql.DependencyInjection" Version="10.0.4" />
+    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
     <!-- Testing - NUnit -->
     <PackageVersion Include="NUnit" Version="4.6.1" />
-    <PackageVersion Include="NUnit.Analyzers" Version="4.14.0" />
-    <PackageVersion Include="NUnit3TestAdapter" Version="6.2.0" />
+    <PackageVersion Include="NUnit.Analyzers" Version="4.16.0" />
+    <PackageVersion Include="NUnit3TestAdapter" Version="6.4.0" />
     <!-- OpenTelemetry -->
     <PackageVersion Include="OpenTelemetry" Version="1.17.0" />
     <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.17.0" />
@@ -169,21 +170,21 @@
     <!-- OTP -->
     <PackageVersion Include="Otp.NET" Version="1.4.1" />
     <!-- Resilience -->
-    <PackageVersion Include="Polly" Version="8.7.0" />
-    <PackageVersion Include="Polly.Extensions" Version="8.7.0" />
+    <PackageVersion Include="Polly" Version="8.9.1" />
+    <PackageVersion Include="Polly.Extensions" Version="8.9.1" />
     <!-- QR Code -->
-    <PackageVersion Include="QRCoder" Version="1.8.0" />
+    <PackageVersion Include="QRCoder" Version="1.9.0" />
     <!-- Console -->
     <PackageVersion Include="ReadLine" Version="2.0.1" />
     <!-- HTTP Client -->
-    <PackageVersion Include="Refit" Version="15.1.0" />
-    <PackageVersion Include="Refit.HttpClientFactory" Version="15.1.0" />
+    <PackageVersion Include="Refit" Version="15.2.0" />
+    <PackageVersion Include="Refit.HttpClientFactory" Version="15.2.0" />
     <!-- OpenAPI -->
-    <PackageVersion Include="Scalar.AspNetCore" Version="2.16.20" />
+    <PackageVersion Include="Scalar.AspNetCore" Version="2.21.0" />
     <!-- Email Templates. Bumped 5.12.0 → 7.2.3 — 5.12.0 carries NU1904 CRITICAL (GHSA-5wr9-m6jw-xx44)
          plus multiple high/moderate template-injection advisories. Major bump; email template snapshot
          tests (tests/Sorcha.Tenant.Service.Tests Fixtures/Emails) gate any rendering change. -->
-    <PackageVersion Include="Scriban" Version="7.2.6" />
+    <PackageVersion Include="Scriban" Version="7.6.1" />
     <!-- Logging -->
     <PackageVersion Include="Serilog.AspNetCore" Version="10.0.0" />
     <PackageVersion Include="Serilog.Enrichers.Environment" Version="3.0.1" />
@@ -197,22 +198,22 @@
     <!-- Redis -->
     <PackageVersion Include="StackExchange.Redis" Version="3.1.13" />
     <!-- CLI -->
-    <PackageVersion Include="System.CommandLine" Version="2.0.11" />
+    <PackageVersion Include="System.CommandLine" Version="2.0.16" />
     <!-- JWT -->
-    <PackageVersion Include="System.IdentityModel.Tokens.Jwt" Version="8.22.0" />
+    <PackageVersion Include="System.IdentityModel.Tokens.Jwt" Version="8.25.0" />
     <!-- Security -->
     <PackageVersion Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
     <!-- Rate Limiting -->
     <PackageVersion Include="System.Threading.RateLimiting" Version="10.0.16" />
     <!-- Testing - Containers -->
-    <PackageVersion Include="Testcontainers" Version="4.14.0" />
-    <PackageVersion Include="Testcontainers.MongoDb" Version="4.14.0" />
-    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.14.0" />
-    <PackageVersion Include="Testcontainers.Redis" Version="4.14.0" />
+    <PackageVersion Include="Testcontainers" Version="4.17.0" />
+    <PackageVersion Include="Testcontainers.MongoDb" Version="4.17.0" />
+    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
+    <PackageVersion Include="Testcontainers.Redis" Version="4.17.0" />
     <!-- Testing - xUnit (v2 "xunit" pin removed 2026-08-16 — zero referencing projects) -->
-    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.0" />
-    <PackageVersion Include="xunit.v3" Version="4.0.0" />
-    <PackageVersion Include="xunit.v3.extensibility.core" Version="4.0.0" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
+    <PackageVersion Include="xunit.v3" Version="4.0.4" />
+    <PackageVersion Include="xunit.v3.extensibility.core" Version="4.0.4" />
     <!-- Security floors for packages nothing here references directly (transitive pinning applies them).
          Each lifts a vulnerable version a dependency still asks for; drop a line once its parent moves on.
          MessagePack: SignalR Redis backplane, GHSA-qhrr-8q5h-9q3h. Bcl.Cryptography: GHSA-jhxf-6qff-p2jg.
@@ -221,10 +222,10 @@
     <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
     <!-- YAML -->
-    <PackageVersion Include="YamlDotNet" Version="18.1.0" />
+    <PackageVersion Include="YamlDotNet" Version="18.1.1" />
     <!-- Reverse Proxy -->
     <PackageVersion Include="Yarp.ReverseProxy" Version="2.3.0" />
     <!-- Blazor Diagrams -->
-    <PackageVersion Include="Z.Blazor.Diagrams" Version="3.0.4.1" />
+    <PackageVersion Include="Z.Blazor.Diagrams" Version="3.0.5" />
   </ItemGroup>
 </Project>
