@@ -36,7 +36,7 @@ public class ParticipantServiceClient : IParticipantServiceClient
 
         _httpClient.BaseAddress = new Uri(_baseAddress);
 
-        _logger.LogInformation("ParticipantServiceClient initialized (Address: {Address})", _baseAddress);
+        _logger.LogDebug("ParticipantServiceClient initialized (Address: {Address})", _baseAddress);
     }
 
     /// <inheritdoc />

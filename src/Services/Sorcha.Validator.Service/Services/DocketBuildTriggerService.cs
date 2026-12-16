@@ -273,8 +273,6 @@ public class DocketBuildTriggerService : BackgroundService
     {
         // Create a scope to resolve scoped services
         using var scope = _scopeFactory.CreateScope();
-        var docketBuilder = scope.ServiceProvider.GetRequiredService<IDocketBuilder>();
-
         // Get last build time (or use epoch if never built)
         var lastBuildTime = _lastBuildTimes.GetOrAdd(registerId, DateTimeOffset.UnixEpoch);
 
@@ -290,6 +288,10 @@ public class DocketBuildTriggerService : BackgroundService
                 return;
             }
         }
+
+        // Resolved only once there is work: building it constructs the Register and Wallet clients, and
+        // this method runs for every monitored register on every tick, almost always with nothing to do.
+        var docketBuilder = scope.ServiceProvider.GetRequiredService<IDocketBuilder>();
 
         // Check if we should build
         var shouldBuild = await docketBuilder.ShouldBuildDocketAsync(registerId, lastBuildTime, cancellationToken);

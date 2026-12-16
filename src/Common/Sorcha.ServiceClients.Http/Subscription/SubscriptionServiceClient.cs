@@ -55,7 +55,7 @@ public class SubscriptionServiceClient : ISubscriptionServiceClient
 
         _httpClient.BaseAddress = new Uri(baseAddress);
 
-        _logger.LogInformation("SubscriptionServiceClient initialized (Address: {Address})", baseAddress);
+        _logger.LogDebug("SubscriptionServiceClient initialized (Address: {Address})", baseAddress);
     }
 
     /// <inheritdoc />

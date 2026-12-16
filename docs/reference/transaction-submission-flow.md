@@ -222,7 +222,7 @@ The ValidationEngine should handle all transaction types uniformly:
 
 ### Issue 1: Validator Stuck in Initialization Loop
 
-**Symptom:** Validator logs show repeated `RegisterServiceClient initialized` / `WalletServiceClient initialized` messages every ~10 seconds with no actual transaction processing.
+**Symptom:** Validator logs show repeated `RegisterServiceClient initialized` / `WalletServiceClient initialized` messages every ~10 seconds with no actual transaction processing. (These lines are Debug level since OPS-014, so set `Serilog__MinimumLevel__Override__Sorcha.ServiceClients=Debug` to see them.)
 
 **Possible causes:**
 - No registers in the `IRegisterMonitoringRegistry` (nothing to monitor)

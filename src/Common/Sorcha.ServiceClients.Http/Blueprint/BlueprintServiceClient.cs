@@ -54,7 +54,7 @@ public class BlueprintServiceClient : IBlueprintServiceClient
             _httpClient.BaseAddress = new Uri(_serviceAddress.TrimEnd('/') + "/");
         }
 
-        _logger.LogInformation("BlueprintServiceClient initialized (Address: {Address})", _serviceAddress);
+        _logger.LogDebug("BlueprintServiceClient initialized (Address: {Address})", _serviceAddress);
     }
 
     public async Task<string?> GetBlueprintAsync(

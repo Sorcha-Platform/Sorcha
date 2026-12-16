@@ -37,7 +37,7 @@ public class ValidatorServiceClient : IValidatorServiceClient
 
         _httpClient.BaseAddress = new Uri(_serviceAddress);
 
-        _logger.LogInformation(
+        _logger.LogDebug(
             "ValidatorServiceClient initialized (Address: {Address})",
             _serviceAddress);
     }

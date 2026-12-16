@@ -41,7 +41,7 @@ public class TenantServiceClient : ITenantServiceClient
             _httpClient.BaseAddress = new Uri(_serviceAddress.TrimEnd('/') + "/");
         }
 
-        _logger.LogInformation("TenantServiceClient initialized (Address: {Address})", _serviceAddress);
+        _logger.LogDebug("TenantServiceClient initialized (Address: {Address})", _serviceAddress);
     }
 
     private Task SetAuthHeaderAsync(CancellationToken cancellationToken) =>

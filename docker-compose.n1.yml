@@ -140,6 +140,9 @@ services:
     image: sorchadev/validator-service:latest
     environment:
       <<: *jwt-env
+      # Diagnostic (OPS-014): this process aborts about every 5.85 days on the OpenTelemetry Redis
+      # drain thread. Redis spans are off here until the cause is known; metrics and other traces stay on.
+      Aspire__StackExchange__Redis__DisableTracing: "true"
 
   haip-service:
     image: sorchadev/haip-service:latest

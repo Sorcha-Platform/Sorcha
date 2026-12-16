@@ -116,4 +116,36 @@ public class SerilogSingleWriterTests
         SentinelLines(consoleOutput).Should().NotBeEmpty(
             "removing the console provider unconditionally would silence such a host entirely");
     }
+
+    /// <summary>
+    /// Polly logs two Information lines per successful HTTP call, which on n1 filled a container's whole
+    /// log allowance in hours. Retries and failures are Warning or above and must still get through.
+    /// </summary>
+    [Fact]
+    public void PollyInformation_IsDropped_ButPollyWarningsAreKept()
+    {
+        var original = Console.Out;
+        var buffer = new StringWriter();
+        Console.SetOut(buffer);
+        try
+        {
+            var builder = WebApplication.CreateBuilder();
+            builder.AddServiceDefaults();
+            builder.AddSerilogLogging();
+            var app = builder.Build();
+
+            var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Polly");
+            logger.LogInformation("POLLY-ROUTINE");
+            logger.LogWarning("POLLY-RETRY");
+
+            ((IDisposable)app).Dispose();
+            Serilog.Log.CloseAndFlush();
+        }
+        finally
+        {
+            Console.SetOut(original);
+        }
+
+        buffer.ToString().Should().Contain("POLLY-RETRY").And.NotContain("POLLY-ROUTINE");
+    }
 }
