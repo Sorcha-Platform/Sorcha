@@ -212,7 +212,7 @@ public class OrgKeyDerivationServiceTests : IDisposable
             x => x.Log(
                 LogLevel.Warning,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((o, t) => o.ToString()!.Contains("DID revocation event should be published")),
+                It.Is<It.IsAnyType>((o, t) => o!.ToString()!.Contains("DID revocation event should be published")),
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Never,
@@ -240,7 +240,7 @@ public class OrgKeyDerivationServiceTests : IDisposable
             x => x.Log(
                 LogLevel.Warning,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((o, t) => o.ToString()!.Contains("does NOT update the published org DID document")),
+                It.Is<It.IsAnyType>((o, t) => o!.ToString()!.Contains("does NOT update the published org DID document")),
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once,

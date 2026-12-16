@@ -458,7 +458,7 @@ public class SystemRegisterBootstrapperTests
             l => l.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Subscribed peer-service to system register")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Subscribed peer-service to system register")),
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.AtLeastOnce);
@@ -508,7 +508,7 @@ public class SystemRegisterBootstrapperTests
             l => l.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Subscribed peer-service to system register")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Subscribed peer-service to system register")),
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Never,
@@ -519,7 +519,7 @@ public class SystemRegisterBootstrapperTests
             l => l.Log(
                 LogLevel.Warning,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("REFUSED")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("REFUSED")),
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.AtLeastOnce);
@@ -623,7 +623,7 @@ public class SystemRegisterBootstrapperTests
             l => l.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("bootstrap completed")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("bootstrap completed")),
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -724,7 +724,7 @@ public class SystemRegisterBootstrapperTests
             l => l.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("bootstrap completed")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("bootstrap completed")),
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Never,
@@ -780,7 +780,7 @@ public class SystemRegisterBootstrapperTests
                 l => l.Log(
                     LogLevel.Information,
                     It.IsAny<EventId>(),
-                    It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("bootstrap started")),
+                    It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("bootstrap started")),
                     It.IsAny<Exception?>(),
                     It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
                 Times.Once,

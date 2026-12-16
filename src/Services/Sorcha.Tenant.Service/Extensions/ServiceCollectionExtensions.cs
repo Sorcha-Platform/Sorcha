@@ -412,8 +412,8 @@ public static class ServiceCollectionExtensions
 
         services.AddFido2(options =>
         {
-            options.ServerDomain = serverDomain;
-            options.ServerName = fido2Config["ServerName"];
+            options.RPID = serverDomain;
+            options.RPName = fido2Config["ServerName"];
             options.Origins = origins;
             options.TimestampDriftTolerance = fido2Config.GetValue<int>("TimestampDriftTolerance", 300000);
         });

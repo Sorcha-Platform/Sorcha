@@ -199,7 +199,7 @@ public class ValidatorOrchestratorTests
             x => x.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Redis-persisted")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Redis-persisted")),
                 It.IsAny<Exception>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
