@@ -9,7 +9,7 @@
 #   2. copy wwwroot into the Capacitor wrapper's  www/
 #   3. rewrite Blazor's <base href="/<app>/"> to "/"   (Capacitor serves www/ at root)
 #   4. strip *.br/*.gz precompressed dupes the webview won't content-negotiate (slims the APK)
-#   5. npx cap sync                    (only once a native platform has been added)
+#   5. npm ci, then npx cap sync                    (only once a native platform has been added)
 #
 # TWO APPS (Feature 185):
 #
@@ -74,8 +74,15 @@ log "strip precompressed dupes"
 find "$WRAP/www" \( -name '*.br' -o -name '*.gz' \) -delete
 du -sh "$WRAP/www"
 
-log "cap sync"
 cd "$WRAP"
+
+# cap sync pins the native Capacitor version from node_modules, NOT from the lockfile. A stale
+# node_modules silently rewrites the native pin back to the old version, so a security bump would
+# build green and ship without the fix. Install exactly what the lockfile says, every time.
+log "npm ci"
+npm ci --no-audit --no-fund
+
+log "cap sync"
 if [ -d android ] || [ -d ios ]; then
   npx --no-install cap sync
 else

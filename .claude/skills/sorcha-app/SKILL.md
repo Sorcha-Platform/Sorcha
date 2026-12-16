@@ -117,6 +117,12 @@ then `bundle exec fastlane <lane>`; launch it with `nohup … > ~/<lane>.log 2>&
 - **CI steps run `bash + source ~/.zprofile`** (not a login shell), so `.zprofile` must export `dotnet`,
   `JAVA_HOME` (JDK 21), `ANDROID_HOME`, ruby/gem bin — bootstrap handles this.
 - **Capacitor 8 needs JDK 21** (docs say "17+", but its Android lib compiles at Java 21) and **SDK 36**.
+- **Xcode 27 needs the scene life cycle** (2026-12-16, SEC-017). An app built with the iOS 27 SDK without
+  `UIApplicationSceneManifest` + `SceneDelegate.swift` builds and uploads fine, then does not launch. Needs
+  Capacitor 8.5+. **Launch the simulator build before any TestFlight upload**; a green lane proves nothing here.
+- **`cap sync` pins native Capacitor from `node_modules`, not the lockfile.** A stale `node_modules` rewrote
+  8.7.1 back to 8.4.0. `build-web.sh` now runs `npm ci` first; after a bump, check `CapApp-SPM/Package.swift`.
+- **TestFlight builds expire 90 days after upload.** "The app no longer opens" usually means republish.
 - **Toolchain unblocked (Xcode 26.5 / clang 21, 2026-06-18):** native gems compile, `Gemfile.lock` is
   committed, lanes run via `bundle exec fastlane` (deterministic). Earlier Xcode 15.4 blocked this — its
   clang lacked the C23 `<stdckdint.h>` ruby needs.
