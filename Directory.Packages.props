@@ -225,7 +225,8 @@
     <PackageVersion Include="YamlDotNet" Version="18.1.1" />
     <!-- Reverse Proxy -->
     <PackageVersion Include="Yarp.ReverseProxy" Version="2.3.0" />
-    <!-- Blazor Diagrams -->
-    <PackageVersion Include="Z.Blazor.Diagrams" Version="3.0.5" />
+    <!-- Blazor Diagrams. Do NOT take 3.0.5 while images build on the .NET 10 SDK: it was packed with SDK 11 and
+         lists its CSS/JS in a manifest SDK 10 silently ignores, so both 404 and diagrams break. Builds stay green. -->
+    <PackageVersion Include="Z.Blazor.Diagrams" Version="3.0.4.1" />
   </ItemGroup>
 </Project>
