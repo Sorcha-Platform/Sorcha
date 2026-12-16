@@ -203,7 +203,7 @@ public class RegisterHubConnectionTests
             x => x.Log(
                 LogLevel.Warning,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("not connected")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("not connected")),
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);

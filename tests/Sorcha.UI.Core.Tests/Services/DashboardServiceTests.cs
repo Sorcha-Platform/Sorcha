@@ -121,7 +121,7 @@ public class DashboardServiceTests : IDisposable
             x => x.Log(
                 LogLevel.Warning,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((o, t) => o.ToString()!.Contains("Failed to fetch dashboard stats")),
+                It.Is<It.IsAnyType>((o, t) => o!.ToString()!.Contains("Failed to fetch dashboard stats")),
                 It.IsAny<Exception>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -153,7 +153,7 @@ public class DashboardServiceTests : IDisposable
             x => x.Log(
                 LogLevel.Error,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((o, t) => o.ToString()!.Contains("Error fetching dashboard statistics")),
+                It.Is<It.IsAnyType>((o, t) => o!.ToString()!.Contains("Error fetching dashboard statistics")),
                 It.IsAny<Exception>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);

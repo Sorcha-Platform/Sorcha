@@ -114,8 +114,8 @@ public class RedisCacheStoreTests
             .FirstOrDefault(i => i.Method.Name == "StringSetAsync");
         invocation.Should().NotBeNull("StringSetAsync should have been called");
 
-        var storedKey = (RedisKey)invocation!.Arguments[0];
-        var storedValue = (RedisValue)invocation.Arguments[1];
+        var storedKey = (RedisKey)invocation!.Arguments[0]!;
+        var storedValue = (RedisValue)invocation.Arguments[1]!;
         storedKey.ToString().Should().Be("test:user:2");
         storedValue.ToString().Should().Contain("Bob");
     }
@@ -291,7 +291,7 @@ public class RedisCacheStoreTests
             .FirstOrDefault(i => i.Method.Name == "StringSetAsync");
         setInvocation.Should().NotBeNull("SetAsync should store the factory result");
 
-        var storedValue = (RedisValue)setInvocation!.Arguments[1];
+        var storedValue = (RedisValue)setInvocation!.Arguments[1]!;
         storedValue.ToString().Should().Contain("Fresh");
     }
 

@@ -56,7 +56,7 @@ public class EncryptionAuditLoggerTests
             x => x.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Encryption operation succeeded")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Encryption operation succeeded")),
                 null,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -77,7 +77,7 @@ public class EncryptionAuditLoggerTests
             x => x.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("TestProvider")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("TestProvider")),
                 null,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -99,7 +99,7 @@ public class EncryptionAuditLoggerTests
             x => x.Log(
                 LogLevel.Error,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Encryption operation failed")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Encryption operation failed")),
                 exception,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -120,7 +120,7 @@ public class EncryptionAuditLoggerTests
             x => x.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Decryption operation succeeded")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Decryption operation succeeded")),
                 null,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -142,7 +142,7 @@ public class EncryptionAuditLoggerTests
             x => x.Log(
                 LogLevel.Error,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Decryption operation failed")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Decryption operation failed")),
                 exception,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -163,7 +163,7 @@ public class EncryptionAuditLoggerTests
             x => x.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("CreateKey operation succeeded")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("CreateKey operation succeeded")),
                 null,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -185,7 +185,7 @@ public class EncryptionAuditLoggerTests
             x => x.Log(
                 LogLevel.Error,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("CreateKey operation failed")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("CreateKey operation failed")),
                 exception,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -207,7 +207,7 @@ public class EncryptionAuditLoggerTests
             x => x.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("KeyExists operation completed")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("KeyExists operation completed")),
                 null,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -227,7 +227,7 @@ public class EncryptionAuditLoggerTests
             x => x.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Encryption provider initialized")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Encryption provider initialized")),
                 null,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -248,7 +248,7 @@ public class EncryptionAuditLoggerTests
             x => x.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Encryption keys loaded")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Encryption keys loaded")),
                 null,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -310,7 +310,7 @@ public class EncryptionAuditLoggerTests
             x => x.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("None")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("None")),
                 null,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -365,7 +365,7 @@ public class EncryptionAuditLoggerTests
             x => x.Log(
                 LogLevel.Error,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("InvalidOperationException")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("InvalidOperationException")),
                 exception,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -388,7 +388,7 @@ public class EncryptionAuditLoggerTests
             x => x.Log(
                 LogLevel.Information,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Success")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Success")),
                 null,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Exactly(4));
@@ -407,7 +407,7 @@ public class EncryptionAuditLoggerTests
             x => x.Log(
                 It.IsAny<LogLevel>(),
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Operation: Encrypt")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Operation: Encrypt")),
                 null,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -418,7 +418,7 @@ public class EncryptionAuditLoggerTests
             x => x.Log(
                 It.IsAny<LogLevel>(),
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Operation: Decrypt")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Operation: Decrypt")),
                 null,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -429,7 +429,7 @@ public class EncryptionAuditLoggerTests
             x => x.Log(
                 It.IsAny<LogLevel>(),
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Operation: CreateKey")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Operation: CreateKey")),
                 null,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
@@ -440,7 +440,7 @@ public class EncryptionAuditLoggerTests
             x => x.Log(
                 It.IsAny<LogLevel>(),
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Operation: KeyExists")),
+                It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Operation: KeyExists")),
                 null,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
