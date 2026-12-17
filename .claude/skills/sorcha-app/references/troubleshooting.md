@@ -75,6 +75,21 @@ process alive, socket to `17.56.x:443` ends in `CLOSE_WAIT`)
    Process" avoids churn when Homebrew bumps Ruby's Cellar path. Must be a permanent rule — the CI
    daemon is headless too.
 
+**Ruby / bundler HTTPS fails `certificate verify failed (unable to get local issuer certificate)`**
+→ Not Little Snitch and not AVG interception (check the issuer with `openssl s_client`: it is the real one).
+   A Homebrew upgrade linked Ruby to `openssl@4`, whose default `/opt/homebrew/etc/openssl@4/cert.pem`
+   does not exist. `curl` still works because it uses the system trust store.
+→ The Fastfile falls back to Homebrew's CA bundle by itself. `bundle install` runs before the Fastfile, so
+   for that: `export SSL_CERT_FILE=/opt/homebrew/etc/ca-certificates/cert.pem`. Never turn verification off.
+
+**`ios_beta` ends `Error uploading ipa file … CDUploaderStateInfoResumeFilePath … The file doesn't exist`**
+→ FALSE FAILURE on fastlane < 2.243: the same log says `UPLOAD SUCCEEDED with no errors`, and the build
+   appears in App Store Connect about 5 minutes later. Do NOT re-run, it uploads a duplicate. Newer
+   fastlane clears the stray error.
+
+**The installed TestFlight app stops opening**
+→ TestFlight builds expire after 90 days. Ship a new `ios_beta`; nothing is wrong with the app.
+
 **`match` itself hangs importing the cert / "User interaction is not allowed" on the keychain**
 → `login.keychain` is locked over SSH and under the runner LaunchDaemon (no GUI session).
 → The lanes call `setup_ci(force: true)` before `match` (temporary keychain). Already in the Fastfile.
