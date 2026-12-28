@@ -105,8 +105,9 @@
 
             <h2>Cryptography</h2>
             <ul>
-                <li><strong>ML-DSA (FIPS 204)</strong> post-quantum signatures as the core, default signing path; <strong>ML-KEM (FIPS 203)</strong> key encapsulation; additional FIPS-205 (SLH-DSA) primitives present in the cryptography library.</li>
-                <li><strong>BIP-32/39/44</strong> hierarchical deterministic wallets; ED25519, P-256 and RSA-4096 also supported.</li>
+                <li><strong>ED25519</strong> signatures by default; P-256 and RSA-4096 also supported.</li>
+                <li>Opt-in post-quantum wallets: <strong>ML-DSA (FIPS 204)</strong> and SLH-DSA (FIPS 205) signatures, <strong>ML-KEM (FIPS 203)</strong> key encapsulation.</li>
+                <li><strong>BIP-32/39/44</strong> hierarchical deterministic wallets.</li>
                 <li><strong>Per-recipient key wrapping</strong> for selective disclosure — each party's data is sealed to a key only they hold, so the operator cannot read what it was not given access to.</li>
                 <li>Append-only registers with <strong>Merkle dockets</strong> and SHA-256 hash linkage.</li>
             </ul>
@@ -114,9 +115,9 @@
             <h2>Standards</h2>
             <p>
                 OpenID4VCI (issuance), OpenID4VP (presentation), SD-JWT VC, W3C Verifiable Credentials
-                2.0, and the <code class="mono">did:sorcha</code> DID method. The HAIP service bridges the
-                classical-signature requirement at the wallet boundary with a classical co-key derived
-                alongside the post-quantum keys.
+                2.0, and the <code class="mono">did:sorcha</code> DID method. HAIP requires classical
+                signatures at the wallet boundary, so a post-quantum wallet derives a classical co-key
+                for it.
             </p>
 
             <h2>Run it</h2>

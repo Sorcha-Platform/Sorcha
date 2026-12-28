@@ -274,7 +274,7 @@ The former per-service `docs/reference/status/*` snapshots have been removed —
   - Test results: TOTP endpoint tests + CLI command tests committed
 
 ### 2026-02-25
-- **040-Quantum-Safe-Crypto** (74 tasks, 10 phases — post-quantum cryptography with CNSA 2.0 compliance)
+- **040-Quantum-Safe-Crypto** (74 tasks, 10 phases — post-quantum cryptography at NIST Level 3; not CNSA 2.0 compliant, which requires ML-DSA-87 and ML-KEM-1024)
   - **Algorithm Support Matrix:**
     | Algorithm | Type | Security Level | Key Size | Signature Size |
     |-----------|------|---------------|----------|----------------|
@@ -283,7 +283,7 @@ The former per-service `docs/reference/status/*` snapshots have been removed —
     | SLH-DSA-128s | Hash-based sig | NIST Level 1 | 32 bytes | 7,856 bytes |
     | BLS12-381 | Pairing signature | 128-bit | 48 bytes | 96 bytes |
   - Hybrid signing: classical (ED25519/P-256) + PQC (ML-DSA-65) dual signatures for quantum resistance
-  - Per-register crypto policy: governance-controlled algorithm acceptance, required algorithms, and migration deadlines
+  - Per-register crypto policy: governance-controlled record of accepted and required algorithms (stored, not yet enforced per transaction)
   - SLH-DSA-128s: stateless hash-based signatures as conservative fallback for lattice cryptanalysis concerns
   - ws2-prefixed Bech32m addresses: quantum-safe wallet addresses with error-correcting encoding
   - ML-KEM-768 payload encryption: quantum-safe KEM + AES-256-GCM hybrid for confidential payloads

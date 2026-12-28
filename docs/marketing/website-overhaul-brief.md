@@ -54,11 +54,11 @@ is proprietary.
 - **SME trade finance** — a buyer's wallet signature on an invoice is the trust anchor for
   lenders; no intermediary needs to vouch for the data.
 
-**Cryptographic posture to highlight (true):** ML-DSA (NIST FIPS 204) + ML-KEM (FIPS 203)
-post-quantum signatures as core (not a side feature); BIP32/39/44 HD wallets; JSON-Pointer
+**Cryptographic posture to highlight:** ML-DSA (NIST FIPS 204) + ML-KEM (FIPS 203)
+available per wallet, with ED25519 as the default (corrected 2026-12-28); BIP32/39/44 HD wallets; JSON-Pointer
 selective disclosure with per-recipient key wrapping; Merkle dockets with SHA-256 hash
 linkage. **Honest gaps you must NOT paper over:** HAIP 1.0 mandates classical signatures at
-the wallet boundary (Sorcha bridges with a classical co-key); SLH-DSA and BBS+
+the wallet boundary (Sorcha bridges with a classical co-key); BBS+
 zero-knowledge proofs are not yet implemented (current selective disclosure is show/hide,
 not zero-knowledge).
 

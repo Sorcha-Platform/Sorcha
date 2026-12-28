@@ -133,9 +133,10 @@ cryptographic primitive is a published standard. Nothing is proprietary.
 
 ## Cryptographic Posture — What to Highlight
 
-Sorcha's PQC posture is ahead of most competitors and genuinely relevant for long-lived
-records:
-- ML-DSA (NIST FIPS 204) and ML-KEM (NIST FIPS 203) are core, not branch-feature
+Sorcha's PQC support is relevant for long-lived records. It is **opt-in per wallet**, so do
+**not** call it core, default, primary or unique:
+- ML-DSA (NIST FIPS 204), SLH-DSA (FIPS 205) and ML-KEM (NIST FIPS 203) are implemented and
+  selectable per wallet
 - BIP32/39/44 hierarchical deterministic wallets for portable, self-sovereign key management
 - JSON Pointer selective disclosure with per-recipient symmetric key wrapping — the platform
   **cannot** look at data it wasn't given the key for; this is architectural, not policy
@@ -145,7 +146,10 @@ records:
 Known honest gaps (do not overclaim):
 - HAIP 1.0 mandates classical signatures (ES256/EdDSA) at the wallet boundary — Sorcha
   bridges this with a classical co-key derived alongside PQC primary keys
-- SLH-DSA (hash-based, CNSA 2.0 diversity primitive) is not yet implemented
+- Wallets default to ED25519, dockets are signed with ED25519, and service tokens use
+  HMAC-SHA256. A register's crypto policy is not yet enforced per transaction
+- Never claim CNSA 2.0 compliance: it requires ML-DSA-87 and ML-KEM-1024, and Sorcha
+  implements ML-DSA-65 and ML-KEM-768
 - BBS+ zero-knowledge proofs are not yet implemented (current selective disclosure is
   show/hide, not zero-knowledge predicate proofs)
 

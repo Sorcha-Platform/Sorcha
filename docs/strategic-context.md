@@ -135,9 +135,11 @@ cryptographic primitive is a published standard. Nothing is proprietary.
 
 Sorcha's PQC posture is genuinely relevant for long-lived records. Do **not** frame it as
 unique or first — other VC platforms ship PQC too (e.g. Procivis One ships ML-DSA-65; IOTA
-Identity ships ML-DSA / SLH-DSA / FALCON in beta). The defensible edge is *core, default PQC
-combined with open, self-hostable workflow orchestration*, not PQC alone.
-- ML-DSA (NIST FIPS 204) and ML-KEM (NIST FIPS 203) are core, not branch-feature
+Identity ships ML-DSA / SLH-DSA / FALCON in beta). PQC is **opt-in per wallet**, so do **not**
+call it core, default or primary. The defensible edge is *open, self-hostable workflow
+orchestration with a post-quantum option*.
+- ML-DSA (NIST FIPS 204), SLH-DSA (FIPS 205) and ML-KEM (NIST FIPS 203) are implemented and
+  selectable per wallet
 - BIP32/39/44 hierarchical deterministic wallets for portable, self-sovereign key management
 - JSON Pointer selective disclosure with per-recipient symmetric key wrapping — the platform
   **cannot** look at data it wasn't given the key for; this is architectural, not policy
@@ -147,11 +149,12 @@ combined with open, self-hostable workflow orchestration*, not PQC alone.
 Known honest gaps (do not overclaim):
 - HAIP 1.0 mandates classical signatures (ES256/EdDSA) at the wallet boundary — Sorcha
   bridges this with a classical co-key derived alongside PQC primary keys
-- SLH-DSA (FIPS 205, hash-based, CNSA 2.0 diversity primitive) is implemented in the
-  cryptography library but is **not the default signing path** — ML-DSA-65 is the default.
-  Public line: "ML-DSA (FIPS 204) is the core, default post-quantum signature; additional
-  FIPS-205 (SLH-DSA) primitives are present in the cryptography library." Never publish
-  "SLH-DSA not implemented."
+- Wallets default to ED25519, dockets are signed with ED25519, and service tokens use
+  HMAC-SHA256. A register's crypto policy is not yet enforced per transaction.
+  Public line: "Post-quantum signatures (ML-DSA, SLH-DSA) and key encapsulation (ML-KEM) are
+  available per wallet; ED25519 is the default." Never publish "SLH-DSA not implemented."
+- Never claim CNSA 2.0 compliance: it requires ML-DSA-87 and ML-KEM-1024, and Sorcha
+  implements ML-DSA-65 and ML-KEM-768
 - BBS+ zero-knowledge proofs are not yet implemented (current selective disclosure is
   show/hide, not zero-knowledge predicate proofs)
 

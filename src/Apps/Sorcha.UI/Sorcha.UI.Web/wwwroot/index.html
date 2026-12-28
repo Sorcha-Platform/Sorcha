@@ -309,19 +309,19 @@
     <section class="section section-ink panel" aria-labelledby="pqc-h">
         <div class="container">
             <div class="section-head">
-                <span class="section-eyebrow">Quantum-safe</span>
+                <span class="section-eyebrow">Post-quantum option</span>
                 <h2 id="pqc-h">Built for records that outlive today's cryptography.</h2>
                 <p class="section-sub">
                     Some records have to stay verifiable for decades — a product passport, a property
-                    history, a regulatory audit trail. Sorcha uses <strong>ML-DSA (FIPS 204)</strong>
-                    post-quantum signatures and <strong>ML-KEM (FIPS 203)</strong> key encapsulation as
-                    a core part of the platform, not a side feature.
+                    history, a regulatory audit trail. Any wallet can opt in to
+                    <strong>ML-DSA (FIPS 204)</strong> post-quantum signatures, or to
+                    <strong>ML-KEM (FIPS 203)</strong> key encapsulation. The default today is ED25519.
                 </p>
             </div>
             <div class="grid-2">
                 <div class="card reveal">
                     <h3>The honest boundary</h3>
-                    <p>The HAIP wallet boundary still requires classical signatures today; Sorcha bridges this with a classical co-key derived alongside the post-quantum keys.</p>
+                    <p>Post-quantum is a choice, not the default, and the validators that seal the register sign with ED25519. The HAIP wallet boundary requires classical signatures, so a post-quantum wallet derives a classical co-key for it.</p>
                 </div>
                 <div class="card reveal">
                     <h3>What's on the roadmap</h3>
