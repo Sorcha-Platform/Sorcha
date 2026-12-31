@@ -10,6 +10,7 @@ using Refit;
 using Sorcha.Cli.Infrastructure;
 using Sorcha.Cli.Models;
 using Sorcha.Cli.Services;
+using Sorcha.Cryptography.Utilities;
 using Sorcha.Register.Models;
 using Sorcha.Register.Models.Enums;
 using Sorcha.Wallet.Contracts.Constants;
@@ -637,11 +638,22 @@ public class RegisterCreateCommand : Command
                         return ExitCodes.NotFound;
                     }
 
-                    // The wallet sign endpoint does not return a signature algorithm, so ED25519 (the
-                    // platform default for register attestations) is used. This is unchanged behaviour:
-                    // the former SignTransactionResponse.Algorithm field was never populated by the
-                    // server, so the previous Enum.TryParse always fell through to this default.
-                    var algorithm = SignatureAlgorithm.ED25519;
+                    // SEC-016: the wallet sign endpoint now returns the algorithm that signed. It is
+                    // resolved through the registry; an absent or unknown value is an error, never
+                    // Ed25519 (which mislabelled any other signer in the genesis roster).
+                    SignatureAlgorithm algorithm;
+                    try
+                    {
+                        algorithm = SignatureAlgorithmNames.ToSignatureEnum<SignatureAlgorithm>(signResponse.Algorithm);
+                    }
+                    catch (Exception ex) when (ex is UnknownAlgorithmException
+                        or AlgorithmPurposeMismatchException or NotSupportedException)
+                    {
+                        ConsoleHelper.WriteError(
+                            $"The wallet service did not return a usable signing algorithm for wallet "
+                            + $"'{attestation.WalletId}' ({ex.Message}). Upgrade the wallet service.");
+                        return ExitCodes.GeneralError;
+                    }
 
                     signedAttestations.Add(new SignedAttestation
                     {

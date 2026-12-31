@@ -875,6 +875,113 @@ public class RegisterCreationOrchestratorTests
 
     #endregion
 
+    #region SEC-016 roster algorithm (no ED25519 fallback)
+
+    /// <summary>
+    /// SEC-016 F6: the roster entry's algorithm comes from the signer. The previous
+    /// <c>Enum.TryParse(...) ? a : ED25519</c> could not parse the canonical hyphenated name
+    /// <c>"ML-DSA-65"</c>, so an ML-DSA-65 validator was silently recorded as Ed25519.
+    /// </summary>
+    [Theory]
+    [InlineData("ML-DSA-65", SignatureAlgorithm.ML_DSA_65)]
+    [InlineData("NISTP256", SignatureAlgorithm.NISTP256)]
+    [InlineData("ED25519", SignatureAlgorithm.ED25519)]
+    public async Task FinalizeAsync_RosterAlgorithm_IsTheSignersNotED25519(
+        string signerAlgorithm, SignatureAlgorithm expected)
+    {
+        GivenSystemSigner(signerAlgorithm);
+
+        var record = await FinalizeAndCaptureControlRecordAsync();
+
+        record.Validators.Should().NotBeNull();
+        record.Validators!.Validators.Should().HaveCount(2, "docket-signing and blueprint-publish entries");
+        record.Validators.Validators.Should().OnlyContain(v => v.Algorithm == expected,
+            "the roster must record the algorithm that actually signed");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("ED-25519-ish")]
+    [InlineData("ML-KEM-768")] // a KEM cannot sign; it must not become a signing roster entry
+    public async Task FinalizeAsync_RosterAlgorithmUnusable_FailsInsteadOfLabellingED25519(string signerAlgorithm)
+    {
+        GivenSystemSigner(signerAlgorithm);
+
+        var act = FinalizeAndCaptureControlRecordAsync;
+
+        await act.Should().ThrowAsync<Exception>(
+            "an unknown or non-signing algorithm used to be recorded as ED25519");
+        _mockRegisterManager.Verify(m => m.CreateRegisterAsync(
+            It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(),
+            It.IsAny<bool>(), It.IsAny<RegisterPurpose>(), It.IsAny<RegisterSyncState?>(),
+            It.IsAny<RegisterControlRecord?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    private void GivenSystemSigner(string algorithm) =>
+        _mockSigningService
+            .Setup(s => s.SignAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SystemSignResult
+            {
+                Signature = new byte[] { 1, 2, 3, 4 },
+                PublicKey = new byte[] { 5, 6, 7, 8 },
+                Algorithm = algorithm,
+                WalletAddress = "system-wallet-001"
+            });
+
+    private async Task<RegisterControlRecord> FinalizeAndCaptureControlRecordAsync()
+    {
+        _mockHashProvider
+            .Setup(h => h.ComputeHash(It.IsAny<byte[]>(), HashType.SHA256))
+            .Returns(new byte[32]);
+
+        var initiateResponse = await _orchestrator.InitiateAsync(new InitiateRegisterCreationRequest
+        {
+            Name = "Roster Algorithm Register",
+            Owners = new List<OwnerInfo> { new() { UserId = "user-001", WalletId = "wallet-001" } }
+        });
+
+        _mockCryptoModule
+            .Setup(c => c.VerifyAsync(
+                It.IsAny<byte[]>(), It.IsAny<byte[]>(), It.IsAny<byte>(),
+                It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CryptoStatus.Success);
+
+        RegisterControlRecord? captured = null;
+        _mockRegisterManager
+            .Setup(m => m.CreateRegisterAsync(
+                It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(),
+                It.IsAny<bool>(), It.IsAny<RegisterPurpose>(), It.IsAny<RegisterSyncState?>(),
+                It.IsAny<RegisterControlRecord?>(), It.IsAny<CancellationToken>()))
+            .Callback<string, bool, bool, string?, string?, bool, RegisterPurpose, RegisterSyncState?, RegisterControlRecord?, CancellationToken>(
+                (_, _, _, _, _, _, _, _, record, _) => captured = record)
+            .ReturnsAsync(new Sorcha.Register.Models.Register
+            {
+                Id = initiateResponse.RegisterId,
+                Name = "Roster Algorithm Register",
+                CreatedAt = DateTime.UtcNow
+            });
+
+        await _orchestrator.FinalizeAsync(new FinalizeRegisterCreationRequest
+        {
+            RegisterId = initiateResponse.RegisterId,
+            Nonce = initiateResponse.Nonce,
+            SignedAttestations = initiateResponse.AttestationsToSign.Select(a => new SignedAttestation
+            {
+                AttestationData = a.AttestationData,
+                PublicKey = Convert.ToBase64String(new byte[32]),
+                Signature = Convert.ToBase64String(new byte[64]),
+                Algorithm = SignatureAlgorithm.ED25519
+            }).ToList()
+        });
+
+        captured.Should().NotBeNull("FinalizeAsync should create the register with its control record");
+        return captured!;
+    }
+
+    #endregion
+
     #region Genesis Roster Payload Projection
 
     /// <summary>

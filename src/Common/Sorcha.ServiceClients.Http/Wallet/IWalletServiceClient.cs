@@ -479,7 +479,8 @@ public record WalletSignResult
     public required string SignedBy { get; init; }
 
     /// <summary>
-    /// Cryptographic algorithm used (ED25519, NISTP256, RSA4096)
+    /// Canonical registry name of the algorithm that signed (for example ED25519, NISTP256,
+    /// ML-DSA-65), as the Wallet Service reported it. Never a guessed default (SEC-016).
     /// </summary>
     public required string Algorithm { get; init; }
 }

@@ -830,6 +830,35 @@ public class WalletManager : IWalletService
         bool isPreHashed = false,
         CancellationToken cancellationToken = default)
     {
+        var result = await SignTransactionWithAlgorithmAsync(
+            walletAddress, transactionData, derivationPath, isPreHashed, cancellationToken);
+        return (result.Signature, result.PublicKey);
+    }
+
+    /// <summary>
+    /// Signs transaction data and reports the algorithm that signed it (SEC-016 F4).
+    /// </summary>
+    /// <remarks>
+    /// Every path (primary key, derivation path, KMS-resident) signs with the wallet's own
+    /// algorithm: a derived purpose key is derived with <c>wallet.Algorithm</c> too. The returned
+    /// name is that algorithm's canonical registry name, so a caller never has to guess it.
+    /// </remarks>
+    /// <param name="walletAddress">Wallet address.</param>
+    /// <param name="transactionData">Data to sign.</param>
+    /// <param name="derivationPath">Optional derivation path (BIP44 or a <c>sorcha:*</c> context).</param>
+    /// <param name="isPreHashed">Whether <paramref name="transactionData"/> is already a digest.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The signature, verifying public key and canonical algorithm name.</returns>
+    /// <exception cref="Sorcha.Cryptography.Utilities.UnknownAlgorithmException">
+    /// The wallet's recorded algorithm is not in the registry.
+    /// </exception>
+    public async Task<WalletSignatureResult> SignTransactionWithAlgorithmAsync(
+        string walletAddress,
+        byte[] transactionData,
+        string? derivationPath = null,
+        bool isPreHashed = false,
+        CancellationToken cancellationToken = default)
+    {
         if (string.IsNullOrWhiteSpace(walletAddress))
             throw new ArgumentException("Wallet address cannot be empty", nameof(walletAddress));
         if (transactionData == null || transactionData.Length == 0)
@@ -842,6 +871,11 @@ public class WalletManager : IWalletService
             {
                 throw new InvalidOperationException($"Wallet {walletAddress} not found");
             }
+
+            // Canonical name of the algorithm every branch below signs with. Resolved before signing,
+            // so an unrecognised recorded algorithm fails closed instead of producing an unlabelled
+            // signature.
+            var algorithm = Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(wallet.Algorithm).CanonicalName;
 
             byte[] signature;
             byte[] publicKey;
@@ -958,8 +992,8 @@ public class WalletManager : IWalletService
                 SignedBy = walletAddress
             }, cancellationToken);
 
-            _logger.LogInformation("Signed transaction for wallet {Address}", walletAddress);
-            return (signature, publicKey);
+            _logger.LogInformation("Signed transaction for wallet {Address} with {Algorithm}", walletAddress, algorithm);
+            return new WalletSignatureResult(signature, publicKey, algorithm);
         }
         catch (Exception ex)
         {

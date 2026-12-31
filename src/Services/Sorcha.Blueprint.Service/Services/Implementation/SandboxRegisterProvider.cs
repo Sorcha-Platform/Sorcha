@@ -334,11 +334,10 @@ public sealed class SandboxRegisterProvider : ISandboxRegisterProvider
     }
 
     /// <summary>
-    /// Maps the wallet service's algorithm string onto the register <see cref="SignatureAlgorithm"/>,
-    /// defaulting to ED25519 (the sandbox-owner wallet's algorithm) when unrecognised.
+    /// Maps the wallet service's algorithm name onto the register <see cref="SignatureAlgorithm"/>
+    /// through the algorithm registry. Throws on an absent or unknown name (SEC-016 F6): it used to
+    /// default to ED25519, which mislabelled every non-Ed25519 signer.
     /// </summary>
     private static SignatureAlgorithm ParseAlgorithm(string algorithm) =>
-        Enum.TryParse<SignatureAlgorithm>(algorithm, ignoreCase: true, out var parsed)
-            ? parsed
-            : SignatureAlgorithm.ED25519;
+        Sorcha.Cryptography.Utilities.SignatureAlgorithmNames.ToSignatureEnum<SignatureAlgorithm>(algorithm);
 }

@@ -1579,25 +1579,38 @@ POST /api/wallets
 #### 2. Sign Transaction
 
 ```http
-POST /api/wallets/{id}/sign
+POST /api/v1/wallets/{address}/sign
 ```
 
-**Request Body:**
+**Request Body** (`SignTransactionRequest`):
 ```json
 {
-  "data": "SGVsbG8gV29ybGQ=",  // Base64-encoded data
-  "algorithm": "ED25519"
+  "transactionData": "SGVsbG8gV29ybGQ=",          // Base64-encoded data
+  "derivationPath": "sorcha:docket-signing",       // optional: sign with a derived purpose key
+  "isPreHashed": true                              // optional: transactionData is already a digest
 }
 ```
 
-**Response:** `200 OK`
+**Response:** `200 OK` (`SignTransactionResponse`)
 ```json
 {
-  "signature": "3045022100...",  // Base64-encoded signature
-  "algorithm": "ED25519",
-  "timestamp": "2025-11-17T12:05:00Z"
+  "signature": "MEUCIQ...",                        // Base64-encoded signature
+  "signedBy": "ws11q...",
+  "signedAt": "2026-12-31T12:05:00Z",
+  "publicKey": "Base64...",                        // derived key's public key when derivationPath is set
+  "algorithm": "ED25519"                           // SEC-016: the algorithm that signed
 }
 ```
+
+**`algorithm` (SEC-016, additive).** The canonical registry name of the algorithm that produced
+`signature` and that `publicKey` belongs to: `ED25519`, `NISTP256`, `RSA4096`, `ML-DSA-65`,
+`SLH-DSA-128s` or `SLH-DSA-192s`. It is reported on every path: the primary key, a derivation-path
+(purpose) key, a KMS-resident key and delegated organisation signing. A derived key is derived with the
+wallet's own algorithm, so it reports that. For `hybridMode` it is the **classical** half's algorithm,
+matching `publicKey`; the PQC algorithm is inside the hybrid signature JSON. Clients must treat an
+absent value as an error: `WalletServiceClient` now throws `InvalidOperationException` rather than
+assuming `ED25519` (which mislabelled every other key). Deploy the Wallet Service before services that
+use the new client.
 
 **Signing with an organisation-owned wallet (#1643).** When the caller does not own the wallet, the
 signature is produced only if **all** of these hold at signing time; otherwise `403 Forbidden` plus a

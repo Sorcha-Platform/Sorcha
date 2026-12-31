@@ -154,6 +154,34 @@ Service will start at:
 }
 ```
 
+### Default algorithms for new keys (SEC-016)
+
+The algorithm for every **new** server-created key comes from one validated setting, never a literal:
+
+```json
+{
+  "Cryptography": {
+    "DefaultSigningAlgorithm": "ED25519",
+    "DefaultEncryptionAlgorithm": null
+  }
+}
+```
+
+| Setting | Default | Used for |
+|---------|---------|----------|
+| `Cryptography:DefaultSigningAlgorithm` | `ED25519` | System / validator wallets (`POST /api/v1/wallets/system`, and `/system/recover` when the request omits `algorithm`), organisation master keys (`POST /api/wallets/org/{orgId}/master-key`), org-derived user keys and their rotations, citizen status-list signer wallets. Tenant uses it for the bootstrap org wallet; Blueprint for sandbox-owner and rehearsal wallets. |
+| `Cryptography:DefaultEncryptionAlgorithm` | `null` | Nothing reads it yet. `null` is today's behaviour: each payload key is wrapped to the recipient's own wallet algorithm. Phase 2 sets `ML-KEM-768`. |
+
+Registered with `AddCryptographyDefaults(configuration)` (`Sorcha.Cryptography.Extensions`) in Wallet,
+Tenant and Blueprint, and validated with `ValidateOnStart` against `AlgorithmRegistry`: an unknown name,
+the wrong purpose (a KEM as the signing default, a signature algorithm as the encryption default) or a
+status other than `Preferred` / `Acceptable` **fails host startup**. Environment variables:
+`Cryptography__DefaultSigningAlgorithm`, `Cryptography__DefaultEncryptionAlgorithm`. SEC-016 PR 12
+moves the defaults to `ML-DSA-65` / `ML-KEM-768`.
+
+The sign response (`SignTransactionResponse`) carries `algorithm`, the canonical name of the algorithm
+that signed, on every signing path (see the signing section below).
+
 > **Encryption provider config lives under the `EncryptionProvider` section (`Type` property), NOT `Wallet:EncryptionProvider`.** The service binds `EncryptionProvider:Type` (`WalletServiceExtensions` → `EncryptionProviderOptions`, section name `"EncryptionProvider"`); an older `Wallet:EncryptionProvider` bare-string form appeared in these docs but is not read by the code. Valid `Type` values and per-provider settings (Azure Key Vault / AWS KMS / GCP KMS / LinuxSecretService) are documented in the **Cloud KMS Configuration** section below. Docker sets `EncryptionProvider__Type` (e.g. `LinuxSecretService`).
 
 ### Environment Variables
@@ -277,6 +305,14 @@ unchanged.
    all refused.
 
 Refusals are **403** with a `SEC-AUDIT` log line naming the reason; successes log the grant id.
+
+**The response names the algorithm (SEC-016).** `SignTransactionResponse.algorithm` is the canonical
+registry name of the key that signed (`ED25519`, `NISTP256`, `RSA4096`, `ML-DSA-65`, `SLH-DSA-128s`,
+`SLH-DSA-192s`), produced by `WalletManager.SignTransactionWithAlgorithmAsync` on every path: primary
+key, derivation path (a derived purpose key uses the wallet's algorithm), KMS-resident and delegated
+organisation signing. Hybrid mode reports the classical half, matching `publicKey`. A wallet whose
+recorded algorithm is not in the registry fails to sign rather than producing an unlabelled signature.
+Callers must not default an absent value: the shared `WalletServiceClient` throws.
 
 - **Grants.** The `/access` group admits an Administrator of the owning organisation as well as the
   owner. Grants made that way must name contexts and may not grant `Owner`. Contexts must be named

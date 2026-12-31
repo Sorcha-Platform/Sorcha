@@ -182,12 +182,22 @@ public class WalletServiceClient : IWalletServiceClient
                 throw new InvalidOperationException("Sign response was null");
             }
 
+            // SEC-016 F4: the Wallet Service reports the algorithm that signed. An absent value is an
+            // error, never Ed25519 — that guess labelled every docket, vote, receipt, genesis and
+            // governance signature ED25519 whatever key had produced it.
+            if (string.IsNullOrWhiteSpace(signResponse.Algorithm))
+            {
+                throw new InvalidOperationException(
+                    $"Wallet service sign response for {walletAddress} did not include the signing algorithm. "
+                    + "Refusing to guess one; upgrade the Wallet Service (SEC-016).");
+            }
+
             return new WalletSignResult
             {
                 Signature = Convert.FromBase64String(signResponse.Signature),
                 PublicKey = Convert.FromBase64String(signResponse.PublicKey),
                 SignedBy = signResponse.SignedBy,
-                Algorithm = signResponse.Algorithm ?? "ED25519"
+                Algorithm = signResponse.Algorithm
             };
         }
         catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Unauthorized)
@@ -917,7 +927,10 @@ public class WalletServiceClient : IWalletServiceClient
         [JsonPropertyName("publicKey")]
         public string PublicKey { get; set; } = string.Empty;
 
-        /// <summary>Cryptographic algorithm identifier.</summary>
+        /// <summary>
+        /// Canonical registry name of the algorithm that signed. Required since SEC-016; nullable here
+        /// only so that its absence is reported as a clear error rather than a JSON exception.
+        /// </summary>
         [JsonPropertyName("algorithm")]
         public string? Algorithm { get; set; }
     }

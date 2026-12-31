@@ -268,6 +268,45 @@ public class WalletServiceApiTests
         result.SignedAt.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromMinutes(1));
     }
 
+    /// <summary>
+    /// SEC-016 F4: the sign response names the algorithm that signed, on the primary-key path and
+    /// on the derivation-path (purpose key) path. Before this, the field did not exist and every
+    /// caller guessed ED25519.
+    /// </summary>
+    [Theory]
+    [InlineData("ED25519", null, "ED25519")]
+    [InlineData("ED25519", "sorcha:docket-signing", "ED25519")]
+    [InlineData("NISTP256", null, "NISTP256")]
+    [InlineData("NISTP256", "sorcha:register-attestation", "NISTP256")]
+    public async Task SignTransaction_ReturnsTheSigningAlgorithm(
+        string walletAlgorithm, string? derivationPath, string expectedAlgorithm)
+    {
+        var createResponse = await _client.PostAsJsonAsync("/api/v1/wallets", new CreateWalletRequest
+        {
+            Name = $"Algorithm {walletAlgorithm} Wallet",
+            Algorithm = walletAlgorithm,
+            WordCount = 12
+        });
+        createResponse.StatusCode.Should().Be(HttpStatusCode.Created);
+        var wallet = (await createResponse.Content.ReadFromJsonAsync<CreateWalletResponse>())!.Wallet;
+
+        var response = await _client.PostAsJsonAsync($"/api/v1/wallets/{wallet.Address}/sign", new SignTransactionRequest
+        {
+            TransactionData = Convert.ToBase64String(new byte[32]),
+            DerivationPath = derivationPath,
+            IsPreHashed = true
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var result = await response.Content.ReadFromJsonAsync<SignTransactionResponse>();
+        result!.Algorithm.Should().Be(expectedAlgorithm);
+        if (derivationPath is not null)
+        {
+            result.PublicKey.Should().NotBe(wallet.PublicKey,
+                "a derivation-path signature is made with the derived purpose key, whose algorithm is reported");
+        }
+    }
+
     [Fact]
     public async Task SignTransaction_ShouldReturnBadRequest_WhenInvalidBase64()
     {

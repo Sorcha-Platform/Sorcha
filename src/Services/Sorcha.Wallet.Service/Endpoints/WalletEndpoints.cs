@@ -1141,22 +1141,22 @@ public static class WalletEndpoints
                 }
 
                 // Sign concurrently with both wallets
-                var classicalTask = walletManager.SignTransactionAsync(
+                var classicalTask = walletManager.SignTransactionWithAlgorithmAsync(
                     address, transactionData, request.DerivationPath, request.IsPreHashed, cancellationToken);
-                var pqcTask = walletManager.SignTransactionAsync(
+                var pqcTask = walletManager.SignTransactionWithAlgorithmAsync(
                     request.PqcWalletAddress, transactionData, request.DerivationPath, request.IsPreHashed, cancellationToken);
                 await Task.WhenAll(classicalTask, pqcTask);
 
-                var (classicalSig, classicalPublicKey) = await classicalTask;
-                var (pqcSig, pqcPublicKey) = await pqcTask;
+                var classical = await classicalTask;
+                var pqc = await pqcTask;
 
                 var hybrid = new HybridSignature
                 {
-                    Classical = Convert.ToBase64String(classicalSig),
+                    Classical = Convert.ToBase64String(classical.Signature),
                     ClassicalAlgorithm = classicalWallet.Algorithm,
-                    Pqc = Convert.ToBase64String(pqcSig),
+                    Pqc = Convert.ToBase64String(pqc.Signature),
                     PqcAlgorithm = pqcWallet.Algorithm,
-                    WitnessPublicKey = Convert.ToBase64String(pqcPublicKey)
+                    WitnessPublicKey = Convert.ToBase64String(pqc.PublicKey)
                 };
 
                 return Results.Ok(new SignTransactionResponse
@@ -1164,11 +1164,16 @@ public static class WalletEndpoints
                     Signature = hybrid.ToJson(),
                     SignedBy = address,
                     SignedAt = DateTime.UtcNow,
-                    PublicKey = Convert.ToBase64String(classicalPublicKey)
+                    PublicKey = Convert.ToBase64String(classical.PublicKey),
+                    // SEC-016: the response's top-level Algorithm describes PublicKey, which is the
+                    // classical half. The PQC algorithm travels inside the hybrid signature JSON.
+                    Algorithm = classical.Algorithm
                 });
             }
 
-            var (signature, publicKey) = await walletManager.SignTransactionAsync(
+            // SEC-016 F4: the algorithm comes from the signer itself, on every path (primary key,
+            // derivation path, KMS-resident, delegated organisation signing), never from a guess.
+            var signed = await walletManager.SignTransactionWithAlgorithmAsync(
                 address,
                 transactionData,
                 request.DerivationPath,
@@ -1177,10 +1182,11 @@ public static class WalletEndpoints
 
             var response = new SignTransactionResponse
             {
-                Signature = Convert.ToBase64String(signature),
+                Signature = Convert.ToBase64String(signed.Signature),
                 SignedBy = address,
                 SignedAt = DateTime.UtcNow,
-                PublicKey = Convert.ToBase64String(publicKey)
+                PublicKey = Convert.ToBase64String(signed.PublicKey),
+                Algorithm = signed.Algorithm
             };
 
             return Results.Ok(response);
