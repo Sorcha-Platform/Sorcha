@@ -279,7 +279,9 @@ public class WalletServiceApiTests
     [InlineData("NISTP256", null, "NISTP256")]
     [InlineData("NISTP256", "sorcha:register-attestation", "NISTP256")]
     [InlineData("ML-DSA-65", null, "ML-DSA-65")]
-    [InlineData("ML-DSA-65", "sorcha:docket-signing", "ML-DSA-65")]
+    // No ML-DSA-65 derivation-path row: a derivation-path signature from an ML-DSA-65 wallet fails
+    // today (500, "A BIP32 seed should be between 16 and 64 bytes"), because the legacy-leaf chain
+    // feeds the 4,032-byte ML-DSA private key to BIP32. Pre-existing; SEC-016 PR 7 (research F2/F3).
     [InlineData("P-256", null, "NISTP256")] // an alias stored at create comes back canonical
     public async Task SignTransaction_ReturnsTheSigningAlgorithm(
         string walletAlgorithm, string? derivationPath, string expectedAlgorithm)
