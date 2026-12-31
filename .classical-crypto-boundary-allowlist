@@ -19,9 +19,7 @@ src/Apps/Sorcha.Agent/Haip/HolderKeyManager.cs|B1|test holder agent: P-256 holde
 src/Apps/Sorcha.Agent/Haip/JwtProofBuilder.cs|B1|OID4VCI proof JWT header alg ES256
 src/Apps/Sorcha.Agent/Haip/KbJwtBuilder.cs|B1|SD-JWT KB-JWT header alg ES256
 src/Apps/Sorcha.Verifier/Endpoints/DemoMintEndpoint.cs|B1|demo mint of dc+sd-jwt credentials in the HAIP-mandated ES256 shape
-src/Services/Sorcha.Wallet.Service/Endpoints/IssuanceKeyEndpoints.cs|B1|issuance-key JWK export for the HAIP issuer (slot 106 co-key)
 src/Services/Sorcha.Wallet.Service/Services/Implementation/HolderBindingKeyService.cs|B1|holder-binding JWKs for OID4VCI cnf
-src/Services/Sorcha.Wallet.Service/Services/Implementation/HolderKeyService.cs|B1|holder JWK builders for OID4VCI/VP
 src/Services/Sorcha.Wallet.Service/Services/Implementation/OrgIssuerCertKeyService.cs|B1|slot-106 P-256 issuer/verifier certificate co-key
 src/Common/Sorcha.Verifier.Engine/VerifiablePresentationValidator.cs|B2|verifies external SD-JWT VC presentations (EdDSA / ES256)
 src/Common/Sorcha.Cryptography/SdJwt/SdJwtService.cs|B2|SD-JWT VC verification and JWK to algorithm mapping
@@ -35,11 +33,9 @@ src/Apps/Sorcha.Wallet.Pwa/Services/IEnrolmentService.cs|B5|device enrolment of 
 src/Apps/Sorcha.Wallet.Pwa/Services/Signing/ManagedUserSigner.cs|B5|device-local ES256 signing result label
 src/Common/Sorcha.CitizenWallet.Abstractions/Models/EcP256PublicJwk.cs|B5|device public JWK shape, WebCrypto P-256
 src/Common/Sorcha.CitizenWallet.Abstractions/Validators/EcP256PublicJwkValidator.cs|B5|validates the device P-256 JWK
-src/Services/Sorcha.Wallet.Service/Endpoints/CitizenWalletEndpoints.cs|B5|device-key JWK parsing for citizen wallet enrolment
 src/Services/Sorcha.Wallet.Service/Services/Implementation/DelegationRenewalService.cs|B5|device delegation renewal: device JWK parsing
 src/Services/Sorcha.Wallet.Service/Services/Implementation/DeviceDelegationIssuer.cs|B5|device delegation: JWK kty/crv to JOSE alg mapping
 src/Services/Sorcha.Tenant.Service/Trust/InternalCaTrustProvider.cs|B6|tenant X.509 CA, ES256 (EUDI ARF X.509 profile)
 src/Services/Sorcha.Tenant.Service/Trust/TenantCrlBuilder.cs|B6|CRL signing, ES256
 src/Services/Sorcha.Tenant.Service/Models/OrgCertificate.cs|B6|org certificate algorithm label (X.509)
 src/Providers/Sorcha.Wallet.Providers.Azure/AzureSigningProvider.cs|B9|Azure Key Vault KMS capability check (P-256 only)
-src/Services/Sorcha.Validator.Service/Services/ValidationEngine.cs|B11|accepted-algorithm set for VERIFYING transactions, including pre-cut-over ones

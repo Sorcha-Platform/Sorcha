@@ -86,6 +86,9 @@ $patterns = @(
     "\b(?:EncryptED25519Async|EncryptNISTP256Async|EncryptRSA4096Async)\b"
     "\bSealedPublicKeyBox\.Create\b"
     "\bConvertEd25519PublicKeyToCurve25519PublicKey\b"
+    # P4: validator that accepts ONLY classical algorithm names (`[RegularExpression("^(ED25519|P-256|RSA-4096)$")]`),
+    # which makes a PQC algorithm unrepresentable at that API (e.g. InitiateWalletLinkRequest).
+    "RegularExpression\(\s*""[^""]*\b(?:$algos)\b"
 )
 $regexes = $patterns | ForEach-Object { [regex]::new($_, 'IgnoreCase') }
 # Lines where a bare literal argument only compares / lists / documents an algorithm, not defaults it.
