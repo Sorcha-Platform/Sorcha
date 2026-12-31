@@ -3183,6 +3183,25 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
                     skippedRecipients.Add(wallet);
                 }
             }
+
+            // Step 7 (#1581, SEC-016 F7): every wallet sent for resolution must come back classified.
+            // RegisterServiceClient returns an EMPTY response on a non-2xx status or a transport failure,
+            // and a partial response can omit a wallet. A wallet in none of Resolved / NotFound / Revoked
+            // is unresolved: counting it as such keeps a failed lookup from looking like "no recipients",
+            // which would skip encryption and write the payload to an encrypted register in plaintext.
+            var classified = new HashSet<string>(batchResponse.Resolved.Keys, StringComparer.OrdinalIgnoreCase);
+            classified.UnionWith(batchResponse.NotFound);
+            classified.UnionWith(batchResponse.Revoked);
+            foreach (var wallet in walletsNeedingResolution)
+            {
+                if (!classified.Contains(wallet))
+                {
+                    _logger.LogWarning(
+                        "Register key lookup returned no result for wallet {Wallet} (lookup failed or response incomplete) — treating as unresolved",
+                        wallet);
+                    skippedRecipients.Add(wallet);
+                }
+            }
         }
 
         return (recipients.ToArray(), null, skippedRecipients);

@@ -82,63 +82,12 @@ public class Transaction : ITransaction
     public ulong? DocketNumber { get; set; }
 
     /// <inheritdoc/>
-    public async Task<TransactionStatus> SignAsync(
-        string wifPrivateKey,
-        CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrEmpty(wifPrivateKey))
-            return TransactionStatus.InvalidSignature;
-
-        try
-        {
-            // Compute signing hash (double SHA-256)
-            var signingData = SerializeForSigning();
-            var hash1 = _hashProvider.ComputeHash(signingData, HashType.SHA256);
-            var hash2 = _hashProvider.ComputeHash(hash1, HashType.SHA256);
-
-            // TODO: Extract network and key from WIF
-            // For now, use ED25519
-            var network = WalletNetworks.ED25519;
-
-            // Sign the hash
-            var signResult = await _cryptoModule.SignAsync(
-                hash2,
-                (byte)network,
-                Convert.FromBase64String(wifPrivateKey), // Simplified - should decode WIF properly
-                cancellationToken);
-
-            if (!signResult.IsSuccess || signResult.Value == null)
-                return TransactionStatus.InvalidSignature;
-
-            Signature = signResult.Value;
-
-            // TODO: Calculate sender wallet from private key
-            SenderWallet = "ws1temp"; // Placeholder
-
-            // Calculate transaction ID
-            TxId = Base64Url.EncodeToString(_hashProvider.ComputeHash(
-                Signature,
-                HashType.SHA256));
-
-            return TransactionStatus.Success;
-        }
-        catch
-        {
-            return TransactionStatus.InvalidSignature;
-        }
-    }
-
-    /// <inheritdoc/>
     /// <remarks>
     /// <para>
-    /// This V1 in-model verify does NOT cryptographically verify the signature. The whole V1
-    /// sign/verify path is placeholder scaffolding: <see cref="SignAsync"/> never derives a
-    /// public key, hardcodes <c>SenderWallet = "ws1temp"</c>, and does not decode the WIF — so
-    /// there is no public key stored on or recoverable from the transaction to verify against.
-    /// Real verification is therefore impossible here without building the entire key-derivation
-    /// chain; the live validator path verifies via <c>ICryptoModule.VerifyAsync</c> with a
-    /// resolved key, and this type has no non-test callers (the V1 <c>TransactionFactory</c> is
-    /// not DI-registered).
+    /// This V1 in-model verify does NOT cryptographically verify the signature. The V1 in-model
+    /// signer (a hardcoded-Ed25519 placeholder) was removed in SEC-016 (T017) as dead code, so
+    /// <see cref="Signature"/> is never populated and this returns NotSigned. The live validator
+    /// path verifies via <c>ICryptoModule.VerifyAsync</c> with a resolved key.
     /// </para>
     /// <para>
     /// It previously returned <see cref="TransactionStatus.Success"/> for any signed transaction
@@ -175,7 +124,7 @@ public class Transaction : ITransaction
     /// <inheritdoc/>
     public byte[] SerializeToBinary()
     {
-        // Serialize using the same format as BinaryTransactionSerializer
+        // Serialize using the V1 binary wire format
         using var ms = new System.IO.MemoryStream();
         using var writer = new System.IO.BinaryWriter(ms);
 

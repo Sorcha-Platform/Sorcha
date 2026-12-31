@@ -1059,9 +1059,9 @@ public class ValidationEngine : IValidationEngine
     }
 
     /// <summary>
-    /// Validates that transaction signature algorithms comply with crypto policy.
-    /// Checks that all algorithms are recognized and supported.
-    /// Per-register policy enforcement checks accepted/required algorithms.
+    /// Checks that every transaction signature uses a recognized algorithm, from a fixed list.
+    /// Does not read the register's CryptoPolicy: accepted algorithms, required algorithms and
+    /// enforcement mode are not enforced here.
     /// </summary>
     private ValidationEngineResult ValidateCryptoPolicy(Transaction transaction, ExemptionDecision exemption)
     {

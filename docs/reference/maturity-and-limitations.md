@@ -21,9 +21,9 @@ the ledger model are not demo shortcuts:
   enforced by per-recipient key wrapping, not a policy check — the platform genuinely cannot read a
   field it wasn't given the key for. See `docs/security-model.md` § "Selective Disclosure —
   Architectural, Not Policy".
-- **Post-quantum signing (ML-DSA) and key encapsulation (ML-KEM) are the internal default**, not a
-  feature flag. The only classical fallback is at the HAIP wallet-ecosystem wire boundary, where the
-  standard itself mandates classical suites.
+- **Post-quantum signatures (ML-DSA, SLH-DSA) and key encapsulation (ML-KEM) are implemented and
+  selectable per wallet.** They are opt-in: wallets default to ED25519, and dockets are signed with
+  ED25519. See `docs/security-model.md` § "Post-Quantum Posture".
 - **The ledger model — Merkle-chained dockets, validator quorum consensus, peer replication — is the
   real mechanism**, not a mock. Governance changes to a register (adding/removing a validator,
   transferring ownership) are themselves ledger transactions, re-verified independently on every node
@@ -112,8 +112,10 @@ The switch to additive, non-destructive migrations is a deliberate future cutove
   JWT-authenticated but not mutually-TLS-authenticated. A defence-in-depth gap, not a
   cryptographic-evidence gap — signatures on wallet actions and dockets remain independently verifiable
   regardless of transport.
-- **SLH-DSA (FIPS 205)** and **BBS+ selective-disclosure signatures** are not yet implemented; both are
-  named `planned` in [`STANDARDS.md`](../../STANDARDS.md), not silently absent.
+- **A register's crypto policy is not enforced per transaction.** Accepted and required algorithms are
+  recorded on the register, but the Validator checks signatures against a fixed algorithm list.
+- **BBS+ selective-disclosure signatures** are not yet implemented; they are named `planned` in
+  [`STANDARDS.md`](../../STANDARDS.md), not silently absent.
 - **DID method registration** — `did:sorcha:org:` and `did:sorcha:holder:` are implemented and used
   internally but are not registered with the W3C DID method registry, so cross-platform DID resolution
   outside Sorcha's own network requires bilateral agreement.

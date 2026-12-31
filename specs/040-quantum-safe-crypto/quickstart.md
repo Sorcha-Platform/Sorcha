@@ -46,7 +46,9 @@ Returns a JSON signature containing both classical and PQC signatures.
 
 ## Create a Register with Crypto Policy
 
-When creating a register, the genesis control transaction automatically includes a default crypto policy (hybrid mode, all algorithms accepted). To create a PQC-mandatory register:
+When creating a register, the genesis control transaction automatically includes a default crypto policy (hybrid mode, all algorithms accepted). To record a PQC-required policy on a register:
+
+> **Not enforced yet:** the Validator does not read the register's crypto policy when it checks a transaction, so this does not refuse ED25519-only transactions.
 
 1. Create the register normally
 2. Submit a crypto policy update via governance:

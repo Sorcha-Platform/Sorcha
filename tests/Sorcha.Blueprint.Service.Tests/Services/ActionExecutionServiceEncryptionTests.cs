@@ -197,8 +197,12 @@ public class ActionExecutionServiceEncryptionTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_WithoutExternalRecipientKeys_UsesLegacyPlaintextPath()
+    public async Task ExecuteAsync_WithoutExternalRecipientKeysAndEmptyKeyLookup_RefusesAndSubmitsNothing()
     {
+        // CHANGED by #1581 (SEC-016 F7). This test used to assert that an encrypted (devMode=false)
+        // register whose key lookup came back EMPTY took the legacy plaintext path and succeeded — which is
+        // the defect: RegisterServiceClient returns an empty response when the lookup fails, so a Register
+        // Service outage wrote the payload in the clear. A wallet the lookup did not classify is unresolved.
         // Arrange
         var service = CreateServiceWithEncryption();
         var instanceId = "test-instance";
@@ -214,16 +218,17 @@ public class ActionExecutionServiceEncryptionTests
         SetupFullTransactionFlow(instance);
 
         // Act
-        var result = await service.ExecuteAsync(instanceId, actionId, request, delegationToken);
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ExecuteAsync(instanceId, actionId, request, delegationToken));
 
-        // Assert - encryption pipeline should NOT have been called
+        // Assert - refused, nothing encrypted, nothing submitted
+        ex.Message.Should().Contain("encrypted").And.Contain("wallet-applicant");
         _mockEncryptionPipeline.Verify(x => x.EncryptDisclosedPayloadsAsync(
             It.IsAny<DisclosureGroup[]>(),
             It.IsAny<CancellationToken>()),
             Times.Never);
-
-        // Transaction should still succeed (plaintext path)
-        result.TransactionId.Should().NotBeNullOrEmpty();
+        _mockValidatorClient.Verify(x => x.SubmitTransactionAsync(
+            It.IsAny<TransactionSubmission>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -330,8 +335,11 @@ public class ActionExecutionServiceEncryptionTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_WithUnrecognizedAlgorithm_SkipsRecipient()
+    public async Task ExecuteAsync_WithUnrecognizedAlgorithmAndEmptyKeyLookup_RefusesAndSubmitsNothing()
     {
+        // CHANGED by #1581 (SEC-016 F7). An external key with an unrecognised algorithm is ignored and the
+        // wallet falls through to register resolution. This test used to assert that an EMPTY lookup then
+        // let the submission through in plaintext on an encrypted register. It is now refused.
         // Arrange
         var service = CreateServiceWithEncryption();
         var instanceId = "test-instance";
@@ -366,16 +374,17 @@ public class ActionExecutionServiceEncryptionTests
         SetupFullTransactionFlow(instance);
 
         // Act
-        var result = await service.ExecuteAsync(instanceId, actionId, request, delegationToken);
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ExecuteAsync(instanceId, actionId, request, delegationToken));
 
-        // Assert - encryption pipeline should NOT be called (no valid recipients)
+        // Assert - refused, nothing encrypted, nothing submitted
+        ex.Message.Should().Contain("encrypted").And.Contain("wallet-applicant");
         _mockEncryptionPipeline.Verify(x => x.EncryptDisclosedPayloadsAsync(
             It.IsAny<DisclosureGroup[]>(),
             It.IsAny<CancellationToken>()),
             Times.Never);
-
-        // Should still succeed with plaintext path
-        result.TransactionId.Should().NotBeNullOrEmpty();
+        _mockValidatorClient.Verify(x => x.SubmitTransactionAsync(
+            It.IsAny<TransactionSubmission>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

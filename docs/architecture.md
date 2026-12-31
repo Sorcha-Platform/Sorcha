@@ -74,7 +74,7 @@ The implementation is in `src/Common/Sorcha.Cryptography/SdJwt/` and conforms to
 
 Sorcha wallets are HD wallets in the BIP32/39/44 sense. A user's seed is held client-side. Service-internal keys derive deterministically from a service-internal seed under a Sorcha-specific BIP44 purpose namespace. Derivation slots are listed in `src/Common/Sorcha.Wallet.Contracts/Constants/SorchaDerivationPaths.cs` — for example, slot 108 (`sorcha:citizen-holder`) anchors the citizen wallet PWA's holder key, and slot 109 (`sorcha:citizen-status-signing`) signs citizen-device status lists for an organisation that has no issuer DID of its own, published as a `did:key` (an organisation with a VC-issuance key signs its lists with that key instead, #1759).
 
-The cryptographic implementation lives in `src/Common/Sorcha.Cryptography/`. The platform supports ED25519, P-256, RSA-4096, ML-DSA (FIPS 204), and ML-KEM (FIPS 203). Algorithm selection is per-context — see the per-feature notes in `.claude/skills/sorcha-architecture/SKILL.md`.
+The cryptographic implementation lives in `src/Common/Sorcha.Cryptography/`. The platform supports ED25519, P-256, RSA-4096, ML-DSA (FIPS 204), SLH-DSA (FIPS 205), and ML-KEM (FIPS 203). ED25519 is the default; the post-quantum algorithms are opt-in per wallet. Algorithm selection is per-context — see the per-feature notes in `.claude/skills/sorcha-architecture/SKILL.md`.
 
 ## The HAIP Boundary — How Sorcha Meets the Wallet Ecosystem
 
@@ -86,7 +86,7 @@ The HAIP Service implements:
 - **OpenID4VP** (verifier) — credential presentation flow, including cross-device QR.
 - **HAIP 1.0** — the High Assurance Interoperability Profile that the EUDI Wallet and the GOV.UK Wallet are converging on.
 
-The HAIP Service is the *only* service that talks classical-only signatures at its wire boundary. This is by HAIP 1.0 specification — the wallet ecosystem standardised on classical signature suites. Sorcha bridges this with a classical co-key derived alongside the post-quantum primary. See [`docs/security-model.md`](security-model.md) for the full PQC-vs-HAIP discussion.
+The HAIP Service signs with classical algorithms only at its wire boundary. This is by HAIP 1.0 specification — the wallet ecosystem standardised on classical signature suites. Credentials are signed by the organisation's VC-issuance key when it has one, which is currently Ed25519 even when the organisation's wallet is post-quantum, and otherwise by the HAIP Service's configured ES256 key. The ES256 co-key that exists for post-quantum wallets is not yet used for credential signing (SEC-016). See [`docs/security-model.md`](security-model.md) for the full PQC-vs-HAIP discussion.
 
 ## Discovery Surface for AI Agents and Integrators
 

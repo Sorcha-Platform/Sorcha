@@ -144,7 +144,7 @@ A security-conscious deployer needs SLH-DSA (SPHINCS+) as an alternative signatu
 | ML-KEM-768 | Key Encapsulation | FIPS 203 | Level 3 (192-bit) | Yes |
 | ML-KEM-1024 | Key Encapsulation | FIPS 203 | Level 5 (256-bit) | No (deferred) |
 
-**Deferred Algorithms**: ML-DSA-44, ML-DSA-87, ML-KEM-512, and ML-KEM-1024 are recognized in crypto policy configuration but not implemented in this release. Implementation is deferred to a follow-up feature. Level 3 (192-bit) is the initial default, aligning with CNSA 2.0 minimum requirements.
+**Deferred Algorithms**: ML-DSA-44, ML-DSA-87, ML-KEM-512, and ML-KEM-1024 are recognized in crypto policy configuration but not implemented in this release. Implementation is deferred to a follow-up feature. Level 3 (192-bit) is the initial level. It does not meet CNSA 2.0, which requires ML-DSA-87 and ML-KEM-1024.
 
 **Algorithm Selection Logic**:
 1. Check register crypto policy for required algorithm/security level
@@ -198,15 +198,15 @@ The NSA's CNSA 2.0 guidance specifies algorithm requirements for protecting clas
 
 | Use Case | CNSA 2.0 Requirement | Sorcha Support |
 |----------|---------------------|----------------|
-| Software/Firmware Signing | ML-DSA-65 or ML-DSA-87 | Configurable via register crypto policy |
-| Authentication | ML-DSA-65 or ML-DSA-87 | Configurable via register crypto policy |
-| Key Establishment | ML-KEM-768 or ML-KEM-1024 | Configurable via register crypto policy |
+| Software/Firmware Signing | LMS, XMSS or ML-DSA-87 | Not implemented |
+| General-purpose signatures | ML-DSA-87 | Not implemented (ML-DSA-65 only) |
+| Key Establishment | ML-KEM-1024 | Not implemented (ML-KEM-768 only) |
 | Symmetric Encryption | AES-256 | Default (AES-256-GCM available) |
 | Hashing | SHA-384+ | Available (SHA-384, SHA-512, BLAKE2b) |
 
-**Important**: ML-DSA-44 and ML-KEM-512 are **NOT** CNSA 2.0 compliant. For government or defence deployments, configure register crypto policies to require Level 3+ algorithms.
+**Important** (corrected 2026-12-28): Sorcha is **NOT** CNSA 2.0 compliant. The suite requires the Level 5 parameter sets, ML-DSA-87 and ML-KEM-1024. An earlier version of this section wrongly accepted ML-DSA-65 and ML-KEM-768.
 
-**Register Crypto Policy Example (CNSA 2.0 compliant)**:
+**Register Crypto Policy Example (illustrative Level 3+ policy; not CNSA 2.0 compliant, and not enforced per transaction today)**:
 ```json
 {
   "securityPolicy": {

@@ -85,64 +85,6 @@ public class TransactionTests
     }
 
     [Fact]
-    public async Task SignAsync_ShouldSetSignatureAndSenderWallet()
-    {
-        // Arrange
-        var payloadManager = new PayloadManager(_symmetricCrypto, _cryptoModule, _hashProvider);
-        var transaction = new Transaction(_cryptoModule, _hashProvider, payloadManager);
-        var wallet = await TestHelpers.GenerateTestWalletAsync(WalletNetworks.ED25519);
-
-        transaction.Recipients = new[] { "ws1qyqszqgp123" };
-
-        // Act
-        var status = await transaction.SignAsync(wallet.PrivateKeyWif);
-
-        // Assert
-        Assert.Equal(TransactionStatus.Success, status);
-        Assert.NotNull(transaction.Signature);
-        Assert.NotNull(transaction.SenderWallet);
-        Assert.NotNull(transaction.TxId);
-    }
-
-    [Fact]
-    public async Task SignAsync_ShouldFailWithEmptyKey()
-    {
-        // Arrange
-        var payloadManager = new PayloadManager(_symmetricCrypto, _cryptoModule, _hashProvider);
-        var transaction = new Transaction(_cryptoModule, _hashProvider, payloadManager);
-
-        // Act
-        var status = await transaction.SignAsync(string.Empty);
-
-        // Assert
-        Assert.Equal(TransactionStatus.InvalidSignature, status);
-    }
-
-    [Fact]
-    public async Task VerifyAsync_SignedTransaction_FailsClosedAsNotImplemented()
-    {
-        // V1 in-model verify does not cryptographically check the signature — there is no
-        // recoverable public key on the transaction (see Transaction.VerifyAsync remarks). It must
-        // fail closed rather than return Success for a signature it never checked. This used to
-        // assert Success, which was the no-op affirming itself.
-        var payloadManager = new PayloadManager(_symmetricCrypto, _cryptoModule, _hashProvider);
-        var transaction = new Transaction(_cryptoModule, _hashProvider, payloadManager);
-        var wallet = await TestHelpers.GenerateTestWalletAsync(WalletNetworks.ED25519);
-
-        transaction.Recipients = new[] { wallet.Address };
-
-        // Sign the transaction (the signing scaffolding does produce a signature).
-        await transaction.SignAsync(wallet.PrivateKeyWif);
-
-        // Act
-        var status = await transaction.VerifyAsync();
-
-        // Assert
-        Assert.Equal(TransactionStatus.VerificationNotImplemented, status);
-        Assert.NotEqual(TransactionStatus.Success, status);
-    }
-
-    [Fact]
     public async Task VerifyAsync_ShouldFailForUnsignedTransaction()
     {
         // Arrange

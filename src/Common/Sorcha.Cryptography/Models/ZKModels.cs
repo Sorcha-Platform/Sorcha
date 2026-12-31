@@ -42,43 +42,6 @@ public class ZKInclusionProof
 }
 
 /// <summary>
-/// A Bulletproof-style range proof demonstrating that a committed numeric value
-/// lies within [0, 2^BitLength) without revealing the actual value.
-/// Uses Pedersen commitments on secp256k1 with bit decomposition.
-/// </summary>
-public class RangeProof
-{
-    /// <summary>Pedersen commitment to the secret value: C = v*G + r*H.</summary>
-    public required byte[] Commitment { get; set; }
-
-    /// <summary>Number of bits in the range (value must be in [0, 2^BitLength)).</summary>
-    public required int BitLength { get; set; }
-
-    /// <summary>
-    /// Per-bit commitments: C_i = b_i*G + r_i*H where b_i is the i-th bit.
-    /// </summary>
-    public required byte[][] BitCommitments { get; set; }
-
-    /// <summary>
-    /// Per-bit OR proofs: each proves C_i commits to 0 or 1 without revealing which.
-    /// Each element contains (e0, s0, e1, s1) — the simulated and real challenge/response pairs.
-    /// </summary>
-    public required byte[][] BitProofs { get; set; }
-
-    /// <summary>
-    /// Aggregation proof: proves sum of bit commitments equals the value commitment.
-    /// Contains (challenge, response) for the aggregation Schnorr proof.
-    /// </summary>
-    public required byte[] AggregationProof { get; set; }
-
-    /// <summary>
-    /// Verification key — the public parameters (generator points) for proof verification.
-    /// Encoded as G || H (two compressed EC points).
-    /// </summary>
-    public required byte[] VerificationKey { get; set; }
-}
-
-/// <summary>
 /// Result of a ZK proof verification operation.
 /// </summary>
 public class ZKVerificationResult

@@ -1,13 +1,12 @@
 # Sorcha.TransactionHandler
 
-A comprehensive transaction management library for the Sorcha decentralised register platform, providing transaction creation, signing, verification, multi-recipient payload encryption, and serialization.
+A comprehensive transaction management library for the Sorcha decentralised register platform, providing the V1 transaction model, multi-recipient payload encryption, file chunking and the encryption pipeline.
+
+> **SEC-016 T017:** the V1 `TransactionBuilder`, `TransactionFactory`, `VersionDetector`, the binary/JSON `TransactionSerializer`s and `Transaction.SignAsync` (hardcoded Ed25519, placeholder sender) were removed as dead code. Production signing is done by the Wallet Service via `Sorcha.Cryptography`.
 
 ## Features
 
 ### Transaction Management
-- **Fluent API** for transaction creation via `TransactionBuilder`
-- **Digital Signatures** using ED25519 with double SHA-256 hashing
-- **Transaction Verification** with signature and payload validation
 - **Multi-recipient Support** with per-recipient access control
 - **Transaction Chaining** via previous transaction hash references
 
@@ -18,114 +17,21 @@ A comprehensive transaction management library for the Sorcha decentralised regi
 - **Payload Verification** with hash validation
 - **Dynamic Access Management** (grant/revoke access)
 
-### Serialization
-- **Binary Serialization** with VarInt encoding for efficient network transmission
-- **JSON Serialization** for human-readable APIs and debugging
-- **Transport Packets** optimized for network protocols
-- **Version Detection** for backward compatibility
-
-### Versioning
-- **Read Support** for transaction versions v1-v4
-- **Write Support** for v4 (current version)
-- **Automatic Version Detection** from binary and JSON data
-- **Version-specific Factories** for creating transactions
-
 ## Installation
 
 ```bash
 dotnet add package Sorcha.TransactionHandler
 ```
 
-## Quick Start
-
-### Creating and Signing a Transaction
-
-```csharp
-using Sorcha.TransactionHandler.Core;
-using Sorcha.TransactionHandler.Enums;
-using Sorcha.Cryptography.Core;
-
-// Initialize dependencies
-var cryptoModule = new CryptoModule();
-var hashProvider = new HashProvider();
-var builder = new TransactionBuilder(cryptoModule, hashProvider);
-
-// Create and sign a transaction
-var result = await builder
-    .Create(TransactionVersion.V1)
-    .WithRecipients("ws1recipient1", "ws1recipient2")
-    .WithMetadata("{\"type\": \"transfer\", \"amount\": 100}")
-    .SignAsync(privateKeyWif);
-
-var transaction = result.Build().Value;
-```
-
-### Adding Encrypted Payloads
-
-```csharp
-// Add payload accessible to specific recipients
-var payloadData = System.Text.Encoding.UTF8.GetBytes("Sensitive data");
-
-var result = await builder
-    .Create()
-    .WithRecipients("ws1recipient1", "ws1recipient2")
-    .AddPayload(payloadData, new[] { "ws1recipient1" })
-    .AddPayload(anotherPayload, new[] { "ws1recipient1", "ws1recipient2" })
-    .SignAsync(privateKeyWif);
-```
-
-### Verifying Transactions
-
-```csharp
-// Verify transaction signature and payloads
-var status = await transaction.VerifyAsync();
-
-if (status == TransactionStatus.Success)
-{
-    Console.WriteLine("Transaction is valid");
-}
-```
-
-### Serialization
-
-```csharp
-// Binary serialization (compact)
-var serializer = new BinaryTransactionSerializer(cryptoModule, hashProvider);
-var binaryData = serializer.SerializeToBinary(transaction);
-var deserialized = serializer.DeserializeFromBinary(binaryData);
-
-// JSON serialization (human-readable)
-var jsonSerializer = new JsonTransactionSerializer(cryptoModule, hashProvider);
-var json = jsonSerializer.SerializeToJson(transaction);
-var fromJson = jsonSerializer.DeserializeFromJson(json);
-
-// Transport packet (network transmission)
-var transportPacket = serializer.CreateTransportPacket(transaction);
-```
-
-### Version Detection
-
-```csharp
-// Detect version from binary or JSON data
-var versionDetector = new VersionDetector();
-var version = versionDetector.DetectVersion(binaryData);
-
-// Use factory to create version-specific transactions
-var factory = new TransactionFactory(cryptoModule, hashProvider, versionDetector);
-var transaction = factory.Deserialize(binaryData);
-```
-
 ## Architecture
 
 The library is organized into the following namespaces:
 
-- **Core**: `Transaction`, `TransactionBuilder`
-- **Interfaces**: `ITransaction`, `ITransactionBuilder`, `IPayloadManager`, `ITransactionSerializer`
+- **Core**: `Transaction`
+- **Interfaces**: `ITransaction`, `IPayloadManager`
 - **Enums**: `TransactionVersion`, `TransactionStatus`, `PayloadType`
 - **Models**: `TransactionResult<T>`, `PayloadResult<T>`, `PayloadInfo`, `TransportPacket`
 - **Payload**: `PayloadManager` (multi-recipient encryption and access control)
-- **Serialization**: `BinaryTransactionSerializer`, `JsonTransactionSerializer`
-- **Versioning**: `VersionDetector`, `TransactionFactory`
 
 ## Design Principles
 

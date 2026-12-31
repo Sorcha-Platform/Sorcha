@@ -30,7 +30,7 @@ public enum WalletNetworks : byte
 
     /// <summary>
     /// ML-DSA-65 (FIPS 204) lattice-based digital signature.
-    /// Security level 3 (192-bit). CNSA 2.0 compliant.
+    /// Security level 3 (192-bit). Not CNSA 2.0 compliant (CNSA 2.0 requires ML-DSA-87).
     /// Public key size: 1,952 bytes, Private key size: 4,032 bytes, Signature size: 3,309 bytes.
     /// </summary>
     ML_DSA_65 = 0x10,
@@ -44,7 +44,7 @@ public enum WalletNetworks : byte
 
     /// <summary>
     /// ML-KEM-768 (FIPS 203) lattice-based key encapsulation mechanism.
-    /// Security level 3 (192-bit). CNSA 2.0 compliant.
+    /// Security level 3 (192-bit). Not CNSA 2.0 compliant (CNSA 2.0 requires ML-KEM-1024).
     /// Public key size: 1,184 bytes, Private key size: 2,400 bytes, Ciphertext size: 1,088 bytes.
     /// </summary>
     ML_KEM_768 = 0x12,
