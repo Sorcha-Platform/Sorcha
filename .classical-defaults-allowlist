@@ -46,11 +46,16 @@ src/Services/Sorcha.Register.Service/Services/GovernanceEnactmentService.cs|1
 src/Services/Sorcha.Register.Service/Services/RegisterCreationOrchestrator.cs|2
 src/Services/Sorcha.Tenant.Service/Endpoints/BootstrapEndpoints.cs|1
 src/Services/Sorcha.Tenant.Service/Endpoints/ParticipantEndpoints.cs|1
+src/Services/Sorcha.Tenant.Service/Models/Dtos/InitiateWalletLinkRequest.cs|1  # RegularExpression admits only classical names: a PQC algorithm cannot be linked
 src/Services/Sorcha.Tenant.Service/Models/Organization.cs|1
 src/Services/Sorcha.Tenant.Service/Services/WalletVerificationService.cs|1
+src/Services/Sorcha.Validator.Service/Services/ValidationEngine.cs|2
+src/Services/Sorcha.Wallet.Service/Endpoints/CitizenWalletEndpoints.cs|1
+src/Services/Sorcha.Wallet.Service/Endpoints/IssuanceKeyEndpoints.cs|2
 src/Services/Sorcha.Wallet.Service/Endpoints/OrgKeyEndpoints.cs|1
 src/Services/Sorcha.Wallet.Service/Endpoints/WalletEndpoints.cs|1
 src/Services/Sorcha.Wallet.Service/Models/SystemWalletRequest.cs|1
+src/Services/Sorcha.Wallet.Service/Services/Implementation/HolderKeyService.cs|2
 src/Services/Sorcha.Wallet.Service/Services/Implementation/OrgKeyDerivationService.cs|3
 src/Services/Sorcha.Wallet.Service/Services/Implementation/OrgStatusSigningWalletResolver.cs|1
 src/Services/Sorcha.Wallet.Service/Services/Implementation/WalletAlgorithmClassification.cs|2
