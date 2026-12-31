@@ -26,44 +26,49 @@ public class AlgorithmListCharacterisationTests
 {
     /// <summary>
     /// The probe set: every registry name and alias, plus hazard inputs. Row order is the PR table.
-    /// Columns: probe, AlgorithmMapper.TryParseAlgorithm, CryptoPolicy.KnownAlgorithms.All,
-    /// SignatureAlgorithmConverter, AlgorithmRegistry.
+    /// Columns: probe, AlgorithmMapper.TryParseAlgorithm, SignatureAlgorithmConverter,
+    /// AlgorithmRegistry.TryResolve, AlgorithmRegistry.TryResolveForSignature (the rule the Validator's
+    /// ValidationEngine and TransactionValidator now share, SEC-016 PR 1b).
+    /// <para>
+    /// The CryptoPolicy.KnownAlgorithms column was dropped in PR 1b, with the member itself: it had
+    /// no consumer, and it held symmetric and hash names the registry cannot produce.
+    /// </para>
     /// </summary>
-    private static readonly (string Probe, bool Mapper, bool KnownAlgorithms, bool Converter, bool Registry)[] Table =
+    private static readonly (string Probe, bool Mapper, bool Converter, bool Registry, bool Signature)[] Table =
     [
-        ("ED25519",       true,  true,  true,  true),
-        ("ed25519",       true,  true,  true,  true),
-        ("NISTP256",      true,  true,  true,  true),
-        ("NIST-P256",     true,  false, false, true),
-        ("P-256",         true,  false, false, true),
-        ("P256",          true,  false, false, true),
-        ("ECDSA-P256",    true,  false, false, true),
-        ("ES256",         true,  false, false, true),
-        ("RSA4096",       true,  true,  true,  true),
-        ("RSA-4096",      true,  false, false, true),
-        ("RSA",           true,  false, false, true),
-        ("ML-DSA-65",     true,  true,  true,  true),
-        ("MLDSA65",       true,  false, false, true),
-        ("ML_DSA_65",     false, false, true,  true),
-        ("SLH-DSA-128s",  true,  true,  true,  true),
-        ("SLHDSA128S",    true,  false, false, true),
-        ("SLH_DSA_128s",  false, false, true,  true),
-        ("SLH-DSA-192s",  true,  false, false, true),
-        ("SLHDSA192S",    true,  false, false, true),
-        ("SLH_DSA_192s",  false, false, false, true),
-        ("ML-KEM-768",    true,  true,  false, true),
-        ("MLKEM768",      true,  false, false, true),
-        ("ML_KEM_768",    false, false, false, true),
-        ("0",             false, false, true,  false),
-        ("16",            false, false, true,  false),
-        (" ED25519 ",     false, false, true,  false),
-        ("BOGUS",         false, false, false, false),
+        ("ED25519",      true,  true,  true,  true),
+        ("ed25519",      true,  true,  true,  true),
+        ("NISTP256",     true,  true,  true,  true),
+        ("NIST-P256",    true,  false, true,  true),
+        ("P-256",        true,  false, true,  true),
+        ("P256",         true,  false, true,  true),
+        ("ECDSA-P256",   true,  false, true,  true),
+        ("ES256",        true,  false, true,  true),
+        ("RSA4096",      true,  true,  true,  true),
+        ("RSA-4096",     true,  false, true,  true),
+        ("RSA",          true,  false, true,  true),
+        ("ML-DSA-65",    true,  true,  true,  true),
+        ("MLDSA65",      true,  false, true,  true),
+        ("ML_DSA_65",    false, true,  true,  true),
+        ("SLH-DSA-128s", true,  true,  true,  true),
+        ("SLHDSA128S",   true,  false, true,  true),
+        ("SLH_DSA_128s", false, true,  true,  true),
+        ("SLH-DSA-192s", true,  false, true,  true),
+        ("SLHDSA192S",   true,  false, true,  true),
+        ("SLH_DSA_192s", false, false, true,  true),
+        ("ML-KEM-768",   true,  false, true,  false),
+        ("MLKEM768",     true,  false, true,  false),
+        ("ML_KEM_768",   false, false, true,  false),
+        ("0",            false, true,  false, false),
+        ("16",           false, true,  false, false),
+        (" ED25519 ",    false, true,  false, false),
+        ("BOGUS",        false, false, false, false),
     ];
 
     public static TheoryData<string, bool> MapperRows() => Column(r => r.Mapper);
-    public static TheoryData<string, bool> KnownAlgorithmsRows() => Column(r => r.KnownAlgorithms);
     public static TheoryData<string, bool> ConverterRows() => Column(r => r.Converter);
     public static TheoryData<string, bool> RegistryRows() => Column(r => r.Registry);
+    public static TheoryData<string, bool> SignatureRows() => Column(r => r.Signature);
 
     [Fact]
     public void Table_CoversEveryRegistryNameAndAlias()
@@ -86,17 +91,6 @@ public class AlgorithmListCharacterisationTests
     {
         // Pins current behaviour; SEC-016 PR 1b changes this.
         AlgorithmMapper.TryParseAlgorithm(probe, out _).Should().Be(acceptedToday);
-    }
-
-    [Theory]
-    [MemberData(nameof(KnownAlgorithmsRows))]
-    public void Characterisation_CryptoPolicyKnownAlgorithms_PinsCurrentBehaviour(string probe, bool acceptedToday)
-    {
-        // Pins current behaviour; SEC-016 PR 1b changes this. KnownAlgorithms has no matching
-        // method and no consumer in src/; membership is characterised case-insensitively, the way
-        // CryptoPolicy.IsValid compares its own algorithm lists.
-        CryptoPolicy.KnownAlgorithms.All.Contains(probe, StringComparer.OrdinalIgnoreCase)
-            .Should().Be(acceptedToday);
     }
 
     [Theory]
@@ -136,6 +130,28 @@ public class AlgorithmListCharacterisationTests
         AlgorithmRegistry.TryResolve(probe, out _).Should().Be(accepted);
     }
 
+    [Theory]
+    [MemberData(nameof(SignatureRows))]
+    public void Registry_TryResolveForSignature_AcceptsSigningAlgorithmsOnly(string probe, bool accepted)
+    {
+        AlgorithmRegistry.TryResolveForSignature(probe, out var descriptor).Should().Be(accepted);
+        if (accepted)
+        {
+            descriptor!.Purpose.HasFlag(AlgorithmPurpose.Sign).Should().BeTrue();
+        }
+        else
+        {
+            descriptor.Should().BeNull();
+        }
+    }
+
+    [Fact]
+    public void Registry_SignatureAlgorithmNames_AreTheEnabledSigningCanonicalNames()
+    {
+        AlgorithmRegistry.SignatureAlgorithmNames.Should().Equal(
+            "ED25519", "NISTP256", "RSA4096", "ML-DSA-65", "SLH-DSA-128s", "SLH-DSA-192s");
+    }
+
     [Fact]
     public void EmbeddedGenesis_EverySignatureAlgorithmString_ResolvesInTheRegistry()
     {
@@ -155,7 +171,7 @@ public class AlgorithmListCharacterisationTests
     }
 
     private static TheoryData<string, bool> Column(
-        Func<(string Probe, bool Mapper, bool KnownAlgorithms, bool Converter, bool Registry), bool> select)
+        Func<(string Probe, bool Mapper, bool Converter, bool Registry, bool Signature), bool> select)
     {
         var data = new TheoryData<string, bool>();
         foreach (var row in Table)

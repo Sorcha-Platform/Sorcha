@@ -6,6 +6,7 @@ using System.Text.Json;
 using Sorcha.Validator.Core.Models;
 using Sorcha.Cryptography.Interfaces;
 using Sorcha.Cryptography.Enums;
+using Sorcha.Cryptography.Utilities;
 
 namespace Sorcha.Validator.Core.Validators;
 
@@ -247,14 +248,15 @@ public class TransactionValidator : ITransactionValidator
                 });
             }
 
-            // Validate algorithm
-            var validAlgorithms = new[] { "ED25519", "NIST-P256", "RSA-4096", "ML-DSA-65", "SLH-DSA-128s", "SLH-DSA-192s" };
-            if (!validAlgorithms.Contains(sig.Algorithm, StringComparer.OrdinalIgnoreCase))
+            // Validate algorithm. SEC-016 PR 1b: one rule, shared with ValidationEngine's crypto
+            // policy — any enabled signing algorithm in AlgorithmRegistry, by canonical name or alias.
+            // Was a private list that refused the canonical NISTP256 / RSA4096 that AlgorithmMapper emits.
+            if (!AlgorithmRegistry.TryResolveForSignature(sig.Algorithm, out _))
             {
                 errors.Add(new ValidationError
                 {
                     Code = "TX_017",
-                    Message = $"Unsupported signature algorithm: {sig.Algorithm}. Must be one of: {string.Join(", ", validAlgorithms)}",
+                    Message = $"Unsupported signature algorithm: {sig.Algorithm}. Must be one of: {string.Join(", ", AlgorithmRegistry.SignatureAlgorithmNames)}",
                     Field = nameof(sig.Algorithm)
                 });
             }
