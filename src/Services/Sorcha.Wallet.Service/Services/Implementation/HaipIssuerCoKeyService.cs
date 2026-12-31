@@ -3,7 +3,6 @@
 
 using Microsoft.Extensions.Logging;
 using Sorcha.Wallet.Contracts.Constants;
-using Sorcha.Wallet.Core.Domain.ValueObjects;
 using Sorcha.Wallet.Core.Repositories.Interfaces;
 using Sorcha.Wallet.Core.Services.Interfaces;
 using Sorcha.Wallet.Service.Services.Interfaces;
@@ -12,14 +11,15 @@ namespace Sorcha.Wallet.Service.Services.Implementation;
 
 /// <summary>
 /// Manages the classical co-key for HAIP-facing credential issuance.
-/// PQC-primary wallets derive a classical key (ES256) under
-/// <c>sorcha:haip-issuer-signing</c>; classical-primary wallets
-/// use their primary key directly.
+/// PQC-primary wallets sign with the classical key (ES256) stored under
+/// <c>sorcha:haip-issuer-signing</c> when the wallet was created or restored (SEC-016 D5 = A);
+/// classical-primary wallets use their primary key directly.
 /// </summary>
 public class HaipIssuerCoKeyService : IHaipIssuerCoKeyService
 {
     private readonly IWalletRepository _repository;
     private readonly IKeyManagementService _keyManagement;
+    private readonly IPurposeKeyCustodian _purposeKeys;
     private readonly ILogger<HaipIssuerCoKeyService> _logger;
 
     /// <summary>
@@ -28,8 +28,10 @@ public class HaipIssuerCoKeyService : IHaipIssuerCoKeyService
     public HaipIssuerCoKeyService(
         IWalletRepository repository,
         IKeyManagementService keyManagement,
+        IPurposeKeyCustodian purposeKeys,
         ILogger<HaipIssuerCoKeyService> logger)
     {
+        _purposeKeys = purposeKeys ?? throw new ArgumentNullException(nameof(purposeKeys));
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _keyManagement = keyManagement ?? throw new ArgumentNullException(nameof(keyManagement));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -52,12 +54,11 @@ public class HaipIssuerCoKeyService : IHaipIssuerCoKeyService
                 "Set HaipIssuer=true before issuing HAIP-facing credentials.");
         }
 
-        var masterKey = await _keyManagement.DecryptPrivateKeyAsync(
-            wallet.EncryptedPrivateKey, wallet.EncryptionKeyId);
-
         // If the primary algorithm is classical, use the primary key directly (FR-029)
         if (WalletAlgorithmClassification.ClassicalAlgorithms.Contains(wallet.Algorithm))
         {
+            var masterKey = await _keyManagement.DecryptPrivateKeyAsync(
+                wallet.EncryptedPrivateKey, wallet.EncryptionKeyId);
             var publicKey = Convert.FromBase64String(wallet.PublicKey!);
 
             _logger.LogInformation(
@@ -67,17 +68,14 @@ public class HaipIssuerCoKeyService : IHaipIssuerCoKeyService
             return (masterKey, publicKey, wallet.Algorithm);
         }
 
-        // PQC primary: derive a classical co-key (FR-030)
-        var resolvedPath = SorchaDerivationPaths.ResolvePath(SorchaDerivationPaths.HaipIssuerSigning);
-        var parsedPath = new DerivationPath(resolvedPath);
-
-        var (derivedPrivate, derivedPublic) = await _keyManagement.DeriveKeyAtPathAsync(
-            masterKey, parsedPath, WalletAlgorithmClassification.DefaultClassicalAlgorithm);
+        // PQC primary: the classical co-key stored at create / restore (FR-030, SEC-016 D5 = A). Never
+        // derived from the primary key, which for ML-DSA-65 is not a valid BIP32 seed (research F2).
+        var coKey = await _purposeKeys.GetAsync(walletAddress, SorchaDerivationPaths.HaipIssuerSigning, ct);
 
         _logger.LogInformation(
-            "HAIP issuance for wallet {Address}: PQC primary ({PrimaryAlg}), derived classical co-key ({CoKeyAlg})",
-            walletAddress, wallet.Algorithm, WalletAlgorithmClassification.DefaultClassicalAlgorithm);
+            "HAIP issuance for wallet {Address}: PQC primary ({PrimaryAlg}), stored classical co-key ({CoKeyAlg})",
+            walletAddress, wallet.Algorithm, coKey.Algorithm);
 
-        return (derivedPrivate, derivedPublic, WalletAlgorithmClassification.DefaultClassicalAlgorithm);
+        return (coKey.PrivateKey, coKey.PublicKey, coKey.Algorithm);
     }
 }

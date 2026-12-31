@@ -85,6 +85,11 @@ public static class WalletServiceExtensions
         services.AddScoped<DelegationService>();
         services.AddScoped<IDelegationService>(sp => sp.GetRequiredService<DelegationService>());
 
+        // SEC-016 D5 = A: purpose keys are derived while the phrase is in hand and served from storage.
+        // WalletManager and every co-key consumer resolve the same custodian and plan.
+        services.AddSingleton<IPurposeKeyPlan, Services.Implementation.WalletServicePurposeKeyPlan>();
+        services.AddScoped<IPurposeKeyCustodian, PurposeKeyCustodian>();
+
         services.AddScoped<WalletManager>();
 
         // Feature 060: Recovery key service

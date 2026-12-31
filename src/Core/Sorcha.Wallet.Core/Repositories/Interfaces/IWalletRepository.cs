@@ -165,4 +165,34 @@ public interface IWalletRepository
     /// </summary>
     /// <param name="cancellationToken">Cancellation token</param>
     Task SaveChangesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Gets a wallet's stored purpose key at a BIP44 path (SEC-016 D5 = A), or null if it holds none.
+    /// </summary>
+    /// <param name="walletAddress">The owning wallet.</param>
+    /// <param name="derivationPath">The BIP44 path, e.g. <c>m/44'/0'/0'/0/102</c>.</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    Task<WalletDerivedKey?> GetDerivedKeyAsync(
+        string walletAddress,
+        string derivationPath,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Gets every stored purpose key of a wallet.
+    /// </summary>
+    /// <param name="walletAddress">The owning wallet.</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    Task<IReadOnlyList<WalletDerivedKey>> GetDerivedKeysAsync(
+        string walletAddress,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Stores purpose keys for an EXISTING wallet (a new wallet saves its keys through
+    /// <see cref="AddAsync"/>, in the same write). Refuses a context the wallet already holds.
+    /// </summary>
+    /// <param name="keys">The keys to add.</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    Task AddDerivedKeysAsync(
+        IEnumerable<WalletDerivedKey> keys,
+        CancellationToken cancellationToken = default);
 }

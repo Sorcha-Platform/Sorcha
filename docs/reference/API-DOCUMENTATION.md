@@ -1605,12 +1605,18 @@ POST /api/v1/wallets/{address}/sign
 **`algorithm` (SEC-016, additive).** The canonical registry name of the algorithm that produced
 `signature` and that `publicKey` belongs to: `ED25519`, `NISTP256`, `RSA4096`, `ML-DSA-65`,
 `SLH-DSA-128s` or `SLH-DSA-192s`. It is reported on every path: the primary key, a derivation-path
-(purpose) key, a KMS-resident key and delegated organisation signing. A derived key is derived with the
-wallet's own algorithm, so it reports that. For `hybridMode` it is the **classical** half's algorithm,
+(purpose) key, a KMS-resident key and delegated organisation signing. A purpose key reports its own
+algorithm: the wallet's for slots 100-103, ES256 (`NISTP256`) for a PQC wallet's boundary co-keys. For `hybridMode` it is the **classical** half's algorithm,
 matching `publicKey`; the PQC algorithm is inside the hybrid signature JSON. Clients must treat an
 absent value as an error: `WalletServiceClient` now throws `InvalidOperationException` rather than
 assuming `ED25519` (which mislabelled every other key). Deploy the Wallet Service before services that
 use the new client.
+
+**Purpose keys are stored, never derived on demand (SEC-016 D5 = A).** `derivationPath` (a `sorcha:*`
+context or its BIP44 path) selects the key the wallet stored for that context when it was created or
+restored from its phrase. A context the wallet holds no key for returns **`409` Derived Key Not
+Available** (problem+json naming the context, no key material); it is never signed with another key.
+Any other raw path is refused the same way. See the Wallet Service README, "Purpose keys".
 
 **System-wallet recovery requires the algorithm.** `POST /api/v1/wallets/system/recover`
 (`{ validatorId, mnemonic, algorithm }`) returns `400` when `algorithm` is missing or is not a signing

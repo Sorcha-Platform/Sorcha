@@ -6,7 +6,6 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Sorcha.Wallet.Contracts.Constants;
-using Sorcha.Wallet.Core.Domain.ValueObjects;
 using Sorcha.Wallet.Core.Repositories.Interfaces;
 using Sorcha.Wallet.Core.Services.Interfaces;
 using Sorcha.Wallet.Service.Services.Interfaces;
@@ -14,13 +13,14 @@ using Sorcha.Wallet.Service.Services.Interfaces;
 namespace Sorcha.Wallet.Service.Services.Implementation;
 
 /// <summary>
-/// Derives and signs with the per-wallet holder binding key under
-/// <c>sorcha:credential-holder-binding</c> for KB-JWT signing in SD-JWT VC presentations.
+/// Signs with the per-wallet holder binding key under <c>sorcha:credential-holder-binding</c> for
+/// KB-JWT signing in SD-JWT VC presentations. The key was derived from the recovery phrase and
+/// stored when the wallet was created or restored (SEC-016 D5 = A).
 /// </summary>
 public class HolderBindingKeyService : IHolderBindingKeyService
 {
     private readonly IWalletRepository _repository;
-    private readonly IKeyManagementService _keyManagement;
+    private readonly IPurposeKeyCustodian _purposeKeys;
     private readonly ILogger<HolderBindingKeyService> _logger;
 
     /// <summary>
@@ -28,11 +28,11 @@ public class HolderBindingKeyService : IHolderBindingKeyService
     /// </summary>
     public HolderBindingKeyService(
         IWalletRepository repository,
-        IKeyManagementService keyManagement,
+        IPurposeKeyCustodian purposeKeys,
         ILogger<HolderBindingKeyService> logger)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
-        _keyManagement = keyManagement ?? throw new ArgumentNullException(nameof(keyManagement));
+        _purposeKeys = purposeKeys ?? throw new ArgumentNullException(nameof(purposeKeys));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -76,23 +76,11 @@ public class HolderBindingKeyService : IHolderBindingKeyService
         var wallet = await _repository.GetByAddressAsync(walletAddress, false, false, false, ct)
             ?? throw new KeyNotFoundException($"Wallet {walletAddress} not found");
 
-        var masterKey = await _keyManagement.DecryptPrivateKeyAsync(
-            wallet.EncryptedPrivateKey, wallet.EncryptionKeyId);
-
-        var resolvedPath = SorchaDerivationPaths.ResolvePath(SorchaDerivationPaths.CredentialHolderBinding);
-        var parsedPath = new DerivationPath(resolvedPath);
-
-        // HAIP 1.0 mandates classical algorithms for holder binding (ES256, EdDSA).
-        // PQC-primary wallets derive the binding key as ES256 so external verifiers
-        // can process the cnf.jwk — same pattern as HaipIssuerCoKeyService.
-        var derivationAlg = WalletAlgorithmClassification.ClassicalAlgorithms.Contains(wallet.Algorithm)
-            ? wallet.Algorithm
-            : WalletAlgorithmClassification.DefaultClassicalAlgorithm;
-
-        var (derivedPrivate, derivedPublic) = await _keyManagement.DeriveKeyAtPathAsync(
-            masterKey, parsedPath, derivationAlg);
-
-        return (derivedPrivate, derivedPublic, derivationAlg);
+        // SEC-016 D5 = A: the binding key stored at create / restore. HAIP 1.0 mandates classical
+        // algorithms for holder binding (ES256, EdDSA), so a PQC-primary wallet's key is ES256; the
+        // choice is made once, by WalletServicePurposeKeyPlan, and read back from the row.
+        var key = await _purposeKeys.GetAsync(wallet.Address, SorchaDerivationPaths.CredentialHolderBinding, ct);
+        return (key.PrivateKey, key.PublicKey, key.Algorithm);
     }
 
     private static JsonElement BuildJwk(byte[] publicKey, string algorithm)

@@ -49,9 +49,10 @@ public sealed class OrgStatusSigningWalletResolver : IOrgStatusSigningWalletReso
         }
 
         // SEC-016: the configured signing default (Ed25519 in Phase 1). The status-list JWS key is
-        // derived from this wallet at sorcha:citizen-status-signing and stays classical either way
-        // (CitizenStatusListPublisher.DeriveStatusKeyAsync falls back to ES256 for a non-classical
-        // wallet), because Token Status List verifiers are an external boundary.
+        // derived at sorcha:citizen-status-signing HERE, at creation, while the phrase is in hand (D5 = A),
+        // and stays classical either way (WalletServicePurposeKeyPlan stores ES256 for a non-classical
+        // wallet), because Token Status List verifiers are an external boundary. The phrase is then
+        // discarded, so this wallet's stored contexts can never be extended.
         var (wallet, _) = await _walletManager.CreateWalletAsync(
             name, _cryptoDefaults.Value.ResolveSigningAlgorithm().CanonicalName, owner, SystemTenant,
             wordCount: 24,

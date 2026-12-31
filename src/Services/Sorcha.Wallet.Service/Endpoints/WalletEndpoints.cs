@@ -244,11 +244,14 @@ public static class WalletEndpoints
         walletGroup.MapPost("/{address}/sign", SignTransaction)
             .WithName("SignTransaction")
             .WithSummary("Sign a transaction")
-            .WithDescription("Sign transaction data with the wallet's private key. Returns a base64 signature plus the algorithm identifier so a verifier can pick the correct verify path.")
+            .WithDescription("Sign transaction data with the wallet's private key. Returns a base64 signature plus the algorithm identifier so a verifier can pick the correct verify path. " +
+                "With a derivationPath (a sorcha:* context or its BIP44 path) the wallet signs with the purpose key stored for that context when the wallet was created or restored, " +
+                "and reports that key's algorithm. A context the wallet holds no key for returns 409; it is never signed with another key.")
             .Produces<SignTransactionResponse>(StatusCodes.Status200OK)
             .ProducesValidationProblem()
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
             .WithOpenApi(operation =>
             {
                 // Spec 117 FR-006 — wallet signing MUST carry at least one example for
@@ -1201,6 +1204,19 @@ public static class WalletEndpoints
                 Detail = "Transaction data must be valid base64 encoded string",
                 Status = StatusCodes.Status400BadRequest
             });
+        }
+        catch (Sorcha.Wallet.Core.Exceptions.DerivedKeyNotFoundException ex)
+        {
+            // SEC-016 D5 = A: the wallet holds no stored key for this context. Purpose keys are derived
+            // only while the phrase is in hand, so this is a state of the wallet (409), not a missing
+            // wallet (404) and not a server fault. The message names the context; it carries no key.
+            logger.LogWarning("Wallet {Address} holds no purpose key for {Context}", ex.WalletAddress, ex.DerivationContext);
+            return Results.Json(new ProblemDetails
+            {
+                Title = "Derived Key Not Available",
+                Detail = ex.Message,
+                Status = StatusCodes.Status409Conflict
+            }, statusCode: StatusCodes.Status409Conflict);
         }
         catch (InvalidOperationException ex) when (ex.Message.Contains("not found"))
         {

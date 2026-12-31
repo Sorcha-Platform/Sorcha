@@ -11,6 +11,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Moq;
+using Sorcha.Wallet.Contracts.Constants;
 using Sorcha.Wallet.Core.Data;
 using Sorcha.Wallet.Core.Domain.ValueObjects;
 using Sorcha.Wallet.Core.Repositories.Interfaces;
@@ -41,7 +42,7 @@ public sealed class CitizenStatusListPublisherTests : IDisposable
 {
     private readonly TestCitizenWalletDbContext _db;
     private readonly Mock<IWalletRepository> _repoMock = new();
-    private readonly Mock<IKeyManagementService> _keyMgmtMock = new();
+    private readonly Mock<IPurposeKeyCustodian> _purposeKeysMock = new();
     private readonly Mock<IIssuanceKeyService> _issuanceKeys = new();
     private readonly IConfiguration _configuration;
     private readonly CitizenStatusListPublisher _publisher;
@@ -65,10 +66,6 @@ public sealed class CitizenStatusListPublisherTests : IDisposable
 
         UseStatusWallet("ED25519");
 
-        _keyMgmtMock
-            .Setup(k => k.DecryptPrivateKeyAsync(It.IsAny<string>(), It.IsAny<string>()))
-            .ReturnsAsync(new byte[64]);
-
         // A keyless org by default: no VC-issuance key, so lists are signed under a did:key.
         _issuanceKeys
             .Setup(k => k.GetActiveSigningMaterialAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
@@ -77,14 +74,17 @@ public sealed class CitizenStatusListPublisherTests : IDisposable
         _publisher = new CitizenStatusListPublisher(
             _db,
             _repoMock.Object,
-            _keyMgmtMock.Object,
+            _purposeKeysMock.Object,
             _issuanceKeys.Object,
             TimeProvider.System,
             _configuration,
             Mock.Of<ILogger<CitizenStatusListPublisher>>());
     }
 
-    /// <summary>The org's status wallet uses <paramref name="algorithm"/>; derivation returns a real key of it.</summary>
+    /// <summary>
+    /// The org's status wallet uses <paramref name="algorithm"/>; its stored slot-109 key (SEC-016
+    /// D5 = A) is a real key of it. These tests used to mock a derivation from the primary key.
+    /// </summary>
     private void UseStatusWallet(string algorithm)
     {
         var network = algorithm == "ED25519" ? WalletNetworks.ED25519 : WalletNetworks.NISTP256;
@@ -104,9 +104,11 @@ public sealed class CitizenStatusListPublisherTests : IDisposable
             });
 
         // A fresh copy per call — the publisher zeroises the private key after signing.
-        _keyMgmtMock
-            .Setup(k => k.DeriveKeyAtPathAsync(It.IsAny<byte[]>(), It.IsAny<DerivationPath>(), algorithm))
-            .ReturnsAsync(() => ((byte[])_statusKey.PrivateKey.Key!.Clone(), (byte[])_statusKey.PublicKey.Key!.Clone()));
+        _purposeKeysMock
+            .Setup(p => p.GetAsync(SigningWalletAddress, SorchaDerivationPaths.CitizenStatusSigning, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new PurposeKeyMaterial(
+                (byte[])_statusKey.PrivateKey.Key!.Clone(), (byte[])_statusKey.PublicKey.Key!.Clone(), algorithm,
+                SorchaDerivationPaths.CitizenStatusSigning, SorchaDerivationPaths.CitizenStatusSigningPath));
     }
 
     /// <summary>Gives the org an active VC-issuance key (a real Ed25519 key) and returns its public key.</summary>
@@ -378,7 +380,7 @@ public sealed class CitizenStatusListPublisherTests : IDisposable
         var orgId = Guid.NewGuid();
         var (listId, idx) = await _publisher.AllocateIndexAsync(orgId, SigningWalletAddress);
 
-        UseStatusWallet("ED25519"); // a different key now comes out of derivation
+        UseStatusWallet("ED25519"); // a different key is now stored for the context
         var act = () => _publisher.FlipAsync(orgId, listId, idx, SigningWalletAddress);
 
         await act.Should().ThrowAsync<InvalidOperationException>();

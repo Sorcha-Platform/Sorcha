@@ -339,6 +339,47 @@ public class EfCoreWalletRepository : IWalletRepository
         await _context.SaveChangesAsync(cancellationToken);
     }
 
+    /// <inheritdoc />
+    public async Task<WalletDerivedKey?> GetDerivedKeyAsync(
+        string walletAddress,
+        string derivationPath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(walletAddress);
+        ArgumentException.ThrowIfNullOrWhiteSpace(derivationPath);
+
+        return await _context.WalletDerivedKeys
+            .AsNoTracking()
+            .FirstOrDefaultAsync(k => k.WalletAddress == walletAddress && k.DerivationPath == derivationPath,
+                cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<WalletDerivedKey>> GetDerivedKeysAsync(
+        string walletAddress,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(walletAddress);
+
+        return await _context.WalletDerivedKeys
+            .AsNoTracking()
+            .Where(k => k.WalletAddress == walletAddress)
+            .OrderBy(k => k.DerivationPath)
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task AddDerivedKeysAsync(
+        IEnumerable<WalletDerivedKey> keys,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+
+        // The unique (WalletAddress, DerivationContext) index refuses a duplicate at SaveChanges.
+        await _context.WalletDerivedKeys.AddRangeAsync(keys, cancellationToken);
+        await _context.SaveChangesAsync(cancellationToken);
+    }
+
     /// <summary>
     /// Updates the last accessed timestamp for a wallet
     /// </summary>

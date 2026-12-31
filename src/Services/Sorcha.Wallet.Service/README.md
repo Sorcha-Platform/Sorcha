@@ -26,6 +26,7 @@ This service acts as the cryptographic foundation for:
 - **Multi-Algorithm Support**: ED25519 (fast signatures), NISTP256 (secp256r1), and post-quantum ML-DSA-65 / SLH-DSA (signatures) and ML-KEM-768 (encapsulation only — a wallet of that type cannot sign)
 - **Every wallet algorithm is recoverable from its phrase (#1689)**: key generation for a derived key is a function of the BIP32-derived seed for every algorithm. ML-DSA and ML-KEM use their standard FIPS 204 / FIPS 203 seed-based key generation; SLH-DSA drives FIPS 205 key generation from exactly its three seeds; each PQC seed is HKDF-expanded per algorithm so no two algorithms share key material. **RSA-4096 is refused for wallets** (400) — it has no standard deterministic key generation, so an RSA wallet could never be recovered. RSA remains available for signature *verification*. Guarded by `DerivationDeterminismTests`, which uses the real crypto module across every algorithm.
 - **Hybrid wallets (#1756)**: `enableHybrid` + `pqcAlgorithm` (ML-DSA-65, SLH-DSA-128s or SLH-DSA-192s — not ML-KEM, which cannot sign) derives the PQC half from the **same recovery phrase** and stores it as a linked wallet (`HybridPqcAddress` / `HybridClassicalAddress` metadata). Recover it by recovering the phrase with the PQC algorithm. Hybrid signing pairs a wallet **only with its own linked PQC half** (403 otherwise, service callers included) — the ownership check covers the classical address only, so without the link a caller could obtain a signature from someone else's PQC wallet.
+- **Purpose keys derived at creation, never from the primary key (SEC-016 D5 = A)**: see [Purpose keys](#purpose-keys-sec-016-d5--a) below.
 - **Transaction Signing**: Cryptographically sign transactions for blockchain submission
 - **Payload Encryption/Decryption**: Selective data disclosure with asymmetric encryption
 - **Access Delegation**: Grant read/write access to other identities (Owner, ReadWrite, ReadOnly roles)
@@ -315,8 +316,8 @@ Refusals are **403** with a `SEC-AUDIT` log line naming the reason; successes lo
 **The response names the algorithm (SEC-016).** `SignTransactionResponse.algorithm` is the canonical
 registry name of the key that signed (`ED25519`, `NISTP256`, `RSA4096`, `ML-DSA-65`, `SLH-DSA-128s`,
 `SLH-DSA-192s`), produced by `WalletManager.SignTransactionWithAlgorithmAsync` on every path: primary
-key, derivation path (a derived purpose key uses the wallet's algorithm), KMS-resident and delegated
-organisation signing. Hybrid mode reports the classical half, matching `publicKey`. A wallet whose
+key, derivation path (the stored purpose key's own algorithm — the wallet's for slots 100-103, ES256
+for a PQC wallet's HAIP co-key), KMS-resident and delegated organisation signing. Hybrid mode reports the classical half, matching `publicKey`. A wallet whose
 recorded algorithm is not in the registry fails to sign rather than producing an unlabelled signature.
 Callers must not default an absent value: the shared `WalletServiceClient` throws.
 
@@ -329,6 +330,48 @@ Callers must not default an absent value: the shared `WalletServiceClient` throw
   (`sorcha wallet access grant … --context <ctx>`).
 - **Schema.** `WalletAccess.AllowedDerivationContexts` (`text[]`, nullable) is folded into
   `InitialCreate` (CLAUDE.md #19), so an existing database needs the column added or recreated.
+
+### Purpose keys (SEC-016 D5 = A)
+
+A wallet's purpose keys (the `sorcha:*` contexts in `SorchaDerivationPaths`) are **derived from the
+BIP39 seed while the recovery phrase is in hand** — at create and at restore — and stored encrypted,
+exactly as the primary key is, in the `WalletDerivedKeys` table (wallet, context, path, algorithm,
+public key, encrypted private key, encryption key id, created-at; unique on (wallet, context) and on
+(wallet, path)). **The service keeps no seed.** Signing at a derivation path reads the stored key; it
+never re-derives anything.
+
+| Slot | Context | Algorithm | Read by |
+|------|---------|-----------|---------|
+| 100-103 | `register-attestation`, `register-control`, `docket-signing`, `blueprint-publish` | wallet's | `POST /{address}/sign` with `derivationPath` |
+| 105 | `credential-holder-binding` | wallet's if classical, else ES256 | `HolderBindingKeyService` |
+| 106 | `haip-issuer-signing` | ES256 | `HaipIssuerCoKeyService` (PQC wallets), `OrgIssuerCertKeyService` (non-P-256 wallets) |
+| 108 | `citizen-holder` | wallet's if classical, else ES256 | `HolderKeyService` |
+| 109 | `citizen-status-signing` | wallet's if classical, else ES256 | `CitizenStatusListPublisher` |
+
+Slot 104 (persona vault) is not stored — it is HKDF from the primary key. Slot 107 (tenant CA) has no
+reader. The plan lives in one place, `WalletServicePurposeKeyPlan`; `WalletManager` constructed without
+it (tests, hosts other than this service) stores slots 100-103 only.
+
+- **Why.** The old sign path derived purpose keys from the wallet's *primary private key* ("the leaf")
+  for created wallets and from a stored BIP39 seed for restored ones. That (a) failed outright for
+  ML-DSA-65 and SLH-DSA-192s, whose private keys are not valid BIP32 seeds under NBitcoin 10 (research
+  F2), and (b) gave a restored wallet **different** purpose keys from the original (F3, reproduced by
+  `PurposeKeyCustodyTests`), so a re-imported validator or a recovered organisation fell off its roster.
+- **The derivation input is the ceremony's.** `ExtKey.CreateFromSeed(BIP39 seed).Derive(path)` — what
+  the CLI genesis ceremony writes into the roster (`StoredLedgerKeys_MatchTheGenesisCeremonyChain`).
+  The primary key's input is unchanged, so no wallet address moves.
+- **A missing key is an error, never a fallback.** Signing at a context the wallet holds no key for
+  (including any raw BIP44 path that is not one of the stored contexts) returns **409 Derived Key Not
+  Available**, naming the context and carrying no key material. The remedy is to enter the phrase again:
+  recovering a soft-deleted wallet from its phrase stores any context it lacks and leaves held ones
+  untouched. A context added to the plan later reaches existing wallets only that way.
+- **Wallets with no phrase hold no purpose keys**: KMS-resident wallets and Feature 083 org-derived
+  wallets (`OrgKeyDerivationService`). The system wallet (`POST /system`) and the org status-signing
+  wallet discard their phrase after creation, so their stored set can never be extended.
+- **Restore no longer stores the seed.** `EncryptedMasterKeyBlob` is now written only by Feature 060
+  recovery (where the service cannot read it). The Ethereum identity (below) therefore derives from the
+  primary key for every wallet, restored ones included.
+- **Schema.** Folded into `InitialCreate` (CLAUDE.md #19): an existing database must be recreated.
 
 ### Citizen Wallet — Server-Custody KB-JWT Signing (#1195 Phase 2)
 
@@ -346,8 +389,12 @@ wallet surface (`/api/v1/wallet/*`, Feature 114) is documented in `docs/referenc
 
 ### Ethereum Auxiliary Identity (Features 180 / 181)
 
-A wallet exposes an **auxiliary Ethereum identity** — a secp256k1 key derived on demand from its existing
-seed at `m/44'/60'/0'/0/{index}` (the primary algorithm is unchanged; the key is never returned).
+A wallet exposes an **auxiliary Ethereum identity** — a secp256k1 key derived on demand at
+`m/44'/60'/0'/0/{index}` (the primary algorithm is unchanged; the key is never returned). Since SEC-016
+D5 = A no wallet stores its BIP39 seed, so the derivation input is the wallet's primary private key for
+every wallet — the same for an original and its restored copy, but not the address a standard BIP44
+wallet (MetaMask) would show for the phrase, and unavailable to ML-DSA-65 / SLH-DSA-192s wallets
+(their key is not a valid BIP32 seed). Open follow-up.
 
 **Prove-control (Feature 180) — EIP-191 / SIWE:**
 

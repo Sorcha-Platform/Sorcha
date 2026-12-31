@@ -26,13 +26,16 @@ public sealed class OrgIssuerCertKeyService : IOrgIssuerCertKeyService
 
     private readonly IWalletRepository _repository;
     private readonly IKeyManagementService _keyManagement;
+    private readonly IPurposeKeyCustodian _purposeKeys;
     private readonly ILogger<OrgIssuerCertKeyService> _logger;
 
     public OrgIssuerCertKeyService(
         IWalletRepository repository,
         IKeyManagementService keyManagement,
+        IPurposeKeyCustodian purposeKeys,
         ILogger<OrgIssuerCertKeyService> logger)
     {
+        _purposeKeys = purposeKeys ?? throw new ArgumentNullException(nameof(purposeKeys));
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _keyManagement = keyManagement ?? throw new ArgumentNullException(nameof(keyManagement));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -97,39 +100,41 @@ public sealed class OrgIssuerCertKeyService : IOrgIssuerCertKeyService
             return null;
         }
 
-        byte[] masterKey;
-        try
+        // ES256-primary org → bind the primary key directly.
+        if (P256PrimaryAlgorithms.Contains(wallet.Algorithm) && !string.IsNullOrEmpty(wallet.PublicKey))
         {
-            masterKey = await _keyManagement.DecryptPrivateKeyAsync(wallet.EncryptedPrivateKey, wallet.EncryptionKeyId);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Org cert key resolve for {Address}: master key decrypt failed", walletAddress);
-            return null;
-        }
-
-        try
-        {
-            // ES256-primary org → bind the primary key directly.
-            if (P256PrimaryAlgorithms.Contains(wallet.Algorithm) && !string.IsNullOrEmpty(wallet.PublicKey))
+            byte[] masterKey;
+            try
             {
-                var publicPoint = Convert.FromBase64String(wallet.PublicKey!);
-                if (publicPoint.Length != 64)
-                {
-                    _logger.LogWarning(
-                        "Org cert key resolve for {Address}: primary {Alg} public key is {Len} bytes, expected 64",
-                        walletAddress, wallet.Algorithm, publicPoint.Length);
-                    return null;
-                }
-                // For a classical-primary wallet the decrypted master key is the 32-byte signing scalar.
-                return (masterKey, publicPoint, "Primary");
+                masterKey = await _keyManagement.DecryptPrivateKeyAsync(wallet.EncryptedPrivateKey, wallet.EncryptionKeyId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Org cert key resolve for {Address}: master key decrypt failed", walletAddress);
+                return null;
             }
 
-            // Otherwise derive the ES256 co-key under sorcha:haip-issuer-signing.
-            var resolvedPath = SorchaDerivationPaths.ResolvePath(SorchaDerivationPaths.HaipIssuerSigning);
-            var (derivedPrivate, derivedPublic) = await _keyManagement.DeriveKeyAtPathAsync(
-                masterKey, new DerivationPath(resolvedPath), "ES256");
-            CryptographicOperations.ZeroMemory(masterKey);
+            var publicPoint = Convert.FromBase64String(wallet.PublicKey!);
+            if (publicPoint.Length != 64)
+            {
+                _logger.LogWarning(
+                    "Org cert key resolve for {Address}: primary {Alg} public key is {Len} bytes, expected 64",
+                    walletAddress, wallet.Algorithm, publicPoint.Length);
+                CryptographicOperations.ZeroMemory(masterKey);
+                return null;
+            }
+            // For a classical-primary wallet the decrypted master key is the 32-byte signing scalar.
+            return (masterKey, publicPoint, "Primary");
+        }
+
+        try
+        {
+            // Otherwise the ES256 co-key stored under sorcha:haip-issuer-signing at create / restore
+            // (SEC-016 D5 = A). It is never derived from the primary key: for ML-DSA-65 that key is
+            // not a valid BIP32 seed (research F2). A wallet that holds none is not eligible.
+            var coKey = await _purposeKeys.GetAsync(walletAddress, SorchaDerivationPaths.HaipIssuerSigning, ct);
+            var derivedPrivate = coKey.PrivateKey;
+            var derivedPublic = coKey.PublicKey;
 
             if (derivedPublic.Length != 64)
             {
@@ -143,8 +148,7 @@ public sealed class OrgIssuerCertKeyService : IOrgIssuerCertKeyService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Org cert key resolve for {Address}: P-256 key derivation failed", walletAddress);
-            CryptographicOperations.ZeroMemory(masterKey);
+            _logger.LogWarning(ex, "Org cert key resolve for {Address}: stored P-256 co-key unavailable", walletAddress);
             return null;
         }
     }

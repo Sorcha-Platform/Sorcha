@@ -15,9 +15,10 @@ public sealed record SignTransactionRequest
     public required string TransactionData { get; init; }
 
     /// <summary>
-    /// Optional key derivation path for signing. Can be a custom path (e.g., "m/44'/0'/0'/0/5") or a Sorcha
-    /// system path (e.g., "sorcha:register-attestation"). If not specified, the wallet's default signing key
-    /// is used.
+    /// Optional purpose key to sign with: a Sorcha system path (e.g., "sorcha:register-attestation") or the
+    /// BIP44 path it resolves to (e.g., "m/44'/0'/0'/0/100"). The wallet signs with the key it stored for that
+    /// context when it was created or restored (SEC-016 D5 = A); a path it holds no key for is refused (409),
+    /// never derived on demand. If not specified, the wallet's default signing key is used.
     /// </summary>
     public string? DerivationPath { get; init; }
 

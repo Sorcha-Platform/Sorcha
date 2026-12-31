@@ -111,6 +111,13 @@ public class Wallet
     public ICollection<RecoveryKeyWrap> RecoveryKeyWraps { get; set; } = new List<RecoveryKeyWrap>();
 
     /// <summary>
+    /// Purpose keys derived from the BIP39 seed while the phrase was in hand (SEC-016 D5 = A).
+    /// Populated for a new wallet before it is first saved, so the wallet and its keys are written
+    /// together; read them through the repository, not this navigation, which is not loaded on reads.
+    /// </summary>
+    public ICollection<WalletDerivedKey> DerivedKeys { get; set; } = new List<WalletDerivedKey>();
+
+    /// <summary>
     /// Master key encrypted with recovery key (AES-256-GCM, Base64).
     /// Null for wallets created before recovery feature.
     /// </summary>
