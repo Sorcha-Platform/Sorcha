@@ -201,8 +201,10 @@ public class ParticipantPublishingService : IParticipantPublishingService
 
         // 2. Build revocation record (preserve current data, set status to Revoked). The encryption
         //    blocks are carried through unchanged (SEC-016): dropping them would leave a v2 record's
-        //    revocation describing different keys from the record it revokes. A record that carried
-        //    none (v1) is revoked as v1, so its revocation is held to the rules it was published under.
+        //    revocation describing different keys from the record it revokes. It is revoked under the
+        //    schema it was published under: a v2 record stays v2 even with no encryption block (v1's
+        //    algorithm list has no NISTP256 or ML-DSA-65, so downgrading could make it unrevokable),
+        //    and a v1 record stays v1.
         var addresses = current.Addresses.Select(a => new ParticipantAddress
         {
             WalletAddress = a.WalletAddress,
@@ -225,7 +227,7 @@ public class ParticipantPublishingService : IParticipantPublishingService
             Status = ParticipantRecordStatus.Revoked,
             Version = newVersion,
             Addresses = addresses,
-            SchemaVersion = addresses.Any(a => a.Encryption is not null) ? 2 : null
+            SchemaVersion = current.SchemaVersion ?? (addresses.Any(a => a.Encryption is not null) ? 2 : null)
         };
 
         // 3. Submit, chaining from the latest Control TX (see GetLatestControlTxIdAsync)

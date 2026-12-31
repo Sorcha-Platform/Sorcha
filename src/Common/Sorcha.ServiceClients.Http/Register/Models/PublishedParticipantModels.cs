@@ -31,6 +31,14 @@ public class PublishedParticipantRecord
     public DateTimeOffset PublishedAt { get; init; }
     /// <summary>Collection of history associated with this resource.</summary>
     public List<ParticipantVersionSummary>? History { get; init; }
+
+    /// <summary>
+    /// The participant-record schema the latest version was published under: null for v1, 2 for v2
+    /// (SEC-016). An update or revocation is published under the same schema, so a v2 participant
+    /// whose algorithm v1 does not list (NISTP256, ML-DSA-65) can still be revoked.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? SchemaVersion { get; init; }
 }
 
 /// <summary>

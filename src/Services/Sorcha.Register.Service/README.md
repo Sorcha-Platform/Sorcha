@@ -470,7 +470,16 @@ disclosure to for this wallet?" through one rule, `ParticipantKeyResolver`:
 - A v1 entry answers with the signing key, as before (whether a register may still wrap to it is PR 9).
 - The optional `algorithm` filter is registry-normalised (`ML_KEM_768` finds `ML-KEM-768`).
 
-`ParticipantIndexService` carries the `encryption` block through to `ParticipantAddressInfo.Encryption`.
+`ParticipantIndexService` carries the `encryption` block through to `ParticipantAddressInfo.Encryption`
+and the record's `schemaVersion` to `PublishedParticipantRecord.SchemaVersion`, so the Tenant revokes and
+updates a record under the schema it was published under (a v2 NISTP256 or ML-DSA participant would be
+unrevokable as v1, whose algorithm list lacks both).
+
+**Still open until SEC-016 PR 9:** a **v1** record's signing key is returned as published, and v1 has no
+key-to-address check, so a v1 record naming another wallet's address with the publisher's own Ed25519 key
+would be wrapped to. PR 9's default PQC-only wrap policy refuses classical wrap keys, which closes it
+except on a register that opts into `AllowClassicalKeyWrap`; a key-to-address check on the legacy branch
+(here and in the sender) is the remaining fix for that case.
 
 ### Transaction Receipts (Feature 079)
 

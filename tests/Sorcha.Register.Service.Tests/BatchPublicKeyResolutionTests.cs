@@ -371,6 +371,74 @@ public class BatchPublicKeyResolutionTests : IClassFixture<RegisterServiceWebApp
 
     #region Helper Methods
 
+    // ── SEC-016 PR 8b: v2 records answer with the BOUND encryption key, over real HTTP ─────────────
+
+    private static async Task<(string Address, string SigningKey, string Kem, string Binding)> NewBoundWalletAsync(string kemOverride = "")
+    {
+        var crypto = new Sorcha.Cryptography.Core.CryptoModule();
+        var signing = (await crypto.GenerateKeySetAsync(Sorcha.Cryptography.Enums.WalletNetworks.ED25519)).Value!;
+        var kem = (await crypto.GenerateKeySetAsync(Sorcha.Cryptography.Enums.WalletNetworks.ML_KEM_768)).Value!;
+        var address = new Sorcha.Cryptography.Utilities.WalletUtilities()
+            .PublicKeyToWallet(signing.PublicKey.Key!, (byte)Sorcha.Cryptography.Enums.WalletNetworks.ED25519)!;
+        var binding = await Sorcha.Cryptography.Utilities.EncryptionKeyBinding.SignAsync(
+            crypto, address, "ED25519", signing.PrivateKey.Key!, "ML-KEM-768", 1, kem.PublicKey.Key!);
+        return (address, Convert.ToBase64String(signing.PublicKey.Key!),
+            kemOverride.Length > 0 ? kemOverride : Convert.ToBase64String(kem.PublicKey.Key!),
+            Convert.ToBase64String(binding));
+    }
+
+    private void SeedV2(string registerId, string participantId, (string Address, string SigningKey, string Kem, string Binding) w)
+    {
+        var json = $$$"""
+        {"participantId":"{{{participantId}}}","organizationName":"Acme Corp","participantName":"{{{participantId}}}",
+         "status":"Active","version":1,"schemaVersion":2,
+         "addresses":[{"walletAddress":"{{{w.Address}}}","publicKey":"{{{w.SigningKey}}}","algorithm":"ED25519","primary":true,
+           "encryption":{"algorithm":"ML-KEM-768","publicKey":"{{{w.Kem}}}","keyVersion":1,"binding":"{{{w.Binding}}}"}}]}
+        """;
+        _factory.Services.GetRequiredService<ParticipantIndexService>()
+            .IndexParticipant(registerId, $"tx-{participantId}", JsonSerializer.Deserialize<JsonElement>(json), DateTimeOffset.UtcNow);
+    }
+
+    [Fact]
+    public async Task ResolvePublicKeysBatch_V2Record_ReturnsTheBoundKemKey_AndTheClientReadsEveryBindingField()
+    {
+        const string registerId = "test-register-batch-v2";
+        var wallet = await NewBoundWalletAsync();
+        SeedV2(registerId, "v2-good", wallet);
+
+        var response = await _client.PostAsJsonAsync(
+            $"/api/registers/{registerId}/participants/resolve-public-keys",
+            new BatchPublicKeyRequest { WalletAddresses = [wallet.Address] }, JsonOptions);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        // Read exactly as RegisterServiceClient reads it.
+        var result = (await response.Content.ReadFromJsonAsync<BatchPublicKeyResponse>(Sorcha.Serialization.SorchaJson.Options))!;
+        var key = result.Resolved[wallet.Address];
+        key.Algorithm.Should().Be("ML-KEM-768");
+        key.PublicKey.Should().Be(wallet.Kem);
+        key.KeyVersion.Should().Be(1);
+        key.Binding.Should().Be(wallet.Binding);
+        key.SigningPublicKey.Should().Be(wallet.SigningKey);
+        key.SigningAlgorithm.Should().Be("ED25519");
+    }
+
+    [Fact]
+    public async Task ResolvePublicKeysBatch_V2RecordWithASubstitutedKemKey_IsNotFound_NeverTheSigningKey()
+    {
+        const string registerId = "test-register-batch-v2-forged";
+        var attacker = await NewBoundWalletAsync();
+        var victim = await NewBoundWalletAsync(kemOverride: attacker.Kem);
+        SeedV2(registerId, "v2-forged", victim);
+
+        var response = await _client.PostAsJsonAsync(
+            $"/api/registers/{registerId}/participants/resolve-public-keys",
+            new BatchPublicKeyRequest { WalletAddresses = [victim.Address] }, JsonOptions);
+
+        var result = (await response.Content.ReadFromJsonAsync<BatchPublicKeyResponse>(Sorcha.Serialization.SorchaJson.Options))!;
+        result.Resolved.Should().BeEmpty("an unbound encryption key is never handed out");
+        result.NotFound.Should().Equal(victim.Address);
+    }
+
     private static JsonElement CreatePayloadElement(
         string participantId,
         string participantName,

@@ -93,7 +93,8 @@ public class ParticipantIndexService
                     }
                 }).ToList(),
                 Metadata = record.Metadata,
-                PublishedAt = timestamp
+                PublishedAt = timestamp,
+                SchemaVersion = record.SchemaVersion
             };
 
             // Update participant index

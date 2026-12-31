@@ -205,6 +205,104 @@ public class EncryptionKeyBindingChainContractTests
             .Should().Equal(payloadKey);
     }
 
+    /// <summary>
+    /// The Register's index → HTTP → the Tenant's client: serialised and read back with the options
+    /// each side really uses (the Register Service configures SorchaJson; RegisterServiceClient reads
+    /// with SorchaJson.Options).
+    /// </summary>
+    private static Sorcha.ServiceClients.Register.Models.PublishedParticipantRecord OverTheWire(
+        Sorcha.ServiceClients.Register.Models.PublishedParticipantRecord record)
+    {
+        var serverOptions = new JsonSerializerOptions();
+        Sorcha.Serialization.SorchaJson.Configure(serverOptions);
+        var wire = JsonSerializer.Serialize(record, serverOptions);
+        return JsonSerializer.Deserialize<Sorcha.ServiceClients.Register.Models.PublishedParticipantRecord>(
+            wire, Sorcha.Serialization.SorchaJson.Options)!;
+    }
+
+    [Theory]
+    [InlineData("ML-DSA-65", true)]
+    [InlineData("NISTP256", true)]
+    [InlineData("NISTP256", false)] // a wallet with no envelope key on this node: v2 with no encryption block
+    public async Task UpdateAndRevoke_OfAPublishedV2Record_AreAdmitted_AndKeepTheirKeys(string algorithm, bool hasKey)
+    {
+        var wallet = await NewWalletAsync(algorithm);
+        if (!hasKey)
+        {
+            _walletClient.Setup(w => w.GetEncryptionKeyAsync(wallet.Address, It.IsAny<CancellationToken>()))
+                .ReturnsAsync((WalletEncryptionKeyDto?)null);
+        }
+
+        var published = await PublishAsync(wallet);
+        (await ValidateAsync(published)).IsValid.Should().BeTrue();
+        var current = OverTheWire(Index(published, wallet.Address)!);
+        current.SchemaVersion.Should().Be(2, "the index and the wire carry the schema the record was published under");
+        (current.Addresses[0].Encryption is not null).Should().Be(hasKey);
+        _tenantRegisterClient.Setup(r => r.GetPublishedParticipantByIdAsync(RegisterId, current.ParticipantId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(current);
+
+        var tenant = new ParticipantPublishingService(
+            _tenantRegisterClient.Object, _validatorClient.Object, _walletClient.Object,
+            NullLogger<ParticipantPublishingService>.Instance);
+        var address = new ParticipantAddressRequest
+        {
+            WalletAddress = wallet.Address, PublicKey = wallet.PublicKey!, Algorithm = wallet.Algorithm, Primary = true
+        };
+
+        await tenant.UpdateParticipantAsync(new UpdatePublishedParticipantRequest
+        {
+            RegisterId = RegisterId, ParticipantId = current.ParticipantId, ParticipantName = "Applicant (renamed)",
+            OrganizationName = "Acme", SignerWalletAddress = wallet.Address, Addresses = [address]
+        });
+        var update = _submitted!.Payload;
+        var updateVerdict = await ValidateAsync(update);
+        updateVerdict.IsValid.Should().BeTrue(string.Join("; ", updateVerdict.Errors.Select(e => $"{e.Code}: {e.Message}")));
+        update.GetProperty("schemaVersion").GetInt32().Should().Be(2);
+
+        await tenant.RevokeParticipantAsync(new RevokeParticipantRequest
+        {
+            RegisterId = RegisterId, ParticipantId = current.ParticipantId, SignerWalletAddress = wallet.Address
+        });
+        var revoke = _submitted!.Payload;
+        var revokeVerdict = await ValidateAsync(revoke);
+        revokeVerdict.IsValid.Should().BeTrue(string.Join("; ", revokeVerdict.Errors.Select(e => $"{e.Code}: {e.Message}")));
+        revoke.GetProperty("schemaVersion").GetInt32().Should().Be(2, "a v2 record is revoked as v2, never downgraded");
+        revoke.GetProperty("addresses")[0].TryGetProperty("encryption", out var carried).Should().Be(hasKey);
+        if (hasKey)
+        {
+            carried.GetRawText().Should().Be(published.GetProperty("addresses")[0].GetProperty("encryption").GetRawText(),
+                "the revocation carries the published key and binding unchanged");
+        }
+    }
+
+    [Fact]
+    public async Task AResolutionReadBackWithTheClientsOptions_KeepsEveryBindingField()
+    {
+        // The Register → Blueprint seam: if these four fields did not bind on the client, every v2
+        // recipient would be unresolved and every encrypted submission refused.
+        var wallet = await NewWalletAsync("ED25519");
+        var payload = await PublishAsync(wallet);
+        var resolution = await ParticipantKeyResolver.ResolveAsync(new CryptoModule(), Index(payload, wallet.Address)!, wallet.Address, null);
+
+        var serverOptions = new JsonSerializerOptions();
+        Sorcha.Serialization.SorchaJson.Configure(serverOptions);
+        var read = JsonSerializer.Deserialize<Sorcha.ServiceClients.Register.Models.BatchPublicKeyResponse>(
+            JsonSerializer.Serialize(new Sorcha.ServiceClients.Register.Models.BatchPublicKeyResponse
+            {
+                Resolved = new() { [wallet.Address] = resolution! }
+            }, serverOptions),
+            Sorcha.Serialization.SorchaJson.Options)!.Resolved[wallet.Address];
+
+        read.KeyVersion.Should().Be(1);
+        read.Binding.Should().Be(resolution!.Binding).And.NotBeNullOrEmpty();
+        read.SigningPublicKey.Should().Be(wallet.PublicKey);
+        read.SigningAlgorithm.Should().Be(wallet.Algorithm);
+        (await EncryptionKeyBinding.VerifyAsync(new CryptoModule(), wallet.Address, read.SigningAlgorithm,
+                Convert.FromBase64String(read.SigningPublicKey!), read.Algorithm, read.KeyVersion!.Value,
+                Convert.FromBase64String(read.PublicKey), Convert.FromBase64String(read.Binding!)))
+            .Should().Be(EncryptionKeyBindingResult.Valid);
+    }
+
     [Fact]
     public async Task AV1Record_IsStillAdmitted_AndResolvesToTheSigningKey()
     {
