@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Sorcha Contributors
+#
+# Classical-defaults ratchet CI gate (SEC-016, T018). Fails when a classical algorithm (Ed25519,
+# P-256, RSA, X25519 sealed box) is introduced as a default or for a new key outside the named
+# external-boundary list, or when the ratchet allowlist is left higher than the real count.
+#
+# See scripts/check-classical-defaults.ps1, .classical-defaults-allowlist (ratchet, may only shrink)
+# and .classical-crypto-boundary-allowlist (permanent policy, research.md section 7).
+
+name: classical-defaults-gate
+
+on:
+  pull_request:
+    paths:
+      - "src/**/*.cs"
+      - "src/**/*.razor"
+      - "scripts/check-classical-defaults.ps1"
+      - ".classical-defaults-allowlist"
+      - ".classical-crypto-boundary-allowlist"
+      - ".github/workflows/classical-defaults-gate.yml"
+  workflow_dispatch:
+
+jobs:
+  classical-defaults:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Self-test the gate (planted violations must fail)
+        shell: pwsh
+        run: ./scripts/check-classical-defaults.ps1 -SelfTest
+      - name: Run classical-defaults ratchet gate
+        shell: pwsh
+        run: ./scripts/check-classical-defaults.ps1

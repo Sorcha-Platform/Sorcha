@@ -1,0 +1,45 @@
+# Classical-crypto EXTERNAL-BOUNDARY allowlist (SEC-016, specs/198-pqc-default-crypto/research.md section 7).
+#
+# PERMANENT POLICY, not a ratchet: a file listed here is exempt from scripts/check-classical-defaults.ps1
+# because a standard outside Sorcha forces the classical algorithm there (or the file only verifies /
+# names it). Each line is `path|boundary-id|reason`, boundary-id one of B1..B11:
+#   B1 OID4VCI/OID4VP/HAIP signing (ES256)      B2 external credential / KB-JWT / DID verification
+#   B3 ISO 18013-5 mdoc (P-256)                 B4 WebAuthn passkeys (verify only)
+#   B5 browser / device keys (WebCrypto P-256)  B6 X.509 tenant CA, org certs, CRL
+#   B7 Ethereum secp256k1                       B8 OIDC social login (verify only)
+#   B9 Azure Key Vault                          B10 TLS/mTLS transport
+#   B11 legacy verify/decrypt of pre-cut-over data (LegacyEnvelopeDecryptor, once it exists: not yet)
+#
+# Adding a line is a policy decision with a review date (see research section 7), NOT a way to make a
+# build pass. A boundary key is never a Sorcha trust anchor: register, roster and governance keys are PQC.
+src/Services/Sorcha.Haip.Service/Endpoints/CredentialEndpoints.cs|B1|OID4VCI issuance: HAIP issuer signing ES256 and holder proof (JWK/kty/crv) handling
+src/Services/Sorcha.Haip.Service/Services/RequestObjectSigner.cs|B1|OID4VP signed request object, HAIP 1.0 mandates ES256
+src/Apps/Sorcha.Agent/Commands/HaipPresentCommand.cs|B1|test holder agent presenting over OID4VP, ES256 KB-JWT
+src/Apps/Sorcha.Agent/Haip/HolderKeyManager.cs|B1|test holder agent: P-256 holder key for OID4VCI proof
+src/Apps/Sorcha.Agent/Haip/JwtProofBuilder.cs|B1|OID4VCI proof JWT header alg ES256
+src/Apps/Sorcha.Agent/Haip/KbJwtBuilder.cs|B1|SD-JWT KB-JWT header alg ES256
+src/Apps/Sorcha.Verifier/Endpoints/DemoMintEndpoint.cs|B1|demo mint of dc+sd-jwt credentials in the HAIP-mandated ES256 shape
+src/Services/Sorcha.Wallet.Service/Endpoints/IssuanceKeyEndpoints.cs|B1|issuance-key JWK export for the HAIP issuer (slot 106 co-key)
+src/Services/Sorcha.Wallet.Service/Services/Implementation/HolderBindingKeyService.cs|B1|holder-binding JWKs for OID4VCI cnf
+src/Services/Sorcha.Wallet.Service/Services/Implementation/HolderKeyService.cs|B1|holder JWK builders for OID4VCI/VP
+src/Services/Sorcha.Wallet.Service/Services/Implementation/OrgIssuerCertKeyService.cs|B1|slot-106 P-256 issuer/verifier certificate co-key
+src/Common/Sorcha.Verifier.Engine/VerifiablePresentationValidator.cs|B2|verifies external SD-JWT VC presentations (EdDSA / ES256)
+src/Common/Sorcha.Cryptography/SdJwt/SdJwtService.cs|B2|SD-JWT VC verification and JWK to algorithm mapping
+src/Common/Sorcha.Cryptography/SdJwt/X5cSigningKeyMatch.cs|B2|x5c leaf key to JOSE alg matching for external issuers
+src/Common/Sorcha.ServiceClients.Http/Did/KeyDidResolver.cs|B2|did:key resolution of external Ed25519 / P-256 keys
+src/Common/Sorcha.ServiceClients.Http/Did/EthrDidResolver.cs|B7|did:ethr resolution (secp256k1 / attribute Ed25519), never a trust anchor
+src/Common/Sorcha.Mdoc/Cose/CoseKey.cs|B3|ISO 18013-5 COSE_Key, P-256 cipher suite 1
+src/Apps/Sorcha.Wallet.Pwa/Services/Proximity/IMdocDeviceKeyService.cs|B3|mdoc device key (proximity ECDH / device auth), P-256
+src/Apps/Sorcha.Wallet.Pwa/Services/InMemoryDeviceKeyService.cs|B5|WebCrypto device key JWK, P-256
+src/Apps/Sorcha.Wallet.Pwa/Services/IEnrolmentService.cs|B5|device enrolment of the WebCrypto P-256 device key
+src/Apps/Sorcha.Wallet.Pwa/Services/Signing/ManagedUserSigner.cs|B5|device-local ES256 signing result label
+src/Common/Sorcha.CitizenWallet.Abstractions/Models/EcP256PublicJwk.cs|B5|device public JWK shape, WebCrypto P-256
+src/Common/Sorcha.CitizenWallet.Abstractions/Validators/EcP256PublicJwkValidator.cs|B5|validates the device P-256 JWK
+src/Services/Sorcha.Wallet.Service/Endpoints/CitizenWalletEndpoints.cs|B5|device-key JWK parsing for citizen wallet enrolment
+src/Services/Sorcha.Wallet.Service/Services/Implementation/DelegationRenewalService.cs|B5|device delegation renewal: device JWK parsing
+src/Services/Sorcha.Wallet.Service/Services/Implementation/DeviceDelegationIssuer.cs|B5|device delegation: JWK kty/crv to JOSE alg mapping
+src/Services/Sorcha.Tenant.Service/Trust/InternalCaTrustProvider.cs|B6|tenant X.509 CA, ES256 (EUDI ARF X.509 profile)
+src/Services/Sorcha.Tenant.Service/Trust/TenantCrlBuilder.cs|B6|CRL signing, ES256
+src/Services/Sorcha.Tenant.Service/Models/OrgCertificate.cs|B6|org certificate algorithm label (X.509)
+src/Providers/Sorcha.Wallet.Providers.Azure/AzureSigningProvider.cs|B9|Azure Key Vault KMS capability check (P-256 only)
+src/Services/Sorcha.Validator.Service/Services/ValidationEngine.cs|B11|accepted-algorithm set for VERIFYING transactions, including pre-cut-over ones
