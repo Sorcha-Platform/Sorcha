@@ -1,0 +1,297 @@
+# Design: SEC-016 — post-quantum default cryptography
+
+**Status**: DRAFT — Phase 0 stops here. It changes consensus and key custody, so Stuart must approve
+§9 before any code changes. Evidence is in `research.md`; requirements are in `spec.md`.
+
+## 1. Target state
+
+| Use | New keys and data | Classical afterwards |
+|---|---|---|
+| Wallet / action signatures (user, org, participant) | **ML-DSA-65** | Verify existing only |
+| Validator, docket, vote, receipt, genesis, governance, system wallets | **ML-DSA-65** | Verify existing only |
+| Per-recipient payload-key wrapping | **ML-KEM-768**, on a key **separate** from the signing key | Decrypt existing only |
+| Conservative alternative signature | SLH-DSA-128s / -192s, selectable for **user and org wallets only** (signing takes 1.2–2 s) | n/a |
+| HAIP / OpenID4VC, mdoc, passkeys, WebCrypto device keys, X.509 CA | Whatever the standard forces (ES256 / P-256), **boundary keys only** (research §7) | Boundary list |
+| Ethereum secp256k1 | Unchanged, isolated | Never a trust anchor |
+| BLS threshold, hand-built secp256k1 ZK and range proofs | **Removed** (D10, D11) | — |
+
+**No hybrid by default.** Signatures are ML-DSA-65 alone, as NIST's default. The argument against hybrid,
+for D9:
+- Hybrid doubles verification work and complexity, and adds 64 bytes plus a second key per signature.
+- The only hybrid code (`HybridVerifyAsync`) trusts an unbound witness key (research F9), and delegated
+  hybrid is already refused (#1786).
+- Hybrid protects against an ML-DSA break, and SLH-DSA is the platform's answer to that (algorithm
+  diversity without composites).
+- For key wrapping, NIST permits a classical scheme as one input to a composite with ML-KEM.
+  - Cost: one X25519 key per wallet plus ~80 bytes per recipient.
+  - Benefit: defence if ML-KEM falls before 2032.
+  - Recommendation: **no**, but the wrap format (§3.3) carries a version and a list of components, so
+    composites can be added later without a wire break.
+
+## 2. Algorithm registry (Phase 1, shared with SEC-018)
+
+`AlgorithmRegistry`, in `Sorcha.Cryptography` and built on `AlgorithmMapper`, is the only place that
+knows names, aliases, purpose, status and sizes:
+
+```
+AlgorithmDescriptor {
+  WalletNetworks Network;        // byte value, APPEND-ONLY, never renumber (it is in ws1/ws2 addresses)
+  string CanonicalName;          // "ML-DSA-65"  (hyphenated — AlgorithmMapper's canonical form)
+  string[] Aliases;              // "MLDSA65", "ML_DSA_65" (enum name: already on ledgers), ...
+  Purpose  Purpose;              // Sign | KeyEncapsulation
+  Status   Status;               // Preferred | Acceptable | Deprecated | LegacyVerifyOnly | Disabled
+  int PublicKeyBytes, SignatureOrCiphertextBytes, StoredPrivateKeyBytes;
+  bool RecoverableFromPhrase;    // false for RSA
+}
+```
+
+- **Every** list in research F5 resolves through it: `ValidationEngine`, `TransactionValidator`,
+  `CryptoPolicy.KnownAlgorithms`, `SignatureAlgorithmConverter`, `ActionExecutionService` recipient
+  parsing, CLI, MCP, wallet `/verify`, `Multicodec`, the participant-schema enum (generated), and the
+  gRPC proto mapping.
+- Aliases include the legacy underscore spellings and `NIST-P256` / `RSA-4096` / `P-256`, because
+  existing ledgers and genesis files hold them.
+- **Status lives here only.** Moving Ed25519 from `Deprecated` to `LegacyVerifyOnly` after 2027-12-31
+  is a one-line edit.
+- **Fail closed.** `Resolve(name)` returns a descriptor or throws `UnknownAlgorithmException`. There is
+  no `out` default. Missing or unknown is an error on every path in trap 4. A purpose mismatch (KEM
+  used to sign, ML-DSA used to wrap) is a typed error.
+- **Enum hazards.** Ed25519 = 0 in both `WalletNetworks` and `SignatureAlgorithm`. The values cannot be
+  renumbered (ledger and addresses). Instead:
+  - every deserialisation of `SignatureAlgorithm` from JSON **requires** the property (absent → error);
+  - `SignatureAlgorithm` gains `SLH_DSA_192s` (appended);
+  - a CI check rejects `default(WalletNetworks)` and `(WalletNetworks)0` outside the registry.
+- **Defaults** come from two validated settings, and nothing else may hard-code one:
+  - `Cryptography:DefaultSigningAlgorithm`, default `ML-DSA-65`;
+  - `Cryptography:DefaultEncryptionAlgorithm`, default `ML-KEM-768`.
+
+  Startup fails if either is unknown, has the wrong purpose, or is not `Preferred`/`Acceptable`. Clients
+  (UI, CLI, MCP, walkthroughs) send **no** algorithm and the server applies the default. Wallet create
+  becomes optional-algorithm, which reverses today's `[Required]`, deliberately.
+
+**Ownership with SEC-018.** SEC-016 Phase 1 builds the registry, in one PR, before anything else.
+SEC-018 consumes it for policy enforcement. This avoids two registries (D1).
+
+## 3. The signing / encryption key pair
+
+### 3.1 Model
+
+A wallet holds **one signing key** (as today) **plus one encryption key**:
+
+| Key | Derivation | Algorithm | Stored |
+|---|---|---|---|
+| Signing (primary) | `m/44'/0'/0'/0/0` (unchanged) | Wallet algorithm (default ML-DSA-65) | `Wallet.PublicKey`, `EncryptedPrivateKey` (as today) |
+| Purpose signing keys (slots 100–103, 105–109) | `m/44'/0'/0'/0/{slot}` from the **BIP39 seed** | Wallet algorithm, or ES256 for boundary co-keys | Derived on demand |
+| **Encryption** | New context **`sorcha:envelope-encryption`**, slot **110**, `m/44'/0'/0'/0/110`, from the BIP39 seed; HKDF info `"Sorcha PQC key generation v1\|ML-KEM-768"` (existing, versioned) | Default ML-KEM-768 | New `WalletEncryptionKey` row: wallet, algorithm, public key, encrypted private key, key version, status (Active / DecryptOnly / Revoked), created-at |
+
+- **Different slot, different algorithm and different HKDF info**, so the keys are separate by
+  construction. The signing key is never used to encrypt, and the KEM key never signs (the registry's
+  purpose check enforces this).
+- The new context follows CLAUDE.md §15: `EnvelopeEncryption` + `EnvelopeEncryptionPath` + a
+  `ResolvePath` arm. The reflection tests and `check-derivation-contexts.ps1` cover it automatically.
+- **Fix for F2 and F3 (prerequisite, custody decision D5).** Purpose and encryption keys must derive
+  from the phrase, never from the leaf. Two options:
+  - **(A) Derive at creation, keep no seed.** This is recommended. While the phrase is in hand (create
+    or restore), derive the primary key, every purpose key the wallet needs (the slots for its role)
+    and the slot-110 encryption key. Store each encrypted, as the primary key is stored today.
+    - This honours "never store mnemonics" (constitution, CLAUDE.md) and Feature 060's intent that the
+      service cannot read the master secret.
+    - Cost: a purpose context added later needs the phrase re-entered for existing wallets.
+  - **(B) Store a service-encrypted BIP39 seed** (`EncryptedSeedBlob`, a new column separate from the
+    Feature 060 blob) and derive on demand.
+    - Simpler, and it is what restored wallets already do (`PersistMnemonicWalletAsync`), an existing
+      inconsistency.
+    - But a service-readable seed **is** mnemonic-equivalent custody. It reverses Feature 060's design
+      and the "never store mnemonics" rule.
+  - Either way: pre-release, so it folds into Wallet `InitialCreate` (CLAUDE.md §19). Existing wallets
+    keep the legacy-leaf branch, and their purpose keys do not change.
+
+### 3.2 Publication and discovery
+
+- **Participant record v2.** Add `participant-record-v2.json`; do not edit v1, which is ledger
+  contract. Each address entry gains:
+  ```json
+  "encryption": { "algorithm": "ML-KEM-768", "publicKey": "<b64>", "keyVersion": 1 }
+  ```
+  - The address enum is generated from the registry (Sign purpose, not Disabled).
+  - The validator accepts v1 for history and requires v2 for new publications once D2 is on.
+  - The signing `publicKey` must hash or encode to `walletAddress`. Today nothing checks this.
+  - **The encryption key must be bound to the wallet.** It cannot hash to the address, so without a
+    binding, whoever publishes a participant record could substitute their own KEM key and read that
+    wallet's disclosures. Each `encryption` block therefore carries a **key-binding statement**:
+    `sign_wallet(SHA-256("sorcha:encryption-key-binding:v1" ␟ walletAddress ␟ algorithm ␟ keyVersion ␟ kemPublicKey))`.
+    The validator verifies it against the address's signing key and refuses the record otherwise.
+    Senders and the resolver use only a bound key. F137 carried keys must carry the same statement, or
+    they are refused.
+- **Resolution.** `resolve-public-keys` returns the **encryption** key for the requested wallet, not the
+  participant's primary address. `ActionExecutionService` takes the encryption key, never the signing
+  key.
+  - F137 `holder-keys` returns `encryptionPublicKey` = the KEM key, with algorithm `ML-KEM-768`.
+  - Register invitations wrap to the org's KEM key.
+- **Senders find the right key** by `(walletAddress, keyVersion)`. `wrappedKeys[].walletAddress` stays
+  the **signing** wallet address (option A in research), so routing, notification, inbox and every
+  reader stay unchanged. The Wallet Service selects the private key by the recorded algorithm and key
+  version.
+
+### 3.3 Wrap format (v2, omit-when-null additions)
+
+```json
+"wrappedKeys": [{ "walletAddress": "ws2…", "algorithm": "ML-KEM-768",
+                  "encryptedKey": "<b64>", "wrapVersion": 2, "keyVersion": 1 }]
+```
+
+- **v2 wrap.** `K = HKDF-SHA256(ss, salt=∅, info="sorcha:wrap:v2|" + groupId + "|" + walletAddress)`,
+  then XChaCha20-Poly1305 with `AAD = groupId‖walletAddress`.
+  - This binds a wrapped key to its group and recipient (research F10).
+  - It adds no bytes. The size stays 1,160.
+- **Absent `wrapVersion` means v1.** v1 is today's construction, decrypt-only.
+- **Decrypt dispatches on the recorded `algorithm`** through the registry, which accepts the legacy
+  underscore names:
+  - `ED25519` → the wallet's legacy signing key, via the X25519 conversion (decrypt-only path);
+  - `ML_KEM_768` / `ML-KEM-768` → the wallet's encryption key.
+- The X25519 conversion moves to a `LegacyEnvelopeDecryptor` with **no** encrypt path. The CI check
+  forbids `EncryptED25519Async` and `EncryptNISTP256Async` outside it.
+
+### 3.4 Refusal, not downgrade
+
+`ActionExecutionService` refuses when any disclosed recipient lacks an encryption key whose algorithm the
+register's policy accepts for **new** wrapping. Default policy: PQC only.
+- The error names each recipient.
+- A register can opt in with `CryptoPolicy.AllowClassicalKeyWrap = true`, a governed policy change that
+  is visible on the ledger.
+- F7 (#1581, empty batch response) is fixed in the same PR. **Every** disclosed wallet must appear in
+  the resolved set, or the submission is refused.
+- There is never a plaintext fallthrough on a non-DevMode register.
+
+### 3.5 Rotation and recovery
+
+- **Rotation (open design point).** The obvious path, key version *v* at `m/44'/0'/{v-1}'/0/110`,
+  breaks the reflection test that every context resolves under `m/44'/0'/0'/0/`. The alternative is to
+  put the version in the HKDF info string at a fixed path. To be settled in the Phase 2 plan. Either
+  way: publish the new key with a participant-record update, and mark the old key `DecryptOnly`.
+  It is never deleted while the ledger holds wraps to it.
+- **Recovery from phrase.** Re-derive the signing key at `/0`, the encryption key at `/110` for
+  versions 1..n (n from the published records, or probed until a key matches the record), and the
+  legacy keys.
+  - Old payloads are readable because v1 wraps used the signing key, which is re-derived too.
+  - The acceptance test restores a wallet and reads payloads wrapped both before and after the change.
+- **Never logged.** Seeds, private keys and shared secrets are never logged. Buffers are zeroed after
+  use, as the existing code does.
+- **Gap to fix.** `DecryptWithKemAsync` does not zero the decapsulated secret (research F10 note).
+
+## 4. Ledger contract changes (consensus-affecting)
+
+1. **Signer identity persisted (F1, D3).** `TransactionModel` gains `Signatures[]`, each
+   `{ algorithm, publicKey, signature }`, omit-when-null.
+   - Legacy documents keep `Signature` and are re-verified as today. A `ws1` address carries the
+     network byte and the raw public key, so the **algorithm comes from the address's network byte**.
+     Signature length is never used, because P-256 and Ed25519 signatures are both 64 bytes.
+   - `DocketHeader` gains `proposerSignature { algorithm, publicKey, signature }`, omit-when-null.
+   - Neither field is inside `TxId` or the Merkle leaf (`DocketHasher.ComputeTransactionHash(txId,
+     payloadHash, timestamp)`), so no existing hash moves.
+2. **The sign API returns the algorithm (F4).** `SignTransactionResponse.Algorithm` uses the canonical
+   name and is required. The client throws if it is absent. There is no `?? "ED25519"`.
+3. **gRPC.** `WalletAlgorithm` in both protos gains PQC values, **appended** with new tag numbers.
+   `Unspecified` → error.
+4. **Roster.** `ValidatorRosterEntry.Algorithm` is required on read. The validator rejects a signature
+   whose claimed algorithm disagrees with the roster entry's (research K-5).
+5. **Receipts and votes.** Votes sign with slot 102 (docket-signing), not the primary key, so they are
+   roster-verifiable (D4).
+6. **Consensus verification.** It moves off wallet `/verify` to local `ICryptoModule.VerifyAsync` via the
+   registry (F8), with the pre-hash fixed. This is a separate prerequisite PR with its own multi-validator
+   test.
+7. **Sizes.**
+   - Set gRPC `MaxReceiveMessageSize` and `MaxSendMessageSize` explicitly (16 MB) on validator and
+     register servers and on every validator↔validator client channel.
+   - Add a byte cap on docket assembly, `MaxDocketBytes` (default 4 MB), alongside the count.
+   - Align the two `MaxTransactionsPerDocket` defaults (100 vs 1,000).
+   - Correct `GetWrappedKeyOverhead` (1,160 / 124).
+   - Check SignalR, QR, JWT and Mongo against measured sizes in Phase 5.
+8. **Version skew.** The rule is the one F194 set: **deploy validators and register first, producers
+   second.**
+   - New validators accept both shapes.
+   - An old validator would drop `Signatures[]`. Harmless for Ed25519 (verified via `ws1`). For an
+     ML-DSA transaction it is ignorable on an old node but unverifiable from its register.
+   - Hence no producer emits ML-DSA by default until every validator on the network runs the new code.
+     A network-wide `MinValidatorVersion` gate is checked at producer startup against the roster's
+     advertised versions [design; confirm the mechanism exists].
+
+## 5. Interaction with SEC-018
+
+- SEC-018 enforces the register's `CryptoPolicy` (accepted, required, deprecated, Strict) in validation,
+  deterministically by ledger order.
+- SEC-016 changes **`CreateDefault()` for new registers only**: accept `ML-DSA-65`, `SLH-DSA-128s`,
+  `SLH-DSA-192s`, `ML-KEM-768`; deprecate `ED25519` and `NISTP256`; no RSA.
+  - Mode is **Permissive until SEC-018 ships**, then Strict (requires `ML-DSA-65` for new signatures,
+    `ML-KEM-768` for new wraps).
+  - Existing registers keep their policy until governance changes it.
+- **Lock-out (SEC-018 req 7).** A register whose genesis policy accepts only Ed25519 would refuse
+  ML-DSA validators' signatures once SEC-018 is Strict. Mitigations:
+  - (a) a policy update must precede validator key rotation (enforced by the rotation endpoint);
+  - (b) Genesis and Control exemptions still come only from `IExemptionAuthorityResolver`;
+  - (c) `LegacyVerifyOnly` algorithms always **verify** on replay regardless of current policy, because
+    history is judged by the policy in force at its ledger position.
+- **Validators at different versions:** see §4.8. Policy changes take effect by ledger position, never by
+  wall clock (#1775).
+- **Wrap policy.** SEC-018 extends enforcement to `wrappedKeys[].algorithm` against
+  `AcceptedEncryptionSchemes` (research F11). Today nothing reads it.
+
+## 6. Existing wallets, organisations, registers and n1
+
+- **This repo is pre-release.** n1 and tiny can be wiped. A clean re-genesis is **simpler than a
+  migration**:
+  - a new offline ceremony with ML-DSA-65, which needs Stuart's machine (genesis custody);
+  - a new compiled-in genesis anchor;
+  - every prior register, org and wallet on n1 and tiny is gone (as for every previous anchor change).
+- **No other installation is assumed resettable.** For one that is not reset:
+  - Ed25519 wallets keep signing **only** where their register's policy still accepts Ed25519. They keep
+    verifying and decrypting forever.
+  - They have no encryption key. On the next sign-in with the phrase ("upgrade wallet"), the service
+    derives and publishes the slot-110 key. Until then they cannot *receive* on PQC-only registers, and
+    the refusal says so.
+  - A random, non-phrase KEM key is **not** offered, because recovery would lose data (D5).
+  - Existing registers keep their genesis policy. Moving them is a governed policy change.
+  - Existing orgs keep their Ed25519 `OrgMasterKey` rows as verify-only. A new master key at ML-DSA-65
+    is provisioned on the next rotation.
+- **Re-wrapping cannot protect ciphertext already copied.** Data wrapped to X25519 on any register is
+  exposed to anyone who copied the ledger, forever. This goes in `docs/security-model.md` in so many words.
+
+## 7. HAIP and OpenID4VC with a PQC-primary org or holder (D6)
+
+Today OID4VCI signs with the **Ed25519** VC-issuance key while HAIP metadata advertises ES256, and the
+ES256 co-key signs only X.509 certificates (#1699, `CERT_KEY_MISMATCH`).
+- **Option A:** the org's OID4VCI issuance key **is** the slot-106 ES256 co-key. It is the same key the
+  X.509 cert certifies and the one published as `#vc-issuance-n` (EC JWK) in the org DID document.
+  - Risk, unread: `IssuanceKeyService` rotation (`#vc-issuance-{n}`, a key per rotation) and the #1759
+    status-list signer pinned at list creation may both assume a rotatable issuance key, and a single
+    fixed slot-106 key may break them.
+- **Option B:** keep the existing rotatable issuance key, but derive it as **P-256** instead of Ed25519.
+  The org cert then certifies that key, not the slot-106 co-key.
+- Both fix #1699. The choice needs `IssuanceKeyService` and the #1759 signer read first (Phase 3 plan).
+- The org's ML-DSA key signs ledger and governance data only.
+- Holders already present with ES256 (PWA device key; the slot 105/108 co-key for server wallets).
+- The acceptance test issues and presents end to end with an ML-DSA-65 org and holder.
+
+## 8. PR plan (one concern each, all `[SEC-016]`)
+
+| # | PR | Phase | Consensus? |
+|---|---|---|---|
+| 1 | Algorithm registry + fail-closed resolution; route every list through it (no behaviour change except unknown → error) | 1 | yes (shared with SEC-018) |
+| 2 | Default-algorithm settings, startup validation; clients stop sending algorithms | 1 | no |
+| 3 | Remove BLS (endpoints, provider, MCL package, CLI, UI panel, tests) and the dead `KeyManager` and `Transaction.SignAsync` | 1 | no |
+| 4 | CI gate `check-classical-defaults.ps1` + `.classical-crypto-boundary-allowlist` (research §7), with a test that plants a violation | 1 | no |
+| 5 | #1581 empty-batch fail-closed (test first) | 1 | no |
+| 6 | NIST ACVP vectors for ML-DSA-65 (keyGen/sigGen/sigVer) and ML-KEM-768 (keyGen/encap/decap) against `PqcSignatureProvider` / `PqcEncapsulationProvider` | 1 | no |
+| 7 | Seed-based purpose derivation (`EncryptedSeedBlob`), fixing F2/F3, with a restore test | 2 | no (custody) |
+| 8 | Encryption key (slot 110), storage, participant-record v2, resolver, holder-keys | 2 | yes (schema) |
+| 9 | Wrap v2, decrypt dispatch on recorded algorithm, `LegacyEnvelopeDecryptor`, refusal policy | 2 | yes |
+| 10 | Persist signer identity (`Signatures[]`, `proposerSignature`); sign API returns algorithm; proto values | 3 | yes |
+| 11 | Consensus verification off wallet `/verify`; votes on slot 102 | 3 | yes |
+| 12 | ML-DSA-65 default for system, validator, org and genesis wallets; CLI ceremony; registry statuses | 3 | yes |
+| 13 | HAIP issuance on the slot-106 co-key; DID documents | 3 | no |
+| 14 | UI create-wallet screen; `CreateDefault()` for new registers | 3 | no |
+| 15 | Docs, size and timing figures, cold start, walkthroughs | 5 | no |
+
+## 9. Decisions needed from Stuart
+
+See `spec.md` → "Decisions required". They are repeated in full in the Phase 0 report.
