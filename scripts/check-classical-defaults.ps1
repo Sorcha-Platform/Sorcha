@@ -278,13 +278,13 @@ public class D {
         foreach ($c in $cases.Keys) {
             Set-Content "$tmp/src/Svc/Planted.cs" $cases[$c]
             Assert-Exit $c 1
-            Remove-Item "$tmp/src/Svc/Planted.cs"
+            Remove-Item -Force "$tmp/src/Svc/Planted.cs"
         }
         # A boundary-listed file is exempt.
         Set-Content "$tmp/src/Svc/Planted.cs" 'class X { void M(string algorithm = "ES256") { } }'
         Set-Content "$tmp/.classical-crypto-boundary-allowlist" "src/Svc/Planted.cs|B1|test"
         Assert-Exit 'boundary-exempt file' 0
-        Remove-Item "$tmp/.classical-crypto-boundary-allowlist", "$tmp/src/Svc/Planted.cs"
+        Remove-Item -Force "$tmp/.classical-crypto-boundary-allowlist", "$tmp/src/Svc/Planted.cs"
         # Ratchet shrink without allowlist update must fail (stale).
         Set-Content "$tmp/src/Svc/Existing.cs" 'public class A { public string Algorithm { get; set; } = "ED25519"; }'
         Assert-Exit 'stale (count went down, allowlist not updated)' 1
