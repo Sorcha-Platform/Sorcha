@@ -18,24 +18,23 @@ public static class TestHelpers
     {
         var cryptoModule = new CryptoModule();
         var walletUtils = new WalletUtilities();
-        var keyManager = new KeyManager(cryptoModule);
 
-        var result = await keyManager.CreateMasterKeyRingAsync(network);
+        var result = await cryptoModule.GenerateKeySetAsync(network);
 
-        if (!result.IsSuccess || result.Value == null)
+        if (!result.IsSuccess)
             throw new System.InvalidOperationException("Failed to generate test wallet");
 
-        var keyRing = result.Value;
+        var keySet = result.Value;
 
         // Convert private key to Base64 (current Transaction implementation expects Base64)
-        var privateKeyBase64 = System.Convert.ToBase64String(keyRing.MasterKeySet.PrivateKey.Key!);
+        var privateKeyBase64 = System.Convert.ToBase64String(keySet.PrivateKey.Key!);
 
         // Generate wallet address from public key
-        var address = walletUtils.PublicKeyToWallet(keyRing.MasterKeySet.PublicKey.Key!, (byte)network);
+        var address = walletUtils.PublicKeyToWallet(keySet.PublicKey.Key!, (byte)network);
 
         return new TestWallet
         {
-            KeyRing = keyRing,
+            KeySet = keySet,
             PrivateKeyWif = privateKeyBase64,
             Address = address ?? throw new System.InvalidOperationException("Failed to generate wallet address")
         };
@@ -47,7 +46,7 @@ public static class TestHelpers
 /// </summary>
 public class TestWallet
 {
-    public required KeyRing KeyRing { get; init; }
+    public required KeySet KeySet { get; init; }
     public required string PrivateKeyWif { get; init; }
     public required string Address { get; init; }
 }
