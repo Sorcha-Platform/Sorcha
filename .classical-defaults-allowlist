@@ -6,56 +6,36 @@
 #
 # Seeded from the SEC-016 Phase 0 inventory (specs/198-pqc-default-crypto/research.md Appendix A).
 # A count that goes UP fails; a count that goes DOWN without lowering the line also fails (stale).
-src/Apps/Sorcha.Cli/Commands/GovernanceCommands.cs|1
+# Re-seeded 2026-12-31 after #1804/#1808/#1810 removed defaults. CryptographyDefaultsOptions.cs|1 is the
+# single settings home for the Phase 1 default (ED25519); it flips to ML-DSA-65 in SEC-016 PR 12.
 src/Apps/Sorcha.Cli/Commands/OrganizationWalletCommands.cs|1
-src/Apps/Sorcha.Cli/Commands/RegisterCommands.cs|1
-src/Apps/Sorcha.Cli/Commands/SystemRegisterCommands.cs|3
+src/Apps/Sorcha.Cli/Commands/SystemRegisterCommands.cs|2
 src/Apps/Sorcha.Cli/Commands/WalletCommands.cs|4
-src/Apps/Sorcha.Cli/Models/Wallet.cs|1
 src/Apps/Sorcha.Cli/Services/IWalletServiceClient.cs|1
 src/Apps/Sorcha.Demo/Configuration/DemoConfiguration.cs|1
 src/Apps/Sorcha.Demo/Services/Api/WalletApiClient.cs|1
 src/Apps/Sorcha.Demo/Services/Execution/ParticipantManager.cs|1
-src/Apps/Sorcha.McpServer/Tools/Designer/RegisterCreateTool.cs|1
-src/Apps/Sorcha.McpServer/Tools/Participant/WalletSignTool.cs|2
 src/Apps/Sorcha.UI/Sorcha.UI.Components.User/Components/Participants/WalletLinkForm.razor|4
 src/Apps/Sorcha.UI/Sorcha.UI.Components.User/Models/User/Participants/ParticipantViewModels.cs|1
 src/Apps/Sorcha.UI/Sorcha.UI.Components.User/Services/User/Credentials/HaipLocalReceiveService.cs|2
 src/Apps/Sorcha.UI/Sorcha.UI.Core/Components/Registers/CreateRegisterWizard.razor|1
 src/Apps/Sorcha.UI/Sorcha.UI.Web.Client/Pages/Wallets/CreateWallet.razor|3
 src/Apps/Sorcha.UI/Sorcha.UI.Web.Client/Pages/Wallets/RecoverWallet.razor|4
+src/Common/Sorcha.Cryptography/Configuration/CryptographyDefaultsOptions.cs|1
 src/Common/Sorcha.Cryptography/Core/CryptoModule.cs|10
-src/Common/Sorcha.Cryptography/Core/KeyManager.cs|1
-src/Common/Sorcha.Register.Models/CryptoPolicy.cs|4
+src/Common/Sorcha.Register.Models/CryptoPolicy.cs|1
 src/Common/Sorcha.Register.Models/GovernanceApprovalSubmission.cs|2
 src/Common/Sorcha.Register.Models/GovernanceModels.cs|1
-src/Common/Sorcha.ServiceClients.Http/Participant/ParticipantServiceClient.cs|1
-src/Common/Sorcha.ServiceClients.Http/Wallet/IWalletServiceClient.cs|2
-src/Common/Sorcha.ServiceClients.Http/Wallet/WalletServiceClient.cs|3
-src/Common/Sorcha.TransactionHandler/Core/Transaction.cs|1
 src/Core/Sorcha.Wallet.Core/Data/WalletDbContext.cs|1
 src/Core/Sorcha.Wallet.Core/Migrations/20260507221206_InitialCreate.cs|1
 src/Core/Sorcha.Wallet.Core/Migrations/20260507221206_InitialCreate.Designer.cs|1
 src/Core/Sorcha.Wallet.Core/Migrations/WalletDbContextModelSnapshot.cs|1
 src/Core/Sorcha.Wallet.Portable/Domain/Entities/OrgMasterKey.cs|1
-src/Core/Sorcha.Wallet.Portable/Services/Interfaces/IOrgKeyDerivationService.cs|1
-src/Services/Sorcha.Blueprint.Service/Services/Implementation/RehearsalOrchestrationService.cs|1
-src/Services/Sorcha.Blueprint.Service/Services/Implementation/SandboxRegisterProvider.cs|2
 src/Services/Sorcha.Register.Service/Program.cs|1
 src/Services/Sorcha.Register.Service/Services/GovernanceEnactmentService.cs|1
-src/Services/Sorcha.Register.Service/Services/RegisterCreationOrchestrator.cs|2
-src/Services/Sorcha.Tenant.Service/Endpoints/BootstrapEndpoints.cs|1
-src/Services/Sorcha.Tenant.Service/Endpoints/ParticipantEndpoints.cs|1
-src/Services/Sorcha.Tenant.Service/Models/Dtos/InitiateWalletLinkRequest.cs|1  # RegularExpression admits only classical names: a PQC algorithm cannot be linked
-src/Services/Sorcha.Tenant.Service/Models/Organization.cs|1
+src/Services/Sorcha.Tenant.Service/Models/Dtos/InitiateWalletLinkRequest.cs|1
 src/Services/Sorcha.Tenant.Service/Services/WalletVerificationService.cs|1
-src/Services/Sorcha.Validator.Service/Services/ValidationEngine.cs|2
 src/Services/Sorcha.Wallet.Service/Endpoints/CitizenWalletEndpoints.cs|1
 src/Services/Sorcha.Wallet.Service/Endpoints/IssuanceKeyEndpoints.cs|2
-src/Services/Sorcha.Wallet.Service/Endpoints/OrgKeyEndpoints.cs|1
-src/Services/Sorcha.Wallet.Service/Endpoints/WalletEndpoints.cs|1
-src/Services/Sorcha.Wallet.Service/Models/SystemWalletRequest.cs|1
 src/Services/Sorcha.Wallet.Service/Services/Implementation/HolderKeyService.cs|2
-src/Services/Sorcha.Wallet.Service/Services/Implementation/OrgKeyDerivationService.cs|3
-src/Services/Sorcha.Wallet.Service/Services/Implementation/OrgStatusSigningWalletResolver.cs|1
 src/Services/Sorcha.Wallet.Service/Services/Implementation/WalletAlgorithmClassification.cs|2
