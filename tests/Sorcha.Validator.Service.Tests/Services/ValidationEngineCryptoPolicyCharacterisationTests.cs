@@ -19,56 +19,61 @@ using Xunit;
 namespace Sorcha.Validator.Service.Tests.Services;
 
 /// <summary>
-/// SEC-016 T012 CHARACTERISATION TESTS. These pin current behaviour; SEC-016 PR 1b changes this.
+/// SEC-016 characterisation of the <see cref="ValidationEngine"/> crypto-policy rule
+/// (<c>ValidateCryptoPolicy</c>, <c>VAL_POLICY_001</c>), before and after PR 1b.
 /// <para>
-/// Drives the real <see cref="ValidationEngine"/> crypto-policy rule (the recognised-algorithm set
-/// inside <c>ValidateCryptoPolicy</c>) and pins, per probe, whether <c>VAL_POLICY_001</c> is raised.
-/// Every other rule is disabled and the payload hash matches, so the policy rule is reached; the
-/// <c>BOGUS</c> row proves it is (a vacuous pass would show it as accepted).
+/// Drives the real engine. Every other rule is disabled and the payload hash matches, so the policy
+/// rule is reached; the <c>BOGUS</c> row proves it is (a vacuous pass would show it as accepted).
+/// T012 pinned the old private set (<c>AcceptedBefore</c>). PR 1b routes the rule through
+/// <c>AlgorithmRegistry.TryResolveForSignature</c> (<c>AcceptedAfter</c>). This rule runs inside
+/// <c>ConsensusEngine</c>'s docket vote, so every changed cell is consensus-visible.
 /// </para>
 /// </summary>
 public class ValidationEngineCryptoPolicyCharacterisationTests
 {
     private const string EmptyPayloadHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
-    // Same probe rows as AlgorithmListCharacterisationTests (Sorcha.Cryptography.Tests).
-    private static readonly (string Probe, bool AcceptedToday)[] Table =
+    // Same probe rows as AlgorithmListCharacterisationTests (Sorcha.Cryptography.Tests), including
+    // the two hazard rows the old Enum.TryParse-based converter accepted (mixed separators, comma lists).
+    private static readonly (string Probe, bool AcceptedBefore, bool AcceptedAfter)[] Table =
     [
-        ("ED25519",       true),
-        ("ed25519",       true),
-        ("NISTP256",      true),
-        ("NIST-P256",     true),
-        ("P-256",         false),
-        ("P256",          true),
-        ("ECDSA-P256",    true),
-        ("ES256",         false),
-        ("RSA4096",       true),
-        ("RSA-4096",      true),
-        ("RSA",           false),
-        ("ML-DSA-65",     true),
-        ("MLDSA65",       true),
-        ("ML_DSA_65",     false),
-        ("SLH-DSA-128s",  true),
-        ("SLHDSA128S",    true),
-        ("SLH_DSA_128s",  false),
-        ("SLH-DSA-192s",  false),
-        ("SLHDSA192S",    false),
-        ("SLH_DSA_192s",  false),
-        ("ML-KEM-768",    false),
-        ("MLKEM768",      false),
-        ("ML_KEM_768",    false),
-        ("0",             false),
-        ("16",            false),
-        (" ED25519 ",     false),
-        ("BOGUS",         false),
+        ("ED25519",          true,  true),
+        ("ed25519",          true,  true),
+        ("NISTP256",         true,  true),
+        ("NIST-P256",        true,  true),
+        ("P-256",            false, true),   // registry alias (participant schema v1 spelling)
+        ("P256",             true,  true),
+        ("ECDSA-P256",       true,  true),
+        ("ES256",            false, true),   // JOSE name; registry alias
+        ("RSA4096",          true,  true),
+        ("RSA-4096",         true,  true),
+        ("RSA",              false, true),   // registry alias
+        ("ML-DSA-65",        true,  true),
+        ("MLDSA65",          true,  true),
+        ("ML_DSA_65",        false, true),   // enum-name spelling (SignatureAlgorithm.ToString())
+        ("SLH-DSA-128s",     true,  true),
+        ("SLHDSA128S",       true,  true),
+        ("SLH_DSA_128s",     false, true),   // enum-name spelling
+        ("SLH-DSA-192s",     false, true),   // was missing from the set entirely
+        ("SLHDSA192S",       false, true),
+        ("SLH_DSA_192s",     false, true),
+        ("ML-KEM-768",       false, false),  // key encapsulation only: cannot have signed
+        ("MLKEM768",         false, false),
+        ("ML_KEM_768",       false, false),
+        ("0",                false, false),
+        ("16",               false, false),
+        (" ED25519 ",        false, false),
+        ("BOGUS",            false, false),
+        ("ML-DSA_65",        false, false),
+        ("ED25519,NISTP256", false, false),
     ];
 
     public static TheoryData<string, bool> Rows()
     {
         var data = new TheoryData<string, bool>();
-        foreach (var (probe, accepted) in Table)
+        foreach (var (probe, _, after) in Table)
         {
-            data.Add(probe, accepted);
+            data.Add(probe, after);
         }
 
         return data;
@@ -76,10 +81,10 @@ public class ValidationEngineCryptoPolicyCharacterisationTests
 
     [Theory]
     [MemberData(nameof(Rows))]
-    public async Task Characterisation_ValidationEngineRecognisedAlgorithms_PinsCurrentBehaviour(
-        string probe, bool acceptedToday)
+    public async Task ValidationEngineCryptoPolicy_ResolvesThroughRegistry(string probe, bool accepted)
     {
-        // Pins current behaviour; SEC-016 PR 1b changes this.
+        // SEC-016 PR 1b: was Characterisation_ValidationEngineRecognisedAlgorithms_PinsCurrentBehaviour,
+        // which pinned the pre-registry private set (the AcceptedBefore column).
         var engine = CreateEngine();
         var tx = new Transaction
         {
@@ -106,7 +111,17 @@ public class ValidationEngineCryptoPolicyCharacterisationTests
 
         // Never VAL_STRUCT/VAL_HASH: the policy rule must actually have run.
         result.Errors.Should().NotContain(e => e.Code.StartsWith("VAL_HASH", StringComparison.Ordinal));
-        result.Errors.Any(e => e.Code == "VAL_POLICY_001").Should().Be(!acceptedToday);
+        result.Errors.Any(e => e.Code == "VAL_POLICY_001").Should().Be(!accepted);
+    }
+
+    [Fact]
+    public void NoSpellingAcceptedBefore_IsRefusedAfter()
+    {
+        // Replay safety: a docket the network voted for before PR 1b must still get the same vote
+        // after it. AcceptedBefore is T012's executed pin of the old set, kept verbatim; this guards
+        // the table against an edit that would quietly narrow acceptance.
+        Table.Where(r => r.AcceptedBefore && !r.AcceptedAfter).Select(r => r.Probe)
+            .Should().BeEmpty();
     }
 
     private static ValidationEngine CreateEngine()

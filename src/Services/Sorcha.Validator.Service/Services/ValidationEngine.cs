@@ -1059,8 +1059,8 @@ public class ValidationEngine : IValidationEngine
     }
 
     /// <summary>
-    /// Checks that every transaction signature uses a recognized algorithm, from a fixed list.
-    /// Does not read the register's CryptoPolicy: accepted algorithms, required algorithms and
+    /// Checks that every transaction signature names an enabled signing algorithm in
+    /// <see cref="AlgorithmRegistry"/> (canonical name or alias). Does not read the register's CryptoPolicy: accepted algorithms, required algorithms and
     /// enforcement mode are not enforced here.
     /// </summary>
     private ValidationEngineResult ValidateCryptoPolicy(Transaction transaction, ExemptionDecision exemption)
@@ -1081,21 +1081,19 @@ public class ValidationEngine : IValidationEngine
                 sw.Elapsed);
         }
 
-        // Recognized signature algorithms (classical + PQC)
-        var recognizedAlgorithms = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "ED25519", "NISTP256", "NIST-P256", "P256", "ECDSA-P256",
-            "RSA4096", "RSA-4096",
-            "ML-DSA-65", "MLDSA65",
-            "SLH-DSA-128S", "SLHDSA128S"
-        };
-
+        // SEC-016 PR 1b: one rule, shared with TransactionValidator — any enabled signing algorithm
+        // in AlgorithmRegistry, by canonical name or alias. Was a private set that lacked
+        // SLH-DSA-192s, ES256 and P-256. A key-encapsulation-only algorithm (ML-KEM-768) cannot have
+        // produced a signature and is refused.
         foreach (var signature in transaction.Signatures)
         {
-            if (!recognizedAlgorithms.Contains(signature.Algorithm))
+            if (!AlgorithmRegistry.TryResolveForSignature(signature.Algorithm, out _))
             {
+                var reason = AlgorithmRegistry.TryResolve(signature.Algorithm, out var resolved)
+                    ? $"is not a signature algorithm (purpose {resolved.Purpose}, status {resolved.Status})"
+                    : "is not recognized by the crypto policy";
                 errors.Add(CreateError("VAL_POLICY_001",
-                    $"Signature algorithm '{signature.Algorithm}' is not recognized by the crypto policy",
+                    $"Signature algorithm '{signature.Algorithm}' {reason}",
                     ValidationErrorCategory.Cryptographic,
                     "Signatures.Algorithm"));
             }
