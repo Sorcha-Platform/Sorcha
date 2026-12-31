@@ -30,7 +30,7 @@ needs care · ❌ false or unsupported · 🔍 needs research before publishing.
 | 2 | .NET 10 / C# 14 / .NET Aspire | ✅ | `Directory.Build.props`, `net10.0` target across projects. |
 | 3 | MIT licensed, open source, self-hostable via docker-compose | ✅ | `LICENSE` (MIT), `docker-compose.yml` (full topology). |
 | 4 | "Over 10,000 tests" | ✅ | Actual **11,160 `[Fact]`/`[Theory]` methods across 48 test projects.** "Over 10,000" is conservative and safe. Citing the exact 11,160 is also defensible but will drift — prefer "more than 10,000". |
-| 5 | ML-DSA (FIPS 204) post-quantum signatures, core not branch | ✅ | `PqcSignatureProvider.cs` (ML-DSA-65), wired into `CryptoModule.SignAsync` / `HybridSignAsync`. Live signing path. |
+| 5 | ML-DSA (FIPS 204) post-quantum signatures, opt-in per wallet | ✅ (corrected 2026-12-28) | `PqcSignatureProvider.cs` (ML-DSA-65), wired into `CryptoModule.SignAsync` / `HybridSignAsync`. Wallets default to ED25519. |
 | 6 | ML-KEM (FIPS 203) key encapsulation | ✅ | `PqcEncapsulationProvider.cs` (ML-KEM-768), hybrid with XChaCha20-Poly1305 in `CryptoModule.EncryptAsync`. |
 | 7 | BIP32/39/44 HD wallets | ✅ | NBitcoin 10.0.4; `SorchaDerivationPaths.cs`, `Bip39WordList.cs`. |
 | 8 | ED25519, P-256, RSA-4096 supported | ✅ | `CryptoModule.cs`. |
@@ -45,7 +45,7 @@ needs care · ❌ false or unsupported · 🔍 needs research before publishing.
 | 17 | App is Blazor + MudBlazor; theme in `SorchaMudTheme.cs` | ✅ | `AddMudServices`, `SorchaMudTheme.cs`. |
 | 18 | GA with Consent Mode v2, default-denied cookie banner | ✅ | `index.html` gtag + `consent-banner.js`. |
 | 19 | Banned-adjective list CI-enforced | ✅ | `scripts/check-discoverability.sh` — exact 9 adjectives match the brief. |
-| 20 | Post-quantum signatures: ML-DSA primary/default; SLH-DSA also present | ✅ **RESOLVED (decision 2026-06-08)** | Code implements ML-DSA-65 (default signing path) **and** SLH-DSA-128s/192s in `PqcSignatureProvider.cs`. **Decision: use it.** Public line: *"ML-DSA (FIPS 204) is the core, default post-quantum signature; additional FIPS-205 (SLH-DSA) primitives are present in the cryptography library."* Never publish "SLH-DSA not implemented." **Never frame PQC as unique** — per R1, Procivis One ships ML-DSA-65 and IOTA Identity ships ML-DSA/SLH-DSA/FALCON (beta). TODO: reconcile `strategic-context.md`. |
+| 20 | Post-quantum signatures: ML-DSA and SLH-DSA available, not default | ⚠️ **CORRECTED 2026-12-28** (the 2026-06-08 "default signing path" finding was wrong) | Code implements ML-DSA-65 **and** SLH-DSA-128s/192s in `PqcSignatureProvider.cs`, but wallets default to ED25519 and validator system wallets are created as ED25519. Public line: *"Post-quantum signatures (ML-DSA, SLH-DSA) and key encapsulation (ML-KEM) are available per wallet; ED25519 is the default."* Never publish "SLH-DSA not implemented." **Never frame PQC as unique** — per R1, Procivis One ships ML-DSA-65 and IOTA Identity ships ML-DSA/SLH-DSA/FALCON (beta). TODO: reconcile `strategic-context.md`. |
 | 21 | JSON-Pointer selective disclosure **with per-recipient key wrapping** | ✅ **VERIFIED (2026-06-08, against live repo)** | Confirmed in `src/Common/Sorcha.TransactionHandler/Encryption/EncryptionPipelineService.cs`: each disclosure group's payload is encrypted with XChaCha20-Poly1305, then the symmetric key is **wrapped per recipient** against that recipient's public key (ED25519 sealed box / P-256 / RSA-4096 / **ML-KEM-768**) — `WrappedKey` per `group.Recipients`, tested N-recipients→N-keys. The operator never holds recipients' private keys → cannot read. **The stronger phrase "per-recipient key wrapping" is now approved.** (Mechanism lives in TransactionHandler/Encryption, not the register/DAD layer the spec originally guessed.) |
 | 22 | BBS+ zero-knowledge proofs not implemented; disclosure is show/hide | ✅ | No BBS+ in code. Honest gap — keep it stated honestly per brief. |
 | 23 | "Sits above EUDI Wallet / GOV.UK Wallet" | ⚠️ | **No EUDI/GOV.UK-specific integration code.** Sorcha implements the *shared standards* (HAIP / OpenID4VCI / OpenID4VP) those wallets are converging on. Phrase as standards-alignment, **never** as a shipped integration. Approved phrasing in §D1. |
@@ -154,12 +154,12 @@ evidence every party can verify independently, without trusting the platform ope
   Identity Wallet and GOV.UK Wallet are converging on — OpenID4VCI, OpenID4VP and the High
   Assurance Interoperability Profile — and sits as the workflow layer above them."* Never:
   "integrates with EUDI Wallet."
-- **Post-quantum (ledger #20):** *"ML-DSA (FIPS 204) post-quantum signatures are a core part
-  of the platform, not a side feature."* Optionally: *"with additional FIPS-205 (SLH-DSA)
-  primitives in the cryptography library."* Never: "SLH-DSA not implemented." **Never claim PQC
+- **Post-quantum (ledger #20):** *"Post-quantum signatures (ML-DSA, SLH-DSA) and key
+  encapsulation (ML-KEM) are available per wallet; ED25519 is the default."* Never: "core",
+  "default" or "primary" for PQC, "CNSA 2.0 compliant", or "SLH-DSA not implemented." **Never claim PQC
   is unique / first / only** — Procivis One ships ML-DSA-65 and IOTA Identity ships
-  ML-DSA/SLH-DSA/FALCON (beta). The defensible edge is *core, default PQC combined with workflow
-  orchestration* (R1).
+  ML-DSA/SLH-DSA/FALCON (beta). The defensible edge is *open, self-hostable workflow
+  orchestration with a post-quantum option* (R1).
 - **Disclosure (ledger #21 — VERIFIED):** the stronger claim is approved: *"Disclosure is
   enforced by per-recipient encryption — each party's data is sealed to a key only they hold, so
   the platform operator cannot read fields it was not given access to."* Post-quantum option: the
@@ -341,15 +341,16 @@ self-select within one screen; no audience is funnelled into another's path.
 - **Standards chips:** OpenID4VCI · OpenID4VP · SD-JWT VC · W3C Verifiable Credentials 2.0 ·
   `did:sorcha` · BIP-32/39/44 · FIPS-204 (ML-DSA) · FIPS-203 (ML-KEM) · Merkle / SHA-256.
 
-### Section 9 — Quantum-safe (honest version)
+### Section 9 — Post-quantum option (honest version)
 - **Headline:** Built for records that outlive today's cryptography.
 - **Body:** Some records have to stay verifiable for decades — a product passport, a property
-  history, a regulatory audit trail. Sorcha uses **ML-DSA (FIPS 204)** post-quantum signatures
-  and **ML-KEM (FIPS 203)** key encapsulation as a core part of the platform, not a side
-  feature.
-- **Honesty footnote (keep it — credibility with sceptical buyers):** The HAIP wallet boundary
-  still requires classical signatures today; Sorcha bridges this with a classical co-key
-  derived alongside the post-quantum keys. Zero-knowledge selective disclosure (BBS+) is on
+  history, a regulatory audit trail. Any wallet can opt in to **ML-DSA (FIPS 204)**
+  post-quantum signatures, or to **ML-KEM (FIPS 203)** key encapsulation. The default today is
+  ED25519.
+- **Honesty footnote (keep it — credibility with sceptical buyers):** Post-quantum is a choice,
+  not the default, and the validators that seal the register sign with ED25519. The HAIP wallet
+  boundary requires classical signatures, so a post-quantum wallet derives a classical co-key
+  for it. Zero-knowledge selective disclosure (BBS+) is on
   the roadmap, not shipped — today's selective disclosure is show/hide.
 - *(Do **not** state "SLH-DSA not implemented", and do **not** imply PQC is unique to Sorcha —
   Procivis and IOTA also ship PQC. See ledger #20 and R1.)*

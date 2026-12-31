@@ -3,9 +3,9 @@
 The HAIP Service is Sorcha's boundary protocol surface for HAIP-conformant holder wallets
 (EU Digital Identity Wallet, GOV.UK Wallet, and the Sorcha citizen wallet PWA). It implements the
 OpenID4VCI issuer endpoints, the OpenID4VP verifier endpoints, and the High Assurance Interoperability
-Profile (HAIP 1.0) at the wire boundary. Inside the platform Sorcha signs with post-quantum
-cryptography; at the HAIP boundary every signature is classical (ES256 / EdDSA), because that is what
-the wallets accept.
+Profile (HAIP 1.0) at the wire boundary. Inside the platform a wallet can opt in
+to post-quantum signatures (the default is ED25519); at the HAIP boundary every signature is classical
+(ES256 / EdDSA), because that is what the wallets accept.
 
 Ecosystem context and the honest scope statement live in
 [`docs/openid4vc-haip-integration.md`](../../../docs/openid4vc-haip-integration.md). Standards status is

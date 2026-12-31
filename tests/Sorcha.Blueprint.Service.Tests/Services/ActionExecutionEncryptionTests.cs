@@ -375,6 +375,138 @@ public class ActionExecutionEncryptionTests
             It.IsAny<DisclosureGroup[]>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact]
+    public async Task ExecuteAsync_EncryptedRegisterAndKeyLookupReturnsEmpty_RefusesAndSubmitsNothing()
+    {
+        // #1581, second path (SEC-016 research F7). RegisterServiceClient.ResolvePublicKeysBatchAsync
+        // swallows a non-2xx status or HttpRequestException and returns an EMPTY response. A wallet that is
+        // in none of Resolved / NotFound / Revoked was never classified as unresolved, so the fail-closed
+        // check did not fire, recipients was empty, encryption was skipped, and the payload took the
+        // legacy plaintext path on a devMode=false register. A failed lookup is not "no recipients".
+        var service = CreateService();
+        const string instanceId = "test-instance";
+        const int actionId = 1;
+        const string registerId = "register-1";
+        const string senderWallet = "wallet-sender";
+
+        var request = new ActionSubmissionRequest
+        {
+            BlueprintId = "blueprint-1",
+            ActionId = "1",
+            SenderWallet = senderWallet,
+            RegisterAddress = registerId,
+            PayloadData = new Dictionary<string, object> { ["field1"] = "value1" }
+        };
+
+        var instance = CreateTestInstance(instanceId, "blueprint-1", registerId,
+            new Dictionary<string, string> { ["applicant"] = senderWallet });
+        var blueprint = CreateTestBlueprint(senderWallet);
+        var action = blueprint.Actions!.First(a => a.Id == actionId);
+
+        SetupCommonMocks(instanceId, instance, blueprint, action);
+        SetupRoutingAndDisclosure(blueprint, action);
+        SetupFullTransactionFlow(instance);
+
+        // What the client hands back when the Register Service is down or answers 5xx.
+        _mockRegisterClient
+            .Setup(x => x.ResolvePublicKeysBatchAsync(
+                registerId, It.IsAny<BatchPublicKeyRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BatchPublicKeyResponse
+            {
+                Resolved = new Dictionary<string, PublicKeyResolution>(),
+                NotFound = [],
+                Revoked = []
+            });
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ExecuteAsync(instanceId, actionId, request, "test-token"));
+
+        ex.Message.Should().Contain("encrypted").And.Contain(senderWallet);
+
+        _mockValidatorClient.Verify(x => x.SubmitTransactionAsync(
+            It.IsAny<TransactionSubmission>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mockWalletClient.Verify(x => x.SignTransactionAsync(
+            It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<string?>(), It.IsAny<bool>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+        _mockEncryptionPipeline.Verify(x => x.EncryptDisclosedPayloadsAsync(
+            It.IsAny<DisclosureGroup[]>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_EncryptedRegisterAndKeyLookupOmitsAWallet_RefusesAndSubmitsNothing()
+    {
+        // #1581 / F7, partial response: one of two wallets comes back Resolved and the other is absent from
+        // every list. It used to be dropped silently — the submission proceeded and that participant
+        // received nothing. An unclassified wallet counts as unresolved.
+        var service = CreateService();
+        const string instanceId = "test-instance";
+        const int actionId = 1;
+        const string registerId = "register-1";
+        const string resolvedWallet = "wallet-resolved";
+        const string missingWallet = "wallet-missing";
+
+        var keyBytes = new byte[32];
+        new Random(33).NextBytes(keyBytes);
+
+        var request = new ActionSubmissionRequest
+        {
+            BlueprintId = "blueprint-1",
+            ActionId = "1",
+            SenderWallet = resolvedWallet,
+            RegisterAddress = registerId,
+            PayloadData = new Dictionary<string, object> { ["field1"] = "value1" }
+        };
+
+        var instance = CreateTestInstance(instanceId, "blueprint-1", registerId,
+            new Dictionary<string, string>
+            {
+                ["applicant"] = resolvedWallet,
+                ["reviewer"] = missingWallet
+            });
+        var blueprint = CreateTestBlueprintTwoParticipants(resolvedWallet, missingWallet);
+        var action = blueprint.Actions!.First(a => a.Id == actionId);
+
+        SetupCommonMocks(instanceId, instance, blueprint, action);
+        SetupRoutingAndDisclosureTwoWallets(blueprint, action, resolvedWallet, missingWallet);
+        SetupFullTransactionFlow(instance);
+
+        _mockRegisterClient
+            .Setup(x => x.ResolvePublicKeysBatchAsync(
+                registerId, It.IsAny<BatchPublicKeyRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BatchPublicKeyResponse
+            {
+                Resolved = new Dictionary<string, PublicKeyResolution>
+                {
+                    [resolvedWallet] = new PublicKeyResolution
+                    {
+                        ParticipantId = "participant-1",
+                        ParticipantName = "Applicant",
+                        WalletAddress = resolvedWallet,
+                        PublicKey = Convert.ToBase64String(keyBytes),
+                        Algorithm = "ED25519",
+                        Status = "active"
+                    }
+                },
+                NotFound = [],
+                Revoked = []
+            });
+
+        _mockEncryptionPipeline
+            .Setup(x => x.EncryptDisclosedPayloadsAsync(
+                It.IsAny<DisclosureGroup[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(EncryptionResult.Succeeded(CreateTestEncryptedGroups(resolvedWallet)));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ExecuteAsync(instanceId, actionId, request, "test-token"));
+
+        ex.Message.Should().Contain("encrypted").And.Contain(missingWallet);
+
+        _mockValidatorClient.Verify(x => x.SubmitTransactionAsync(
+            It.IsAny<TransactionSubmission>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mockEncryptionPipeline.Verify(x => x.EncryptDisclosedPayloadsAsync(
+            It.IsAny<DisclosureGroup[]>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     #endregion
 
     #region Mixed sources (external bindings + register)
