@@ -41,8 +41,8 @@ public interface IWalletServiceClient
     /// </summary>
     /// <param name="validatorId">Validator ID — must match the running Validator Service's <c>Validator__ValidatorId</c> config.</param>
     /// <param name="mnemonic">Space-separated BIP39 mnemonic words from the genesis ceremony's validator key file.</param>
-    /// <param name="algorithm">Signing algorithm the phrase was created with, or <c>null</c> for the Wallet
-    /// Service's configured <c>Cryptography:DefaultSigningAlgorithm</c> (SEC-016).</param>
+    /// <param name="algorithm">Signing algorithm the phrase was created with. Required and never
+    /// defaulted (SEC-016): the wrong algorithm derives a different, valid key.</param>
     /// <param name="cancellationToken">Cancellation token</param>
     /// <returns>System wallet address.</returns>
     /// <remarks>
@@ -54,7 +54,7 @@ public interface IWalletServiceClient
     Task<string> RecoverSystemWalletAsync(
         string validatorId,
         string mnemonic,
-        string? algorithm = null,
+        string algorithm,
         CancellationToken cancellationToken = default);
 
     // =========================================================================

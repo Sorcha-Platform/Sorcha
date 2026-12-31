@@ -65,7 +65,8 @@ public static class WalletEndpoints
             .WithDescription("Recovers (or imports) a system wallet for a validator from a provided BIP39 mnemonic. " +
                 "Used by 'sorcha system-register import-validator-key' to seat the genesis-ceremony validator wallet so " +
                 "the Validator Service can sign system register dockets. Idempotent only when the existing wallet's seed " +
-                "already matches the supplied mnemonic — otherwise returns 409 Conflict.")
+                "already matches the supplied mnemonic — otherwise returns 409 Conflict. The algorithm is required and never " +
+                "defaulted (SEC-016): a missing or non-signing algorithm is 400.")
             // Feature 147 / review H1: service-tier caller OR platform-tier administrator (the genesis
             // ceremony operator). Enforced in-code so a direct internal-network call is gated too.
             // The 409-on-exists guard in the handler remains as belt-and-braces.
@@ -1951,7 +1952,6 @@ public static class WalletEndpoints
     private static async Task<IResult> RecoverSystemWallet(
         [FromBody] RecoverSystemWalletRequest request,
         WalletManager walletManager,
-        IOptions<CryptographyDefaultsOptions> cryptoDefaults,
         ILogger<Program> logger,
         CancellationToken cancellationToken = default)
     {
@@ -1967,6 +1967,24 @@ public static class WalletEndpoints
             return Results.ValidationProblem(new Dictionary<string, string[]>
             {
                 ["mnemonic"] = ["Mnemonic is required."]
+            });
+        }
+        // SEC-016: never the configured default. The wrong algorithm derives a different, valid key
+        // from the same phrase, and nothing downstream would notice until dockets stopped sealing.
+        if (string.IsNullOrWhiteSpace(request.Algorithm))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["algorithm"] = ["Algorithm is required: name the algorithm the phrase was created with "
+                    + "(for a pre-SEC-016 ceremony key file, ED25519). It is never assumed."]
+            });
+        }
+        if (!AlgorithmRegistry.TryResolve(request.Algorithm, out var recoverAlgorithm)
+            || (recoverAlgorithm.Purpose & AlgorithmPurpose.Sign) == 0)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["algorithm"] = [$"'{request.Algorithm}' is not a known signing algorithm."]
             });
         }
 
@@ -2002,8 +2020,7 @@ public static class WalletEndpoints
             var wallet = await walletManager.RecoverWalletAsync(
                 mnemonic,
                 systemWalletName,
-                // SEC-016: an omitted algorithm means the configured signing default.
-                request.Algorithm ?? cryptoDefaults.Value.ResolveSigningAlgorithm().CanonicalName,
+                recoverAlgorithm.CanonicalName,
                 systemOwner,
                 systemTenant,
                 passphrase: null,

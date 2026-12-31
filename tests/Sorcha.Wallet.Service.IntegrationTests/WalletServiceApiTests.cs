@@ -312,6 +312,58 @@ public class WalletServiceApiTests
         }
     }
 
+    /// <summary>
+    /// SEC-016: a system-wallet recover without an algorithm is refused, never given the configured
+    /// default. The wrong algorithm derives a different, valid key from the same phrase.
+    /// </summary>
+    [Theory]
+    [InlineData(false, null)]   // property absent
+    [InlineData(true, null)]    // explicit null
+    [InlineData(true, "")]
+    [InlineData(true, "ML-KEM-768")] // cannot sign
+    public async Task RecoverSystemWallet_NoUsableAlgorithm_ReturnsBadRequest(bool include, string? algorithm)
+    {
+        const string phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        object body = include
+            ? new { validatorId = $"v-{Guid.NewGuid():N}", mnemonic = phrase, algorithm }
+            : new { validatorId = $"v-{Guid.NewGuid():N}", mnemonic = phrase };
+
+        // CanRecoverSystemWallet admits a service-tier caller; the 400 must come from the algorithm
+        // check, not from authorization.
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/wallets/system/recover")
+        {
+            Content = JsonContent.Create(body)
+        };
+        request.Headers.Add("X-Test-Token-Type", "service");
+        var response = await _client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        if (include)
+        {
+            (await response.Content.ReadAsStringAsync()).Should().Contain("algorithm");
+        }
+    }
+
+    [Fact]
+    public async Task RecoverSystemWallet_ExplicitAlgorithm_IsCreated()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/wallets/system/recover")
+        {
+            Content = JsonContent.Create(new
+            {
+                validatorId = $"v-{Guid.NewGuid():N}",
+                mnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+                algorithm = "ED25519"
+            })
+        };
+        request.Headers.Add("X-Test-Token-Type", "service");
+
+        var response = await _client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created,
+            "the same request with the algorithm named succeeds, so the 400s above come from the algorithm check");
+    }
+
     [Fact]
     public async Task SignTransaction_ShouldReturnBadRequest_WhenInvalidBase64()
     {

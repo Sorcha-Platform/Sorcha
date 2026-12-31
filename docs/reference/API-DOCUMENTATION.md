@@ -1612,6 +1612,10 @@ absent value as an error: `WalletServiceClient` now throws `InvalidOperationExce
 assuming `ED25519` (which mislabelled every other key). Deploy the Wallet Service before services that
 use the new client.
 
+**System-wallet recovery requires the algorithm.** `POST /api/v1/wallets/system/recover`
+(`{ validatorId, mnemonic, algorithm }`) returns `400` when `algorithm` is missing or is not a signing
+algorithm. It is never defaulted: the wrong algorithm derives a different, valid key from the same phrase.
+
 **Signing with an organisation-owned wallet (#1643).** When the caller does not own the wallet, the
 signature is produced only if **all** of these hold at signing time; otherwise `403 Forbidden` plus a
 `SEC-AUDIT` log line:

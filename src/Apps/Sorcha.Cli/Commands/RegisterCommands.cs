@@ -10,7 +10,6 @@ using Refit;
 using Sorcha.Cli.Infrastructure;
 using Sorcha.Cli.Models;
 using Sorcha.Cli.Services;
-using Sorcha.Cryptography.Utilities;
 using Sorcha.Register.Models;
 using Sorcha.Register.Models.Enums;
 using Sorcha.Wallet.Contracts.Constants;
@@ -641,17 +640,11 @@ public class RegisterCreateCommand : Command
                     // SEC-016: the wallet sign endpoint now returns the algorithm that signed. It is
                     // resolved through the registry; an absent or unknown value is an error, never
                     // Ed25519 (which mislabelled any other signer in the genesis roster).
-                    SignatureAlgorithm algorithm;
-                    try
+                    if (!SignatureAlgorithmLabel.TryResolve(
+                            signResponse.Algorithm, $"wallet '{attestation.WalletId}'",
+                            out var algorithm, out var algorithmError))
                     {
-                        algorithm = SignatureAlgorithmNames.ToSignatureEnum<SignatureAlgorithm>(signResponse.Algorithm);
-                    }
-                    catch (Exception ex) when (ex is UnknownAlgorithmException
-                        or AlgorithmPurposeMismatchException or NotSupportedException)
-                    {
-                        ConsoleHelper.WriteError(
-                            $"The wallet service did not return a usable signing algorithm for wallet "
-                            + $"'{attestation.WalletId}' ({ex.Message}). Upgrade the wallet service.");
+                        ConsoleHelper.WriteError(algorithmError!);
                         return ExitCodes.GeneralError;
                     }
 

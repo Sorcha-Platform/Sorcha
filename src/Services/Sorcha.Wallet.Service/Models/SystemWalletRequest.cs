@@ -39,9 +39,9 @@ public class RecoverSystemWalletRequest
     public required string Mnemonic { get; set; }
 
     /// <summary>
-    /// Signing algorithm the phrase was ceremonially created with. When omitted, the configured
-    /// <c>Cryptography:DefaultSigningAlgorithm</c> applies (SEC-016; <c>ED25519</c> until PR 12). Pass it
-    /// explicitly when recovering a wallet whose algorithm may differ from the current default.
+    /// Signing algorithm the phrase was created with. Required, and never defaulted (SEC-016):
+    /// recovering a phrase under the wrong algorithm derives a different, perfectly valid key, so a
+    /// guessed default would silently seat the wrong validator key.
     /// </summary>
-    public string? Algorithm { get; set; }
+    public required string Algorithm { get; set; }
 }

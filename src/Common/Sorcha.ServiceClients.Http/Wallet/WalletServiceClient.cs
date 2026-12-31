@@ -84,9 +84,11 @@ public class WalletServiceClient : IWalletServiceClient
     public async Task<string> RecoverSystemWalletAsync(
         string validatorId,
         string mnemonic,
-        string? algorithm = null,
+        string algorithm,
         CancellationToken cancellationToken = default)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(algorithm);
+
         try
         {
             _logger.LogDebug("Recovering system wallet for validator {ValidatorId} from mnemonic", validatorId);
