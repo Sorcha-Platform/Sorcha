@@ -3419,10 +3419,12 @@ participantsGroup.MapGet("/resolve", (
 // <summary>
 // Resolve a participant's public key by wallet address
 // </summary>
-participantsGroup.MapGet("/by-address/{walletAddress}/public-key", (
+participantsGroup.MapGet("/by-address/{walletAddress}/public-key", async (
     ParticipantIndexService index,
+    Sorcha.Cryptography.Interfaces.ICryptoModule cryptoModule,
     string registerId,
     string walletAddress,
+    CancellationToken cancellationToken,
     string? algorithm = null) =>
 {
     var record = index.GetByAddress(registerId, walletAddress);
@@ -3438,27 +3440,21 @@ participantsGroup.MapGet("/by-address/{walletAddress}/public-key", (
             detail: $"Participant '{record.ParticipantId}' has been revoked");
     }
 
-    // Find the matching address entry
-    var addressInfo = !string.IsNullOrEmpty(algorithm)
-        ? record.Addresses.FirstOrDefault(a => string.Equals(a.Algorithm, algorithm, StringComparison.OrdinalIgnoreCase))
-        : record.Addresses.FirstOrDefault(a => a.Primary) ?? record.Addresses.FirstOrDefault();
+    // SEC-016: the REQUESTED wallet's entry; its bound encryption key when the record is v2.
+    var resolution = await Sorcha.Register.Service.Services.ParticipantKeyResolver.ResolveAsync(
+        cryptoModule, record, walletAddress, algorithm, cancellationToken);
 
-    if (addressInfo == null)
-        return Results.NotFound(new { error = $"No address found with algorithm '{algorithm}'" });
+    if (resolution == null)
+        return Results.NotFound(new { error = $"No usable key found for this wallet address{(string.IsNullOrEmpty(algorithm) ? "" : $" with algorithm '{algorithm}'")}" });
 
-    return Results.Ok(new Sorcha.ServiceClients.Register.Models.PublicKeyResolution
-    {
-        ParticipantId = record.ParticipantId,
-        ParticipantName = record.ParticipantName,
-        WalletAddress = addressInfo.WalletAddress,
-        PublicKey = addressInfo.PublicKey,
-        Algorithm = addressInfo.Algorithm,
-        Status = record.Status
-    });
+    return Results.Ok(resolution);
 })
 .WithName("ResolvePublicKey")
 .WithSummary("Resolve public key by wallet address")
-.WithDescription("Returns the public key for field-level encryption. Returns 410 Gone if participant is revoked.")
+.WithDescription("Returns the key to wrap a disclosure to for this wallet: its bound envelope-encryption (ML-KEM) key "
+    + "when its participant record is v2 (with keyVersion, binding, signingPublicKey and signingAlgorithm so the "
+    + "sender can verify the binding), otherwise its signing key (v1). Answers for the requested wallet's own address "
+    + "entry. An encryption key whose binding does not verify is never returned (404). Returns 410 Gone if participant is revoked.")
 .Produces<Sorcha.ServiceClients.Register.Models.PublicKeyResolution>(StatusCodes.Status200OK)
 .Produces(StatusCodes.Status404NotFound)
 .Produces(StatusCodes.Status410Gone)
@@ -3467,10 +3463,12 @@ participantsGroup.MapGet("/by-address/{walletAddress}/public-key", (
 // <summary>
 // Batch resolve public keys for multiple wallet addresses
 // </summary>
-participantsGroup.MapPost("/resolve-public-keys", (
+participantsGroup.MapPost("/resolve-public-keys", async (
     ParticipantIndexService index,
+    Sorcha.Cryptography.Interfaces.ICryptoModule cryptoModule,
     string registerId,
-    Sorcha.ServiceClients.Register.Models.BatchPublicKeyRequest request) =>
+    Sorcha.ServiceClients.Register.Models.BatchPublicKeyRequest request,
+    CancellationToken cancellationToken) =>
 {
     // Validate request
     if (request.WalletAddresses == null || request.WalletAddresses.Length == 0)
@@ -3498,26 +3496,18 @@ participantsGroup.MapPost("/resolve-public-keys", (
             continue;
         }
 
-        // Find matching address entry (same logic as single resolve)
-        var addressInfo = !string.IsNullOrEmpty(request.Algorithm)
-            ? record.Addresses.FirstOrDefault(a => string.Equals(a.Algorithm, request.Algorithm, StringComparison.OrdinalIgnoreCase))
-            : record.Addresses.FirstOrDefault(a => a.Primary) ?? record.Addresses.FirstOrDefault();
+        // SEC-016: same rule as the single resolve — the requested wallet's entry, and its BOUND
+        // encryption key when the record is v2. An unbound key is not-found, never the signing key.
+        var resolution = await Sorcha.Register.Service.Services.ParticipantKeyResolver.ResolveAsync(
+            cryptoModule, record, walletAddress, request.Algorithm, cancellationToken);
 
-        if (addressInfo == null)
+        if (resolution == null)
         {
             notFound.Add(walletAddress);
             continue;
         }
 
-        resolved[walletAddress] = new Sorcha.ServiceClients.Register.Models.PublicKeyResolution
-        {
-            ParticipantId = record.ParticipantId,
-            ParticipantName = record.ParticipantName,
-            WalletAddress = addressInfo.WalletAddress,
-            PublicKey = addressInfo.PublicKey,
-            Algorithm = addressInfo.Algorithm,
-            Status = record.Status
-        };
+        resolved[walletAddress] = resolution;
     }
 
     return Results.Ok(new Sorcha.ServiceClients.Register.Models.BatchPublicKeyResponse
@@ -3529,7 +3519,9 @@ participantsGroup.MapPost("/resolve-public-keys", (
 })
 .WithName("ResolvePublicKeysBatch")
 .WithSummary("Batch resolve public keys")
-.WithDescription("Resolves public keys for multiple wallet addresses. Returns resolved, not-found, and revoked addresses separately. Max 200 addresses per request.")
+.WithDescription("Resolves, for each wallet address, the key to wrap a disclosure to: its bound envelope-encryption (ML-KEM) key "
+    + "for a v2 participant record, otherwise its signing key (v1). Returns resolved, not-found, and revoked addresses "
+    + "separately; an encryption key whose binding does not verify is not-found. Max 200 addresses per request.")
 .Produces<Sorcha.ServiceClients.Register.Models.BatchPublicKeyResponse>(StatusCodes.Status200OK)
 .Produces(StatusCodes.Status400BadRequest)
 .ProducesValidationProblem()

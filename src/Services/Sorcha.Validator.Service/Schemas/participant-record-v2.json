@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.sorcha.io/participant-record/v2",
+  "type": "object",
+  "required": ["participantId", "organizationName", "participantName", "status", "version", "addresses", "schemaVersion"],
+  "properties": {
+    "participantId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Immutable identity anchor (UUID)"
+    },
+    "organizationName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Publishing organization name"
+    },
+    "participantName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Published display name"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["active", "Active", "deprecated", "Deprecated", "revoked", "Revoked"],
+      "description": "Lifecycle status"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Version number (incremented on each update)"
+    },
+    "schemaVersion": {
+      "const": 2,
+      "description": "Participant record schema version. Absent means v1 (participant-record-v1.json)."
+    },
+    "addresses": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "required": ["walletAddress", "publicKey", "algorithm"],
+        "properties": {
+          "walletAddress": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "Wallet address (unique per register). The validator requires publicKey to encode (ws1) or hash (ws2) to it."
+          },
+          "publicKey": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Base64-encoded signing public key"
+          },
+          "algorithm": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Signing algorithm. Not an enum here: the validator resolves it through the algorithm registry (Sign purpose, not Disabled), so the accepted set is the registry's."
+          },
+          "primary": {
+            "type": "boolean",
+            "default": false,
+            "description": "Whether this is the primary address"
+          },
+          "encryption": {
+            "type": "object",
+            "required": ["algorithm", "publicKey", "keyVersion", "binding"],
+            "properties": {
+              "algorithm": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Key-encapsulation algorithm (ML-KEM-768). The validator requires a KEM-only registry algorithm."
+              },
+              "publicKey": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Base64-encoded KEM public key"
+              },
+              "keyVersion": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Encryption key version"
+              },
+              "binding": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Base64 signature by the address's signing key over SHA-256(\"sorcha:encryption-key-binding:v1\" 0x1F walletAddress 0x1F algorithm 0x1F keyVersion 0x1F kemPublicKey)"
+              }
+            },
+            "additionalProperties": false,
+            "description": "The wallet's envelope-encryption key and its key-binding statement (SEC-016)"
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "Cryptographic addresses (1-10 entries)"
+    },
+    "metadata": {
+      "type": ["object", "null"],
+      "description": "Optional extensible metadata"
+    }
+  },
+  "additionalProperties": false
+}

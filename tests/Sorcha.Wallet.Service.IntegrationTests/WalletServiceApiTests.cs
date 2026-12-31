@@ -476,6 +476,38 @@ public class WalletServiceApiTests
     }
 
     [Fact]
+    public async Task GetEncryptionKey_ReturnsTheStoredKey_AndABindingThatVerifies()
+    {
+        var (address, kem) = await CreateWalletWithEncryptionKeyAsync();
+
+        var response = await _client.GetAsync($"/api/v1/wallets/{address}/encryption-key");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var dto = (await response.Content.ReadFromJsonAsync<WalletEncryptionKeyDto>())!;
+        dto.WalletAddress.Should().Be(address);
+        dto.Algorithm.Should().Be("ML-KEM-768");
+        dto.KeyVersion.Should().Be(1);
+        Convert.FromBase64String(dto.PublicKey).Should().Equal(kem);
+
+        (await Sorcha.Cryptography.Utilities.EncryptionKeyBinding.VerifyAsync(
+                new Sorcha.Cryptography.Core.CryptoModule(), dto.WalletAddress, dto.SigningAlgorithm,
+                Convert.FromBase64String(dto.SigningPublicKey), dto.Algorithm, dto.KeyVersion,
+                Convert.FromBase64String(dto.PublicKey), Convert.FromBase64String(dto.Binding)))
+            .Should().Be(Sorcha.Cryptography.Utilities.EncryptionKeyBindingResult.Valid);
+    }
+
+    [Fact]
+    public async Task GetEncryptionKey_ForAStandaloneKemWallet_Is404()
+    {
+        var create = await _client.PostAsJsonAsync("/api/v1/wallets",
+            new CreateWalletRequest { Name = "kem", Algorithm = "ML-KEM-768", WordCount = 12 });
+        create.StatusCode.Should().Be(HttpStatusCode.Created);
+        var address = (await create.Content.ReadFromJsonAsync<CreateWalletResponse>())!.Wallet.Address;
+
+        (await _client.GetAsync($"/api/v1/wallets/{address}/encryption-key")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
     public async Task Decrypt_AKemWrapAtAVersionTheWalletDoesNotHold_Is409()
     {
         var (address, _) = await CreateWalletWithEncryptionKeyAsync();

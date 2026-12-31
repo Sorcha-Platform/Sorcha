@@ -46,6 +46,28 @@ public class ParticipantAddressInfo
     public required string Algorithm { get; init; }
     /// <summary>Flag indicating primary.</summary>
     public bool Primary { get; init; }
+
+    /// <summary>
+    /// The wallet's envelope-encryption key and its key-binding statement, from a participant-record v2
+    /// entry (SEC-016). Null for a v1 record or a wallet without one.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ParticipantEncryptionInfo? Encryption { get; init; }
+}
+
+/// <summary>
+/// A participant address's envelope-encryption key, as published in a v2 participant record (SEC-016).
+/// </summary>
+public class ParticipantEncryptionInfo
+{
+    /// <summary>KEM algorithm, canonical name (e.g. <c>ML-KEM-768</c>).</summary>
+    public required string Algorithm { get; init; }
+    /// <summary>Base64 KEM public key.</summary>
+    public required string PublicKey { get; init; }
+    /// <summary>Encryption key version.</summary>
+    public required int KeyVersion { get; init; }
+    /// <summary>Base64 signature by the address's signing key over the binding digest.</summary>
+    public required string Binding { get; init; }
 }
 
 /// <summary>
@@ -97,6 +119,25 @@ public class PublicKeyResolution
     public required string Algorithm { get; init; }
     /// <summary>Current status of the resource.</summary>
     public required string Status { get; init; }
+
+    /// <summary>
+    /// The envelope-encryption key version, when <see cref="PublicKey"/> is the wallet's bound
+    /// encryption (KEM) key rather than its signing key (SEC-016). Null for the legacy signing-key answer.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? KeyVersion { get; init; }
+
+    /// <summary>The binding statement (base64 signature) for an encryption key, so the sender can verify it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Binding { get; init; }
+
+    /// <summary>The wallet's signing public key (base64) that signed <see cref="Binding"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SigningPublicKey { get; init; }
+
+    /// <summary>The wallet's signing algorithm that signed <see cref="Binding"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SigningAlgorithm { get; init; }
 }
 
 /// <summary>
@@ -136,6 +177,6 @@ public class ExternalKeyInfo
     /// <summary>Base64-encoded public key.</summary>
     public required string PublicKey { get; init; }
 
-    /// <summary>Algorithm identifier: ED25519, NISTP256, RSA4096, ML_KEM_768.</summary>
+    /// <summary>Algorithm identifier, any registry spelling: ED25519, NISTP256, ML-KEM-768 / ML_KEM_768.</summary>
     public required string Algorithm { get; init; }
 }

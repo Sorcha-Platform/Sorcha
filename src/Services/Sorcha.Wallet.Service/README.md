@@ -410,7 +410,9 @@ companion, soft-deleted reactivation) and stored encrypted; the service keeps no
   `SHA-256("sorcha:encryption-key-binding:v1" ␟ walletAddress ␟ "ML-KEM-768" ␟ keyVersion ␟ kemPublicKey)`
   (␟ = byte `0x1F`; `EncryptionKeyBinding` in `Sorcha.Cryptography`) and the signature is stored with
   the key. Nothing signs a binding on request, so there is no endpoint that could bind somebody else's
-  KEM key to a wallet. Participant-record publication of the key and its binding is SEC-016 PR 8b.
+  KEM key to a wallet. `GET /{address}/encryption-key` returns the active key, its version and the
+  stored binding (`WalletEncryptionKeyDto`; public material only, same access rule as `GET /{address}`,
+  404 when none); the Tenant Service reads it to publish v2 participant records.
 - **Rotation keeps the path.** Version *n* > 1 uses the HKDF info `"…|ML-KEM-768|kv<n>"` at the same
   slot-110 path; version 1 is exactly the existing ML-KEM-768 derivation. Rotation itself (publishing a
   new version, marking the old one `DecryptOnly`) is not built yet; the schema and derivation support it.

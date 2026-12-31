@@ -454,6 +454,24 @@ Registers are classified by a `RegisterPurpose` enum:
 | `General` | Default purpose. Standard registers created by organisations for workflow data. |
 | `System` | Platform-internal registers used for system operations (e.g., the well-known system register). Creating a system register requires the `CanCreateSystemRegisters` policy (SystemAdmin only). System registers cannot be deleted. |
 
+### Participant key resolution (SEC-016 PR 8b)
+
+`POST /api/registers/{registerId}/participants/resolve-public-keys` and
+`GET .../participants/by-address/{walletAddress}/public-key` answer "which key does a sender wrap a
+disclosure to for this wallet?" through one rule, `ParticipantKeyResolver`:
+
+- They answer for the **requested** wallet's own address entry. (They used to answer with the
+  participant's *primary* entry whatever was asked, so a disclosure to a secondary wallet was wrapped to
+  another wallet's key.)
+- A **v2** entry with an `encryption` block answers with that **ML-KEM encryption key** — never the
+  signing key — plus `keyVersion`, `binding`, `signingPublicKey` and `signingAlgorithm`, so the sender
+  can re-verify. The binding is verified here first; one that fails is **not found** (fail closed),
+  never a fall-back to the signing key.
+- A v1 entry answers with the signing key, as before (whether a register may still wrap to it is PR 9).
+- The optional `algorithm` filter is registry-normalised (`ML_KEM_768` finds `ML-KEM-768`).
+
+`ParticipantIndexService` carries the `encryption` block through to `ParticipantAddressInfo.Encryption`.
+
 ### Transaction Receipts (Feature 079)
 
 | Method | Endpoint | Description |

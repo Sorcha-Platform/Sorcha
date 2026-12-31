@@ -61,7 +61,8 @@ The Participant Identity Registry bridges Tenant Service users with Blueprint wo
 - **LinkedWalletAddress**: WalletAddress + VerifiedAt + Status (max 10 per participant)
 - **WalletLinkChallenge**: Nonce + Expiration (5 min) for signature verification
 - **PublishedParticipantRecord**: On-register identity with addresses, version, status
-- **PublicKeyResolution**: Resolved public key for field-level encryption (410 Gone if revoked)
+- **PublicKeyResolution**: Resolved public key for field-level encryption (410 Gone if revoked). SEC-016 PR 8b: for a **v2** participant record it is the wallet's **bound ML-KEM-768 encryption key** (+ `keyVersion`, `binding`, `signingPublicKey`, `signingAlgorithm`), never the signing key; for v1 the signing key. Always the *requested* wallet's own entry (`ParticipantKeyResolver`).
+- **Participant record v2 (SEC-016)**: signed payload `schemaVersion: 2`; each address may carry `encryption { algorithm, publicKey, keyVersion, binding }`. The Tenant publishes v2, reading each wallet's key + binding from `GET /api/v1/wallets/{address}/encryption-key` (it never asks for a binding to be signed). The Validator refuses a v2 record whose signing key does not hash/encode to its address (`VAL_PARTICIPANT_003`) or whose binding fails (`VAL_PARTICIPANT_004`); v1 records still validate.
 
 ### Service Client
 

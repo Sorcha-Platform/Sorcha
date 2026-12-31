@@ -188,6 +188,17 @@ public interface IWalletServiceClient
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Reads a wallet's active envelope-encryption key and its key-binding statement (SEC-016),
+    /// <c>GET /api/v1/wallets/{address}/encryption-key</c>. Public material only; nothing is signed.
+    /// </summary>
+    /// <param name="walletAddress">The wallet.</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    /// <returns>The key and binding, or <c>null</c> when the wallet does not exist here or holds none.</returns>
+    Task<Sorcha.Wallet.Contracts.Models.WalletEncryptionKeyDto?> GetEncryptionKeyAsync(
+        string walletAddress,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Unwraps a disclosure group's payload key (a <c>wrappedKeys[]</c> entry), passing the algorithm
     /// and key version the wrap RECORDS so the Wallet Service opens it with the right private key
     /// (SEC-016): a key-encapsulation algorithm (<c>ML_KEM_768</c>) with the wallet's envelope-encryption

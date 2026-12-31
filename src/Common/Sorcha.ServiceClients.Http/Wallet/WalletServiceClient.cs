@@ -410,6 +410,25 @@ public class WalletServiceClient : IWalletServiceClient
         }
     }
 
+    public async Task<Sorcha.Wallet.Contracts.Models.WalletEncryptionKeyDto?> GetEncryptionKeyAsync(
+        string walletAddress,
+        CancellationToken cancellationToken = default)
+    {
+        await SetAuthHeaderAsync(cancellationToken);
+
+        var response = await _httpClient.GetAsync(
+            $"/api/v1/wallets/{Uri.EscapeDataString(walletAddress)}/encryption-key", cancellationToken);
+
+        // Not found = the wallet is not on this node, or it holds no envelope key. Anything else that
+        // is not a success is a failure the caller must see, never "no key".
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+            return null;
+
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<Sorcha.Wallet.Contracts.Models.WalletEncryptionKeyDto>(
+            SorchaJson.Options, cancellationToken);
+    }
+
     public async Task<byte[]> DecryptWrappedKeyAsync(
         string walletAddress,
         byte[] wrappedKey,

@@ -109,8 +109,10 @@ public class EnvelopeEncryptionEndToEndTests
         var (wallet, _) = await _walletManager.CreateWalletAsync("recipient", walletAlgorithm, "owner-1", "tenant-1", wordCount: 12);
         var kem = (await _walletRepository.GetEncryptionKeysAsync(wallet.Address)).Single();
 
-        // What the Register returns for a v2 participant record: the ENCRYPTION key, canonical spelling.
-        var submission = await SubmitAsync(wallet.Address, kem.PublicKey, "ML-KEM-768");
+        // What the Register returns for a v2 participant record: the ENCRYPTION key, canonical spelling,
+        // with the binding statement the sender verifies (PR 8b).
+        var submission = await SubmitAsync(wallet.Address, kem.PublicKey, "ML-KEM-768",
+            Bound(wallet, kem.BindingSignature));
 
         var wrappedKey = SingleWrappedKey(submission);
         wrappedKey.GetProperty("algorithm").GetString().Should().Be("ML_KEM_768",
@@ -149,6 +151,37 @@ public class EnvelopeEncryptionEndToEndTests
         _validatorClient.Verify(x => x.SubmitTransactionAsync(It.IsAny<TransactionSubmission>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact]
+    public async Task ASubstitutedKemKey_UnderTheVictimsBinding_IsNeverWrappedTo()
+    {
+        // SEC-016 F9 at the sender: a resolver that hands back somebody else's KEM key with the victim's
+        // binding. The sender re-verifies, so the key is unresolved and the #1581 refusal fires.
+        var (victim, _) = await _walletManager.CreateWalletAsync("victim", "ED25519", "owner-1", "tenant-1", wordCount: 12);
+        var (attacker, _) = await _walletManager.CreateWalletAsync("attacker", "ED25519", "owner-2", "tenant-1", wordCount: 12);
+        var victimKem = (await _walletRepository.GetEncryptionKeysAsync(victim.Address)).Single();
+        var attackerKem = (await _walletRepository.GetEncryptionKeysAsync(attacker.Address)).Single();
+
+        var act = () => SubmitAsync(victim.Address, attackerKem.PublicKey, "ML-KEM-768", Bound(victim, victimKem.BindingSignature));
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*no encryption key could be resolved*");
+        _validatorClient.Verify(x => x.SubmitTransactionAsync(It.IsAny<TransactionSubmission>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AKemKeyWithNoBinding_IsNeverWrappedTo()
+    {
+        var (wallet, _) = await _walletManager.CreateWalletAsync("unbound", "ED25519", "owner-1", "tenant-1", wordCount: 12);
+        var kem = (await _walletRepository.GetEncryptionKeysAsync(wallet.Address)).Single();
+
+        var act = () => SubmitAsync(wallet.Address, kem.PublicKey, "ML-KEM-768", binding: null);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*no encryption key could be resolved*");
+    }
+
+    private static (int KeyVersion, string Binding, string SigningPublicKey, string SigningAlgorithm) Bound(
+        Sorcha.Wallet.Core.Domain.Entities.Wallet wallet, string bindingSignature) =>
+        (1, bindingSignature, wallet.PublicKey!, wallet.Algorithm);
+
     private static JsonElement SingleWrappedKey(TransactionSubmission submission)
     {
         submission.Payload.GetProperty("contentEncoding").GetString().Should().Be("encrypted");
@@ -183,7 +216,9 @@ public class EnvelopeEncryptionEndToEndTests
         return JsonSerializer.Deserialize<JsonElement>(plaintext.Value!);
     }
 
-    private async Task<TransactionSubmission> SubmitAsync(string walletAddress, string resolvedKey, string resolvedAlgorithm)
+    private async Task<TransactionSubmission> SubmitAsync(
+        string walletAddress, string resolvedKey, string resolvedAlgorithm,
+        (int KeyVersion, string Binding, string SigningPublicKey, string SigningAlgorithm)? binding = null)
     {
         var instance = new Instance
         {
@@ -246,7 +281,11 @@ public class EnvelopeEncryptionEndToEndTests
                         WalletAddress = walletAddress,
                         PublicKey = resolvedKey,
                         Algorithm = resolvedAlgorithm,
-                        Status = "active"
+                        Status = "active",
+                        KeyVersion = binding?.KeyVersion,
+                        Binding = binding?.Binding,
+                        SigningPublicKey = binding?.SigningPublicKey,
+                        SigningAlgorithm = binding?.SigningAlgorithm
                     }
                 }
             });

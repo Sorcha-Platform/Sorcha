@@ -572,7 +572,7 @@ public class ValidationEngine : IValidationEngine
             // Participant transactions use a built-in schema instead of blueprint schemas
             if (TransactionTypeClassifier.IsParticipantTransaction(transaction))
             {
-                return ValidateParticipantSchema(transaction, sw);
+                return await ValidateParticipantRecordAsync(transaction, sw, ct);
             }
 
             // Skip schema validation for rejection transactions (payload contains rejection
@@ -1840,16 +1840,59 @@ public class ValidationEngine : IValidationEngine
             sw.Elapsed);
     }
 
-    private ValidationEngineResult ValidateParticipantSchema(
+    /// <summary>
+    /// Validates a participant record: the schema it declares, and for v2 the key material it carries
+    /// (SEC-016 design §3.2).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The schema is selected from the SIGNED payload's <c>schemaVersion</c>, never from metadata:
+    /// absent means v1 (<c>participant-record-v1.json</c>, unchanged, so every record already on a
+    /// ledger is still accepted); <c>2</c> means <c>participant-record-v2.json</c>; anything else is
+    /// refused.
+    /// </para>
+    /// <para>
+    /// A v2 record is then checked in code, for every address entry:
+    /// </para>
+    /// <list type="bullet">
+    ///   <item>its signing algorithm resolves in the registry as an enabled signing algorithm
+    ///   (<c>VAL_PARTICIPANT_002</c>) — v2's algorithm list IS the registry's;</item>
+    ///   <item>its signing <c>publicKey</c> encodes (ws1) or hashes (ws2) to its <c>walletAddress</c>
+    ///   (<c>VAL_PARTICIPANT_003</c>) — nothing checked this before, and it is what anchors the binding;</item>
+    ///   <item>an <c>encryption</c> block's key-binding statement verifies against that signing key
+    ///   (<c>VAL_PARTICIPANT_004</c>). Without this, whoever publishes a record could substitute their
+    ///   own KEM key and read the wallet's disclosures.</item>
+    /// </list>
+    /// </remarks>
+    private async Task<ValidationEngineResult> ValidateParticipantRecordAsync(
         Transaction transaction,
-        Stopwatch sw)
+        Stopwatch sw,
+        CancellationToken ct)
     {
         using var _section = RuleTelemetry.TimeSection("ParticipantSchema");
         var errors = new List<ValidationEngineError>();
 
         try
         {
-            var schema = GetParticipantSchema();
+            int? schemaVersion = null;
+            if (transaction.Payload.ValueKind == JsonValueKind.Object
+                && transaction.Payload.TryGetProperty("schemaVersion", out var versionElement))
+            {
+                if (versionElement.ValueKind != JsonValueKind.Number
+                    || !versionElement.TryGetInt32(out var declared)
+                    || declared != 2)
+                {
+                    errors.Add(CreateError("VAL_PARTICIPANT_001",
+                        $"Participant record declares an unsupported schemaVersion ({versionElement.GetRawText()}); "
+                        + "only 2 is defined (absent means v1)",
+                        ValidationErrorCategory.Schema, "Payload", true));
+                    return CreateFailureResult(transaction, sw.Elapsed, errors);
+                }
+
+                schemaVersion = declared;
+            }
+
+            var schema = schemaVersion == 2 ? GetParticipantSchemaV2() : GetParticipantSchema();
             var result = schema.Evaluate(transaction.Payload, new Json.Schema.EvaluationOptions
             {
                 OutputFormat = Json.Schema.OutputFormat.List
@@ -1873,8 +1916,15 @@ public class ValidationEngine : IValidationEngine
                 return CreateFailureResult(transaction, sw.Elapsed, errors);
             }
 
-            _logger.LogDebug("Participant record schema validation passed for {TransactionId}",
-                transaction.TransactionId);
+            if (schemaVersion == 2)
+            {
+                await ValidateParticipantKeyMaterialAsync(transaction.Payload, errors, ct);
+                if (errors.Count > 0)
+                    return CreateFailureResult(transaction, sw.Elapsed, errors);
+            }
+
+            _logger.LogDebug("Participant record (v{SchemaVersion}) validation passed for {TransactionId}",
+                schemaVersion ?? 1, transaction.TransactionId);
 
             return ValidationEngineResult.Success(
                 transaction.TransactionId,
@@ -1892,6 +1942,88 @@ public class ValidationEngine : IValidationEngine
         }
     }
 
+    /// <summary>
+    /// The v2 key-material checks (see <see cref="ValidateParticipantRecordAsync"/>). Appends one error
+    /// per failing address entry; never throws for a bad record.
+    /// </summary>
+    private async Task ValidateParticipantKeyMaterialAsync(
+        JsonElement payload, List<ValidationEngineError> errors, CancellationToken ct)
+    {
+        var index = 0;
+        foreach (var address in payload.GetProperty("addresses").EnumerateArray())
+        {
+            var field = $"addresses[{index++}]";
+            var walletAddress = address.GetProperty("walletAddress").GetString();
+            var signingAlgorithm = address.GetProperty("algorithm").GetString();
+
+            if (!Sorcha.Cryptography.Utilities.AlgorithmRegistry.TryResolveForSignature(signingAlgorithm, out var signer))
+            {
+                errors.Add(CreateError("VAL_PARTICIPANT_002",
+                    $"{field}: '{signingAlgorithm}' is not an enabled signing algorithm",
+                    ValidationErrorCategory.Schema, field, true));
+                continue;
+            }
+
+            byte[] signingPublicKey;
+            try
+            {
+                signingPublicKey = Convert.FromBase64String(address.GetProperty("publicKey").GetString()!);
+            }
+            catch (FormatException)
+            {
+                errors.Add(CreateError("VAL_PARTICIPANT_003",
+                    $"{field}: publicKey is not valid base64", ValidationErrorCategory.Cryptographic, field, true));
+                continue;
+            }
+
+            var derived = new Sorcha.Cryptography.Utilities.WalletUtilities()
+                .PublicKeyToWallet(signingPublicKey, (byte)signer.Network);
+            if (!string.Equals(derived, walletAddress, StringComparison.Ordinal))
+            {
+                errors.Add(CreateError("VAL_PARTICIPANT_003",
+                    $"{field}: publicKey does not encode or hash to walletAddress {walletAddress}",
+                    ValidationErrorCategory.Cryptographic, field, true));
+                continue;
+            }
+
+            if (!address.TryGetProperty("encryption", out var encryption))
+                continue;
+
+            byte[] kemPublicKey;
+            byte[] binding;
+            try
+            {
+                kemPublicKey = Convert.FromBase64String(encryption.GetProperty("publicKey").GetString()!);
+                binding = Convert.FromBase64String(encryption.GetProperty("binding").GetString()!);
+            }
+            catch (FormatException)
+            {
+                errors.Add(CreateError("VAL_PARTICIPANT_004",
+                    $"{field}.encryption: publicKey or binding is not valid base64",
+                    ValidationErrorCategory.Cryptographic, field, true));
+                continue;
+            }
+
+            var bindingResult = await Sorcha.Cryptography.Utilities.EncryptionKeyBinding.VerifyAsync(
+                _cryptoModule,
+                walletAddress,
+                signer.CanonicalName,
+                signingPublicKey,
+                encryption.GetProperty("algorithm").GetString(),
+                encryption.GetProperty("keyVersion").GetInt32(),
+                kemPublicKey,
+                binding,
+                ct);
+
+            if (bindingResult != Sorcha.Cryptography.Utilities.EncryptionKeyBindingResult.Valid)
+            {
+                errors.Add(CreateError("VAL_PARTICIPANT_004",
+                    $"{field}.encryption: the key-binding statement does not bind this encryption key to "
+                    + $"{walletAddress} ({bindingResult})",
+                    ValidationErrorCategory.Cryptographic, field, true));
+            }
+        }
+    }
 
     // Transaction-type predicates moved to TransactionTypeClassifier (post-Feature 119
     // rule-base cleanup). All call sites in this engine route through the classifier.
@@ -2022,6 +2154,7 @@ public class ValidationEngine : IValidationEngine
     }
 
     private static Json.Schema.JsonSchema? _participantSchema;
+    private static Json.Schema.JsonSchema? _participantSchemaV2;
     private static readonly object _schemaLock = new();
 
     /// <summary>
@@ -2084,6 +2217,25 @@ public class ValidationEngine : IValidationEngine
             var schemaJson = reader.ReadToEnd();
             _participantSchema = Json.Schema.JsonSchema.FromText(schemaJson);
             return _participantSchema;
+        }
+    }
+
+    /// <summary>The participant-record v2 schema (SEC-016), embedded beside v1, which is ledger contract and unchanged.</summary>
+    private static Json.Schema.JsonSchema GetParticipantSchemaV2()
+    {
+        if (_participantSchemaV2 != null) return _participantSchemaV2;
+
+        lock (_schemaLock)
+        {
+            if (_participantSchemaV2 != null) return _participantSchemaV2;
+
+            using var stream = typeof(ValidationEngine).Assembly.GetManifestResourceStream(
+                "Sorcha.Validator.Service.Schemas.participant-record-v2.json")
+                ?? throw new InvalidOperationException("Participant record v2 schema not found as embedded resource");
+
+            using var reader = new StreamReader(stream);
+            _participantSchemaV2 = Json.Schema.JsonSchema.FromText(reader.ReadToEnd());
+            return _participantSchemaV2;
         }
     }
 

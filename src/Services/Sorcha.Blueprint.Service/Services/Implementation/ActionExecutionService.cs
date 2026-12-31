@@ -3166,6 +3166,21 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
                     continue;
                 }
 
+                // SEC-016 design 3.2: a KEM (encryption) key is used only if it is BOUND to the wallet —
+                // the wallet's signing key, which must encode or hash to the wallet address, signed it.
+                // The Register Service already refuses to return an unbound key; this re-check means a
+                // wrong or compromised resolver still cannot get a disclosure wrapped to a substituted key.
+                if (Sorcha.Cryptography.Utilities.EncryptionKeyBinding.IsKemOnly(
+                        Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(algorithm))
+                    && !await IsBoundEncryptionKeyAsync(wallet, resolution, cancellationToken))
+                {
+                    _logger.LogWarning(
+                        "Encryption key for wallet {Wallet} from register is not bound to the wallet — treating as unresolved",
+                        wallet);
+                    skippedRecipients.Add(wallet);
+                    continue;
+                }
+
                 recipients.Add(new RecipientInfo
                 {
                     WalletAddress = wallet,
@@ -3215,6 +3230,44 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
     /// <c>ML_KEM_768</c>, <c>NISTP256</c>, <c>P-256</c>, …) and accepts it only if it can wrap a key.
     /// Unknown names and signing-only algorithms (ML-DSA, SLH-DSA) are refused, never defaulted.
     /// </summary>
+    private static readonly Sorcha.Cryptography.Core.CryptoModule BindingVerifier = new();
+
+    /// <summary>
+    /// True when a resolved encryption key carries a key-binding statement that verifies for
+    /// <paramref name="wallet"/> (SEC-016 design §3.2). Missing or malformed fields are "not bound".
+    /// </summary>
+    internal static async Task<bool> IsBoundEncryptionKeyAsync(
+        string wallet, PublicKeyResolution resolution, CancellationToken cancellationToken)
+    {
+        if (resolution.KeyVersion is not { } keyVersion
+            || string.IsNullOrEmpty(resolution.Binding)
+            || string.IsNullOrEmpty(resolution.SigningPublicKey)
+            || string.IsNullOrEmpty(resolution.SigningAlgorithm)
+            || !string.Equals(resolution.WalletAddress, wallet, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        try
+        {
+            var result = await Sorcha.Cryptography.Utilities.EncryptionKeyBinding.VerifyAsync(
+                BindingVerifier,
+                wallet,
+                resolution.SigningAlgorithm,
+                Convert.FromBase64String(resolution.SigningPublicKey),
+                resolution.Algorithm,
+                keyVersion,
+                Convert.FromBase64String(resolution.PublicKey),
+                Convert.FromBase64String(resolution.Binding),
+                cancellationToken);
+            return result == Sorcha.Cryptography.Utilities.EncryptionKeyBindingResult.Valid;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+
     internal static bool TryResolveWrapAlgorithm(string? name, out WalletNetworks algorithm)
     {
         if (Sorcha.Cryptography.Utilities.AlgorithmRegistry.TryResolve(name, out var descriptor)

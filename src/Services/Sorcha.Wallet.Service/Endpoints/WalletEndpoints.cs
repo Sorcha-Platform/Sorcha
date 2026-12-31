@@ -211,6 +211,20 @@ public static class WalletEndpoints
             .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound);
 
+        // GET /api/v1/wallets/{address}/encryption-key - the wallet's bound envelope-encryption key (SEC-016)
+        walletGroup.MapGet("/{address}/encryption-key", GetEncryptionKey)
+            .WithName("GetWalletEncryptionKey")
+            .WithSummary("Get the wallet's envelope-encryption key and its binding statement")
+            .WithDescription("Returns the wallet's active ML-KEM-768 envelope-encryption public key (slot 110), its key "
+                + "version, and the key-binding statement the wallet's signing key made over it when the key was derived "
+                + "from the recovery phrase: what a v2 participant record publishes. Public material only; nothing is "
+                + "signed by this call. 404 when the wallet does not exist or holds no envelope key (a standalone "
+                + "ML-KEM-768 wallet, a KMS-resident wallet). Same access rule as GET /{address}.")
+            .Produces<Sorcha.Wallet.Contracts.Models.WalletEncryptionKeyDto>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden)
+            .Produces(StatusCodes.Status404NotFound);
+
         // PATCH /api/v1/wallets/{address} - Update wallet metadata
         // G1 (catch-up security review 2026-07-29): had NO ownership check. GET/sign/decrypt/
         // decapsulate on this group each verify wallet.Owner inline, but the two MUTATING routes
@@ -813,6 +827,49 @@ public static class WalletEndpoints
         }
 
         return Results.Ok(wallet.ToDto());
+    }
+
+    /// <summary>
+    /// The wallet's active envelope-encryption key and binding statement (SEC-016). Same access rule as
+    /// <see cref="GetWallet"/>: the owner, a delegate with ReadOnly or better, or a service token.
+    /// </summary>
+    private static async Task<IResult> GetEncryptionKey(
+        string address,
+        HttpContext context,
+        WalletManager walletManager,
+        DelegationService delegationService,
+        Sorcha.Wallet.Core.Services.Interfaces.IEnvelopeKeyCustodian envelopeKeys,
+        CancellationToken cancellationToken = default)
+    {
+        var currentUser = GetCurrentUser(context);
+        if (currentUser is null)
+            return Results.Unauthorized();
+
+        var wallet = await walletManager.GetWalletAsync(address, cancellationToken);
+        if (wallet == null)
+            return Results.NotFound();
+
+        var isService = context.User.Claims.Any(c => c.Type == "token_type" && c.Value == "service");
+        if (!isService && wallet.Owner != currentUser
+            && !await delegationService.HasAccessAsync(address, currentUser, AccessRight.ReadOnly, cancellationToken))
+        {
+            return Results.Forbid();
+        }
+
+        var key = await envelopeKeys.GetActiveAsync(wallet.Address, cancellationToken);
+        if (key is null || string.IsNullOrEmpty(wallet.PublicKey))
+            return Results.NotFound();
+
+        return Results.Ok(new Sorcha.Wallet.Contracts.Models.WalletEncryptionKeyDto
+        {
+            WalletAddress = key.WalletAddress,
+            Algorithm = key.Algorithm,
+            KeyVersion = key.KeyVersion,
+            PublicKey = Convert.ToBase64String(key.PublicKey),
+            SigningAlgorithm = key.BindingSigningAlgorithm,
+            SigningPublicKey = wallet.PublicKey,
+            Binding = Convert.ToBase64String(key.BindingSignature)
+        });
     }
 
     /// <summary>

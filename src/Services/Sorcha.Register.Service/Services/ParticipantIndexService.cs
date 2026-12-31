@@ -82,7 +82,15 @@ public class ParticipantIndexService
                     WalletAddress = a.WalletAddress,
                     PublicKey = a.PublicKey,
                     Algorithm = a.Algorithm,
-                    Primary = a.Primary
+                    Primary = a.Primary,
+                    // SEC-016: carry the v2 encryption block through, or the resolver never sees it.
+                    Encryption = a.Encryption is null ? null : new ParticipantEncryptionInfo
+                    {
+                        Algorithm = a.Encryption.Algorithm,
+                        PublicKey = a.Encryption.PublicKey,
+                        KeyVersion = a.Encryption.KeyVersion,
+                        Binding = a.Encryption.Binding
+                    }
                 }).ToList(),
                 Metadata = record.Metadata,
                 PublishedAt = timestamp

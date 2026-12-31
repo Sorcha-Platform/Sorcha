@@ -98,7 +98,7 @@ public class ParticipantPublishingService : IParticipantPublishingService
         // 2. Generate participant identity anchor (UUID)
         var participantId = Guid.NewGuid().ToString();
 
-        // 3. Build the participant record payload
+        // 3. Build the participant record payload (v2: each address carries its bound encryption key)
         var record = new ParticipantRecord
         {
             ParticipantId = participantId,
@@ -106,14 +106,9 @@ public class ParticipantPublishingService : IParticipantPublishingService
             ParticipantName = request.ParticipantName,
             Status = ParticipantRecordStatus.Active,
             Version = 1,
-            Addresses = request.Addresses.Select(a => new ParticipantAddress
-            {
-                WalletAddress = a.WalletAddress,
-                PublicKey = a.PublicKey,
-                Algorithm = a.Algorithm,
-                Primary = a.Primary
-            }).ToList(),
-            Metadata = request.Metadata
+            Addresses = await BuildAddressesAsync(request.Addresses, cancellationToken),
+            Metadata = request.Metadata,
+            SchemaVersion = 2
         };
 
         // 4. Fetch latest Control TX for PrevTxId chain (first publish chains from Control TX)
@@ -160,7 +155,7 @@ public class ParticipantPublishingService : IParticipantPublishingService
             status = parsed;
         }
 
-        // 3. Build updated record
+        // 3. Build updated record (v2, as a first publish)
         var record = new ParticipantRecord
         {
             ParticipantId = request.ParticipantId,
@@ -168,14 +163,9 @@ public class ParticipantPublishingService : IParticipantPublishingService
             ParticipantName = request.ParticipantName,
             Status = status,
             Version = newVersion,
-            Addresses = request.Addresses.Select(a => new ParticipantAddress
-            {
-                WalletAddress = a.WalletAddress,
-                PublicKey = a.PublicKey,
-                Algorithm = a.Algorithm,
-                Primary = a.Primary
-            }).ToList(),
-            Metadata = request.Metadata
+            Addresses = await BuildAddressesAsync(request.Addresses, cancellationToken),
+            Metadata = request.Metadata,
+            SchemaVersion = 2
         };
 
         // 4. Submit the updated record. It chains from the latest Control TX, exactly like a first
@@ -209,7 +199,24 @@ public class ParticipantPublishingService : IParticipantPublishingService
 
         var newVersion = current.Version + 1;
 
-        // 2. Build revocation record (preserve current data, set status to Revoked)
+        // 2. Build revocation record (preserve current data, set status to Revoked). The encryption
+        //    blocks are carried through unchanged (SEC-016): dropping them would leave a v2 record's
+        //    revocation describing different keys from the record it revokes. A record that carried
+        //    none (v1) is revoked as v1, so its revocation is held to the rules it was published under.
+        var addresses = current.Addresses.Select(a => new ParticipantAddress
+        {
+            WalletAddress = a.WalletAddress,
+            PublicKey = a.PublicKey,
+            Algorithm = a.Algorithm,
+            Primary = a.Primary,
+            Encryption = a.Encryption is null ? null : new ParticipantEncryptionKey
+            {
+                Algorithm = a.Encryption.Algorithm,
+                PublicKey = a.Encryption.PublicKey,
+                KeyVersion = a.Encryption.KeyVersion,
+                Binding = a.Encryption.Binding
+            }
+        }).ToList();
         var record = new ParticipantRecord
         {
             ParticipantId = request.ParticipantId,
@@ -217,13 +224,8 @@ public class ParticipantPublishingService : IParticipantPublishingService
             ParticipantName = current.ParticipantName,
             Status = ParticipantRecordStatus.Revoked,
             Version = newVersion,
-            Addresses = current.Addresses.Select(a => new ParticipantAddress
-            {
-                WalletAddress = a.WalletAddress,
-                PublicKey = a.PublicKey,
-                Algorithm = a.Algorithm,
-                Primary = a.Primary
-            }).ToList()
+            Addresses = addresses,
+            SchemaVersion = addresses.Any(a => a.Encryption is not null) ? 2 : null
         };
 
         // 3. Submit, chaining from the latest Control TX (see GetLatestControlTxIdAsync)
@@ -231,6 +233,88 @@ public class ParticipantPublishingService : IParticipantPublishingService
             record, request.RegisterId, request.SignerWalletAddress,
             prevTxId: await GetLatestControlTxIdAsync(request.RegisterId, cancellationToken),
             cancellationToken);
+    }
+
+    /// <summary>
+    /// Builds the v2 address entries: each wallet's bound envelope-encryption key, read from the Wallet
+    /// Service (SEC-016 design §3.2).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The binding statement was signed by the wallet when its key was derived from the phrase; this
+    /// service only reads it (<c>GET /api/v1/wallets/{address}/encryption-key</c>). It never asks the
+    /// Wallet Service to sign a binding, so publishing cannot bind somebody else's KEM key to a wallet.
+    /// </para>
+    /// <para>
+    /// The statement is verified here against the address's published <c>publicKey</c> before anything
+    /// is submitted, so a request whose key is not the wallet's signing key fails now with a clear
+    /// message rather than later as a validator refusal (<c>VAL_PARTICIPANT_003/004</c>). A wallet that
+    /// is not on this node, or holds no envelope key, is published without one.
+    /// </para>
+    /// </remarks>
+    private async Task<List<ParticipantAddress>> BuildAddressesAsync(
+        IReadOnlyList<ParticipantAddressRequest> addresses, CancellationToken cancellationToken)
+    {
+        var built = new List<ParticipantAddress>(addresses.Count);
+        foreach (var address in addresses)
+        {
+            ParticipantEncryptionKey? encryption = null;
+            var key = await _walletClient.GetEncryptionKeyAsync(address.WalletAddress, cancellationToken);
+            if (key is not null)
+            {
+                var result = await Sorcha.Cryptography.Utilities.EncryptionKeyBinding.VerifyAsync(
+                    BindingVerifier,
+                    address.WalletAddress,
+                    address.Algorithm,
+                    DecodeBase64OrNull(address.PublicKey),
+                    key.Algorithm,
+                    key.KeyVersion,
+                    DecodeBase64OrNull(key.PublicKey),
+                    DecodeBase64OrNull(key.Binding),
+                    cancellationToken);
+
+                if (result != Sorcha.Cryptography.Utilities.EncryptionKeyBindingResult.Valid)
+                {
+                    throw new InvalidOperationException(
+                        $"Wallet '{address.WalletAddress}' has an encryption key, but it does not bind to the address "
+                        + $"as published ({result}). Publish the wallet's own signing public key and algorithm.");
+                }
+
+                encryption = new ParticipantEncryptionKey
+                {
+                    Algorithm = key.Algorithm,
+                    PublicKey = key.PublicKey,
+                    KeyVersion = key.KeyVersion,
+                    Binding = key.Binding
+                };
+            }
+            else
+            {
+                _logger.LogInformation(
+                    "Wallet {WalletAddress} has no envelope-encryption key on this node; publishing its address without one",
+                    address.WalletAddress);
+            }
+
+            built.Add(new ParticipantAddress
+            {
+                WalletAddress = address.WalletAddress,
+                PublicKey = address.PublicKey,
+                Algorithm = address.Algorithm,
+                Primary = address.Primary,
+                Encryption = encryption
+            });
+        }
+
+        return built;
+    }
+
+    private static readonly Sorcha.Cryptography.Core.CryptoModule BindingVerifier = new();
+
+    private static byte[]? DecodeBase64OrNull(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return null;
+        try { return Convert.FromBase64String(value); }
+        catch (FormatException) { return null; }
     }
 
     /// <summary>
