@@ -132,9 +132,19 @@ public sealed class OrgIssuerCertKeyService : IOrgIssuerCertKeyService
             // Otherwise the ES256 co-key stored under sorcha:haip-issuer-signing at create / restore
             // (SEC-016 D5 = A). It is never derived from the primary key: for ML-DSA-65 that key is
             // not a valid BIP32 seed (research F2). A wallet that holds none is not eligible.
-            var coKey = await _purposeKeys.GetAsync(walletAddress, SorchaDerivationPaths.HaipIssuerSigning, ct);
-            var derivedPrivate = coKey.PrivateKey;
-            var derivedPublic = coKey.PublicKey;
+            byte[] derivedPrivate;
+            byte[] derivedPublic;
+            if (needPrivate)
+            {
+                var coKey = await _purposeKeys.GetAsync(walletAddress, SorchaDerivationPaths.HaipIssuerSigning, ct);
+                (derivedPrivate, derivedPublic) = (coKey.PrivateKey, coKey.PublicKey);
+            }
+            else
+            {
+                // Resolve needs only the public point: nothing is decrypted.
+                var coKey = await _purposeKeys.GetPublicKeyAsync(walletAddress, SorchaDerivationPaths.HaipIssuerSigning, ct);
+                (derivedPrivate, derivedPublic) = ([], coKey.PublicKey);
+            }
 
             if (derivedPublic.Length != 64)
             {

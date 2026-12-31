@@ -151,14 +151,7 @@ public sealed class PurposeKeyCustodian : IPurposeKeyCustodian
         ArgumentException.ThrowIfNullOrWhiteSpace(walletAddress);
         ArgumentException.ThrowIfNullOrWhiteSpace(contextOrPath);
 
-        // A sorcha:* context resolves to its path (an unknown context throws ArgumentException, as
-        // it always has); a raw BIP44 path is looked up as written, normalised by NBitcoin.
-        var path = CanonicalPath(SorchaDerivationPaths.IsSystemPath(contextOrPath)
-            ? SorchaDerivationPaths.ResolvePath(contextOrPath)
-            : contextOrPath);
-
-        var row = await _repository.GetDerivedKeyAsync(walletAddress, path, cancellationToken)
-            ?? throw new DerivedKeyNotFoundException(walletAddress, contextOrPath);
+        var row = await FindAsync(walletAddress, contextOrPath, cancellationToken);
 
         var privateKey = await _keyManagement.DecryptPrivateKeyAsync(row.EncryptedPrivateKey, row.EncryptionKeyId);
         return new PurposeKeyMaterial(
@@ -169,11 +162,37 @@ public sealed class PurposeKeyCustodian : IPurposeKeyCustodian
             row.DerivationPath);
     }
 
+    /// <inheritdoc />
+    public async Task<PurposeKeyPublic> GetPublicKeyAsync(
+        string walletAddress,
+        string contextOrPath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(walletAddress);
+        ArgumentException.ThrowIfNullOrWhiteSpace(contextOrPath);
+
+        var row = await FindAsync(walletAddress, contextOrPath, cancellationToken);
+        return new PurposeKeyPublic(
+            Convert.FromBase64String(row.PublicKey), row.Algorithm, row.DerivationContext, row.DerivationPath);
+    }
+
+    private async Task<WalletDerivedKey> FindAsync(string walletAddress, string contextOrPath, CancellationToken cancellationToken)
+    {
+        // A sorcha:* context resolves to its path (an unknown context throws ArgumentException, as
+        // it always has); a raw BIP44 path is looked up as written, normalised by NBitcoin.
+        var path = CanonicalPath(SorchaDerivationPaths.IsSystemPath(contextOrPath)
+            ? SorchaDerivationPaths.ResolvePath(contextOrPath)
+            : contextOrPath);
+
+        return await _repository.GetDerivedKeyAsync(walletAddress, path, cancellationToken)
+            ?? throw new DerivedKeyNotFoundException(walletAddress, contextOrPath);
+    }
+
     /// <summary>
     /// One spelling per path, so a raw path finds the row a context stored (<c>m/44'/0'/0'/0/102</c>
     /// and <c>m/44h/0h/0h/0/102</c> are the same key). NBitcoin parses; the <c>m/</c> prefix is fixed.
     /// </summary>
-    internal static string CanonicalPath(string path)
+    public static string CanonicalPath(string path)
     {
         var parsed = new DerivationPath(path).Path;
         return parsed.StartsWith("m/", StringComparison.Ordinal) ? parsed : "m/" + parsed;

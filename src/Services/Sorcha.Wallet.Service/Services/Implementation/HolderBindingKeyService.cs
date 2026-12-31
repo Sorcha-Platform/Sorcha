@@ -41,10 +41,14 @@ public class HolderBindingKeyService : IHolderBindingKeyService
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(walletAddress);
 
-        var (_, publicKey, algorithm) = await DeriveBindingKeyAsync(walletAddress, ct);
+        // Public half only: nothing is decrypted to build a JWK.
+        var wallet = await _repository.GetByAddressAsync(walletAddress, false, false, false, ct)
+            ?? throw new KeyNotFoundException($"Wallet {walletAddress} not found");
+        var key = await _purposeKeys.GetPublicKeyAsync(wallet.Address, SorchaDerivationPaths.CredentialHolderBinding, ct);
+        var (publicKey, algorithm) = (key.PublicKey, key.Algorithm);
 
         _logger.LogInformation(
-            "Derived holder binding public key for wallet {Address} (algorithm: {Algorithm})",
+            "Read holder binding public key for wallet {Address} (algorithm: {Algorithm})",
             walletAddress, algorithm);
 
         return BuildJwk(publicKey, algorithm);
@@ -61,7 +65,15 @@ public class HolderBindingKeyService : IHolderBindingKeyService
 
         var (privateKey, _, algorithm) = await DeriveBindingKeyAsync(walletAddress, ct);
 
-        var signature = SignWithKey(signingInput, privateKey, algorithm);
+        byte[] signature;
+        try
+        {
+            signature = SignWithKey(signingInput, privateKey, algorithm);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(privateKey);
+        }
 
         _logger.LogInformation(
             "Signed KB-JWT for wallet {Address} using holder binding key",

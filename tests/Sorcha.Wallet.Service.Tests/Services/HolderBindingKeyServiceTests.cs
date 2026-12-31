@@ -34,11 +34,18 @@ public class HolderBindingKeyServiceTests
             Mock.Of<ILogger<HolderBindingKeyService>>());
     }
 
-    private void SetupStoredKey(byte[] privateKey, byte[] publicKey, string algorithm = "ES256") =>
+    private void SetupStoredKey(byte[] privateKey, byte[] publicKey, string algorithm = "ES256")
+    {
+        // A fresh private-key copy per call: the service zeroes what it is given.
         _purposeKeysMock
             .Setup(p => p.GetAsync("ws1qtest123", SorchaDerivationPaths.CredentialHolderBinding, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => new PurposeKeyMaterial(privateKey, publicKey, algorithm,
+            .ReturnsAsync(() => new PurposeKeyMaterial((byte[])privateKey.Clone(), publicKey, algorithm,
                 SorchaDerivationPaths.CredentialHolderBinding, SorchaDerivationPaths.CredentialHolderBindingPath));
+        _purposeKeysMock
+            .Setup(p => p.GetPublicKeyAsync("ws1qtest123", SorchaDerivationPaths.CredentialHolderBinding, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new PurposeKeyPublic(publicKey, algorithm,
+                SorchaDerivationPaths.CredentialHolderBinding, SorchaDerivationPaths.CredentialHolderBindingPath));
+    }
 
     private static WalletEntity CreateTestWallet(string algorithm = "ES256") => new()
     {
@@ -88,7 +95,8 @@ public class HolderBindingKeyServiceTests
 
         // Assert — the stored key read is the holder-binding one (slot 105), and nothing else
         SorchaDerivationPaths.ResolvePath(SorchaDerivationPaths.CredentialHolderBinding).Should().EndWith("/105");
-        _purposeKeysMock.Verify(p => p.GetAsync("ws1qtest123", SorchaDerivationPaths.CredentialHolderBinding, It.IsAny<CancellationToken>()), Times.Once);
+        _purposeKeysMock.Verify(p => p.GetPublicKeyAsync("ws1qtest123", SorchaDerivationPaths.CredentialHolderBinding, It.IsAny<CancellationToken>()), Times.Once,
+            "a public-key read must not decrypt the private key");
         _purposeKeysMock.VerifyNoOtherCalls();
     }
 

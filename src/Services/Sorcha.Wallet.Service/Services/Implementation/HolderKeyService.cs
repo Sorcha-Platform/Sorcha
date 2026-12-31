@@ -62,8 +62,12 @@ public sealed class HolderKeyService : IHolderKeyService
             return JsonSerializer.Deserialize<JsonElement>(cached);
         }
 
-        var (_, publicKey, algorithm) = await DeriveHolderKeyAsync(walletAddress, ct);
-        var jwk = BuildJwk(publicKey, algorithm);
+        // Public half only: nothing is decrypted to build a JWK.
+        var wallet = await _repository.GetByAddressAsync(walletAddress, false, false, false, ct)
+            ?? throw new KeyNotFoundException($"Wallet {walletAddress} not found");
+        var key = await _purposeKeys.GetPublicKeyAsync(wallet.Address, SorchaDerivationPaths.CitizenHolder, ct);
+        var algorithm = key.Algorithm;
+        var jwk = BuildJwk(key.PublicKey, algorithm);
 
         await _cache.SetStringAsync(
             cacheKey,

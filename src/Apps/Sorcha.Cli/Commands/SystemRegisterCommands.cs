@@ -127,16 +127,15 @@ public class SystemRegisterCreateCommand : Command
         // derive again); the CLI had to replicate that quirk verbatim to
         // keep the genesis roster matching the runtime. With the runtime
         // fixed, the CLI uses the standard BIP32 chain too.
-        var masterExtKey = mnemonic.DeriveExtKey();
-
+        // The chain lives in GenesisCeremonyKeyDerivation so the Wallet Service's stored purpose
+        // keys (SEC-016 D5 = A) can be pinned against this exact code.
+        //
         // Derive sorcha:docket-signing (m/44'/0'/0'/0/102) directly off the
         // master ExtKey. The resulting public key goes into the genesis
         // validator roster and the validator-service signs dockets with
         // the same key derived through the same chain at runtime.
-        var derivedPrivateKeyBytes = masterExtKey.Derive(new KeyPath(SorchaDerivationPaths.DocketSigningPath)).PrivateKey.ToBytes();
-
-        // Generate ED25519 keypair from derived 32-byte seed
-        var keyResult = await crypto.GenerateKeySetAsync(network, seed: derivedPrivateKeyBytes, cancellationToken: ct);
+        var keyResult = await GenesisCeremonyKeyDerivation.DeriveAsync(
+            mnemonic, SorchaDerivationPaths.DocketSigningPath, network, crypto, ct);
         if (!keyResult.IsSuccess)
         {
             ConsoleHelper.WriteError($"Key generation failed: {keyResult.ErrorMessage}");
@@ -149,8 +148,8 @@ public class SystemRegisterCreateCommand : Command
 
         // Also derive the register-control key (m/44'/0'/0'/0/101) for signing the genesis transaction.
         // Same direct-master chain as docket-signing — derive off the master ExtKey directly.
-        var controlPrivateKeyBytes = masterExtKey.Derive(new KeyPath(SorchaDerivationPaths.RegisterControlPath)).PrivateKey.ToBytes();
-        var controlKeyResult = await crypto.GenerateKeySetAsync(network, seed: controlPrivateKeyBytes, cancellationToken: ct);
+        var controlKeyResult = await GenesisCeremonyKeyDerivation.DeriveAsync(
+            mnemonic, SorchaDerivationPaths.RegisterControlPath, network, crypto, ct);
         if (!controlKeyResult.IsSuccess)
         {
             ConsoleHelper.WriteError($"Control key derivation failed: {controlKeyResult.ErrorMessage}");
@@ -168,8 +167,8 @@ public class SystemRegisterCreateCommand : Command
         //
         // Same direct-master chain as the other two, so the node recovers the identical key from
         // this mnemonic at runtime and matches its own roster entry.
-        var publishPrivateKeyBytes = masterExtKey.Derive(new KeyPath(SorchaDerivationPaths.BlueprintPublishPath)).PrivateKey.ToBytes();
-        var publishKeyResult = await crypto.GenerateKeySetAsync(network, seed: publishPrivateKeyBytes, cancellationToken: ct);
+        var publishKeyResult = await GenesisCeremonyKeyDerivation.DeriveAsync(
+            mnemonic, SorchaDerivationPaths.BlueprintPublishPath, network, crypto, ct);
         if (!publishKeyResult.IsSuccess)
         {
             ConsoleHelper.WriteError($"Blueprint-publish key derivation failed: {publishKeyResult.ErrorMessage}");

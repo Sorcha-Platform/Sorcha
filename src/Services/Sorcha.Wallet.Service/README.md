@@ -379,6 +379,13 @@ it (tests, hosts other than this service) stores slots 100-103 only.
   and `HolderKeyService` read the public key as SPKI and the private key as DER, but the crypto module's
   P-256 key is a raw point, so their JWK step throws. Ed25519 wallets work; P-256 wallets, and PQC wallets
   (whose 105 / 108 keys are ES256), do not. Tracked as #1815; pinned by skipped rows in `PurposeKeyConsumerSeamTests`.
+- **Rotation gap.** Each row carries its own `EncryptionKeyId` (the wallet's, at creation). Nothing
+  re-encrypts them: `RotateEncryptionKeyAsync` has no caller, and any future rotation or recovery
+  re-key must cover `WalletDerivedKeys` as well as `Wallets.EncryptedPrivateKey`.
+- **KMS-resident wallets refuse a derivation path** (409, as for a missing key) unless it names the
+  primary path `m/44'/0'/0'/0/0`; they used to sign a purpose request silently with the primary key.
+- **Hybrid mode at a purpose context** is refused (400) unless the companion's stored key is a PQC
+  signature algorithm and the classical wallet's is not; labels come from the keys that signed.
 - **Schema.** Folded into `InitialCreate` (CLAUDE.md #19): an existing database must be recreated.
   `WalletDerivedKeyPostgresTests` (Wallet.Service.IntegrationTests, Testcontainers, needs Docker) runs
   the real `EfCoreWalletRepository` on a `MigrateAsync`-applied schema: single write, restore,

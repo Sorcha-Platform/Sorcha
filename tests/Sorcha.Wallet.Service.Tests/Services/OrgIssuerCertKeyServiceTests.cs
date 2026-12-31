@@ -86,6 +86,10 @@ public class OrgIssuerCertKeyServiceTests
             .Setup(p => p.GetAsync("ws1qorg", SorchaDerivationPaths.HaipIssuerSigning, It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new PurposeKeyMaterial((byte[])d.Clone(), (byte[])point.Clone(), "ES256",
                 SorchaDerivationPaths.HaipIssuerSigning, SorchaDerivationPaths.HaipIssuerSigningPath));
+        _purposeKeys
+            .Setup(p => p.GetPublicKeyAsync("ws1qorg", SorchaDerivationPaths.HaipIssuerSigning, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new PurposeKeyPublic((byte[])point.Clone(), "ES256",
+                SorchaDerivationPaths.HaipIssuerSigning, SorchaDerivationPaths.HaipIssuerSigningPath));
 
         var resolution = await _service.ResolveAsync("ws1qorg");
         resolution.Eligible.Should().BeTrue();
@@ -105,7 +109,7 @@ public class OrgIssuerCertKeyServiceTests
         _repo.Setup(r => r.GetByAddressAsync("ws1qorg", false, false, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Wallet("ML-DSA-65"));
         _purposeKeys
-            .Setup(p => p.GetAsync("ws1qorg", SorchaDerivationPaths.HaipIssuerSigning, It.IsAny<CancellationToken>()))
+            .Setup(p => p.GetPublicKeyAsync("ws1qorg", SorchaDerivationPaths.HaipIssuerSigning, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new Sorcha.Wallet.Core.Exceptions.DerivedKeyNotFoundException("ws1qorg", SorchaDerivationPaths.HaipIssuerSigning));
 
         var resolution = await _service.ResolveAsync("ws1qorg");

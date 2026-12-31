@@ -39,11 +39,18 @@ public sealed class HolderKeyServiceTests
             Mock.Of<ILogger<HolderKeyService>>());
     }
 
-    private void SetupStoredKey(byte[] privateKey, byte[] publicKey, string algorithm) =>
+    private void SetupStoredKey(byte[] privateKey, byte[] publicKey, string algorithm)
+    {
+        // A fresh private-key copy per call: the service zeroes what it is given.
         _purposeKeysMock
             .Setup(p => p.GetAsync("ws1qcitizen1", SorchaDerivationPaths.CitizenHolder, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => new PurposeKeyMaterial(privateKey, publicKey, algorithm,
+            .ReturnsAsync(() => new PurposeKeyMaterial((byte[])privateKey.Clone(), publicKey, algorithm,
                 SorchaDerivationPaths.CitizenHolder, SorchaDerivationPaths.CitizenHolderPath));
+        _purposeKeysMock
+            .Setup(p => p.GetPublicKeyAsync("ws1qcitizen1", SorchaDerivationPaths.CitizenHolder, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new PurposeKeyPublic(publicKey, algorithm,
+                SorchaDerivationPaths.CitizenHolder, SorchaDerivationPaths.CitizenHolderPath));
+    }
 
     private static WalletEntity CreateTestWallet(string algorithm = "ES256") => new()
     {
@@ -70,7 +77,8 @@ public sealed class HolderKeyServiceTests
         await _service.GetHolderPublicJwkAsync("ws1qcitizen1");
 
         SorchaDerivationPaths.ResolvePath(SorchaDerivationPaths.CitizenHolder).Should().EndWith("/108");
-        _purposeKeysMock.Verify(p => p.GetAsync("ws1qcitizen1", SorchaDerivationPaths.CitizenHolder, It.IsAny<CancellationToken>()), Times.Once);
+        _purposeKeysMock.Verify(p => p.GetPublicKeyAsync("ws1qcitizen1", SorchaDerivationPaths.CitizenHolder, It.IsAny<CancellationToken>()), Times.Once,
+            "a public-key read must not decrypt the private key");
         _purposeKeysMock.VerifyNoOtherCalls();
     }
 

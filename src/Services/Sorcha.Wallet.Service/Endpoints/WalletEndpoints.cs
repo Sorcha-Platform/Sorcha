@@ -1144,6 +1144,31 @@ public static class WalletEndpoints
                     });
                 }
 
+                // SEC-016: a purpose key may not have the wallet's algorithm. At a co-key context (106 is
+                // always ES256; 105/108/109 are ES256 on a PQC companion) BOTH halves would sign with
+                // classical keys, and labelling them with the wallets' algorithms would present a
+                // classical signature as the post-quantum half. Check what would actually sign BEFORE
+                // signing: the PQC half must be a PQC signature algorithm and the classical half must not.
+                var classicalSigner = await walletManager.ResolveSigningAlgorithmAsync(
+                    address, request.DerivationPath, cancellationToken);
+                var pqcSigner = await walletManager.ResolveSigningAlgorithmAsync(
+                    request.PqcWalletAddress, request.DerivationPath, cancellationToken);
+                if (!WalletManager.IsHybridCompanionAlgorithm(pqcSigner)
+                    || WalletManager.IsHybridCompanionAlgorithm(classicalSigner))
+                {
+                    logger.LogWarning(
+                        "Hybrid signing refused for {Wallet} at {Path}: halves would sign with {Classical} + {Pqc}",
+                        address, request.DerivationPath ?? "(primary)", classicalSigner, pqcSigner);
+                    return Results.BadRequest(new ProblemDetails
+                    {
+                        Title = "Hybrid Signing Not Available Here",
+                        Detail = $"At derivation path '{request.DerivationPath ?? "(primary)"}' the halves would sign with "
+                            + $"{classicalSigner} and {pqcSigner}. A hybrid signature needs one classical and one "
+                            + "post-quantum signing key; sign this context without hybridMode.",
+                        Status = StatusCodes.Status400BadRequest
+                    });
+                }
+
                 // Sign concurrently with both wallets
                 var classicalTask = walletManager.SignTransactionWithAlgorithmAsync(
                     address, transactionData, request.DerivationPath, request.IsPreHashed, cancellationToken);
@@ -1157,9 +1182,10 @@ public static class WalletEndpoints
                 var hybrid = new HybridSignature
                 {
                     Classical = Convert.ToBase64String(classical.Signature),
-                    ClassicalAlgorithm = classicalWallet.Algorithm,
+                    // Labels come from the keys that actually signed, never the wallets.
+                    ClassicalAlgorithm = classical.Algorithm,
                     Pqc = Convert.ToBase64String(pqc.Signature),
-                    PqcAlgorithm = pqcWallet.Algorithm,
+                    PqcAlgorithm = pqc.Algorithm,
                     WitnessPublicKey = Convert.ToBase64String(pqc.PublicKey)
                 };
 

@@ -45,6 +45,19 @@ public sealed record PurposeKeyMaterial(
     string DerivationPath);
 
 /// <summary>
+/// The public half of a stored purpose key. Reading it decrypts nothing.
+/// </summary>
+/// <param name="PublicKey">The public key bytes.</param>
+/// <param name="Algorithm">The key's algorithm, as stored.</param>
+/// <param name="DerivationContext">The context the key was stored under.</param>
+/// <param name="DerivationPath">The BIP44 path the context resolves to.</param>
+public sealed record PurposeKeyPublic(
+    byte[] PublicKey,
+    string Algorithm,
+    string DerivationContext,
+    string DerivationPath);
+
+/// <summary>
 /// Derives a wallet's purpose keys from its BIP39 seed while the recovery phrase is in hand, and
 /// serves them afterwards from storage (SEC-016 decision D5 = A). It never keeps the seed and never
 /// derives a purpose key from the wallet's primary key.
@@ -71,6 +84,18 @@ public interface IPurposeKeyCustodian
     /// The wallet holds no key for it. Never answered with another key.
     /// </exception>
     Task<PurposeKeyMaterial> GetAsync(
+        string walletAddress,
+        string contextOrPath,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Reads the public half and algorithm of the stored key for a context or raw BIP44 path,
+    /// without decrypting the private key. Use it for every read that does not sign.
+    /// </summary>
+    /// <exception cref="Sorcha.Wallet.Core.Exceptions.DerivedKeyNotFoundException">
+    /// The wallet holds no key for it.
+    /// </exception>
+    Task<PurposeKeyPublic> GetPublicKeyAsync(
         string walletAddress,
         string contextOrPath,
         CancellationToken cancellationToken = default);

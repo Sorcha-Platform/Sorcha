@@ -43,7 +43,12 @@ public class WalletDerivedKey
     /// <summary>Private key encrypted as <see cref="Wallet.EncryptedPrivateKey"/> is (AES-256-GCM envelope).</summary>
     public required string EncryptedPrivateKey { get; set; }
 
-    /// <summary>The encryption key the private key is encrypted under (the wallet's, so one rotation covers both).</summary>
+    /// <summary>
+    /// The encryption key the private key is encrypted under. Set to the wallet's
+    /// <see cref="Wallet.EncryptionKeyId"/> at creation, but it is this row's own value: re-keying the
+    /// wallet does NOT re-key its derived keys. Nothing rotates them today; any rotation or recovery
+    /// re-key must cover this table too.
+    /// </summary>
     public required string EncryptionKeyId { get; set; }
 
     /// <summary>When the key was derived and stored.</summary>

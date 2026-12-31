@@ -248,11 +248,20 @@ public class WalletGrpcService : Protos.WalletService.WalletServiceBase
                 : Array.Empty<byte>();
         }
 
-        var signResult = await _cryptoModule.SignAsync(
-            request.DataHash.ToByteArray(),
-            (byte)network,
-            privateKey,
-            context.CancellationToken);
+        Sorcha.Cryptography.Models.CryptoResult<byte[]> signResult;
+        try
+        {
+            signResult = await _cryptoModule.SignAsync(
+                request.DataHash.ToByteArray(),
+                (byte)network,
+                privateKey,
+                context.CancellationToken);
+        }
+        finally
+        {
+            // Both paths decrypted a private key (the primary or a stored purpose key); zero it.
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(privateKey);
+        }
 
         if (!signResult.IsSuccess)
             throw new RpcException(new Status(StatusCode.Internal,

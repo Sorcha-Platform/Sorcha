@@ -929,6 +929,11 @@ public class WalletManager : IWalletService
                     throw new InvalidOperationException(
                         $"Wallet {walletAddress} is KMS-resident but has no KmsKeyId.");
 
+                // A KMS-resident wallet holds one key, its primary, and no purpose keys. Signing a
+                // sorcha:docket-signing (or any purpose) request with the primary key would hand the
+                // caller a valid signature from the WRONG key, silently. Refuse like a missing key.
+                RefuseDerivationPathOnKmsWallet(walletAddress, derivationPath);
+
                 _logger.LogInformation(
                     "Signing transaction for KMS-resident wallet {Address} (KmsKeyId={KmsKeyId})",
                     walletAddress, wallet.KmsKeyId);
@@ -1001,6 +1006,49 @@ public class WalletManager : IWalletService
             _logger.LogError(ex, "Failed to sign transaction for wallet {Address}", walletAddress);
             throw;
         }
+    }
+
+    /// <summary>The primary key's path. A request naming it asks for the primary key, not a purpose key.</summary>
+    private static readonly string PrimaryKeyPath = PurposeKeyCustodian.CanonicalPath(DerivationPath.CreateBip44(0, 0, 0, 0).Path);
+
+    private static void RefuseDerivationPathOnKmsWallet(string walletAddress, string? derivationPath)
+    {
+        if (string.IsNullOrWhiteSpace(derivationPath))
+            return;
+
+        var requested = SorchaDerivationPaths.IsSystemPath(derivationPath)
+            ? SorchaDerivationPaths.ResolvePath(derivationPath)
+            : derivationPath;
+        if (PurposeKeyCustodian.CanonicalPath(requested) != PrimaryKeyPath)
+            throw new DerivedKeyNotFoundException(walletAddress, derivationPath);
+    }
+
+    /// <summary>
+    /// The canonical name of the algorithm <see cref="SignTransactionWithAlgorithmAsync"/> would sign
+    /// with for this wallet and derivation path, without signing or decrypting anything: the wallet's
+    /// algorithm for the primary key, the stored key's for a purpose key.
+    /// </summary>
+    /// <exception cref="DerivedKeyNotFoundException">The wallet holds no key for the path.</exception>
+    public async Task<string> ResolveSigningAlgorithmAsync(
+        string walletAddress,
+        string? derivationPath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(walletAddress);
+        var wallet = await _repository.GetByAddressAsync(walletAddress, false, false, false, cancellationToken)
+            ?? throw new InvalidOperationException($"Wallet {walletAddress} not found");
+
+        if (string.IsNullOrWhiteSpace(derivationPath))
+            return Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(wallet.Algorithm).CanonicalName;
+
+        if (wallet.SigningMode == SigningMode.KmsResident)
+        {
+            RefuseDerivationPathOnKmsWallet(walletAddress, derivationPath);
+            return Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(wallet.Algorithm).CanonicalName;
+        }
+
+        var key = await _purposeKeys.GetPublicKeyAsync(walletAddress, derivationPath, cancellationToken);
+        return Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(key.Algorithm).CanonicalName;
     }
 
     /// <summary>

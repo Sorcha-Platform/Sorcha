@@ -17,8 +17,6 @@ using Sorcha.Wallet.Core.Services.Implementation;
 using Sorcha.Wallet.Core.Services.Interfaces;
 using Sorcha.Wallet.Service.Services.Implementation;
 using Xunit;
-using NBitcoinKeyPath = NBitcoin.KeyPath;
-using NBitcoinMnemonic = NBitcoin.Mnemonic;
 
 namespace Sorcha.Wallet.Service.Tests.Services;
 
@@ -181,28 +179,9 @@ public class PurposeKeyCustodyTests
                 $"{algorithm}: create and restore must store the same key for every context (F3)");
     }
 
-    [Fact]
-    public async Task StoredLedgerKeys_MatchTheGenesisCeremonyChain()
-    {
-        // Create-equals-restore would also pass if BOTH derived from the wrong input. This anchors the
-        // input: the CLI genesis ceremony derives mnemonic.DeriveExtKey().Derive(path) (the 64-byte BIP39
-        // seed, one HMAC) and writes that public key into the roster. A validator imported from its
-        // ceremony phrase must sign with exactly that key, or dockets never seal.
-        var repository = new InMemoryWalletRepository();
-        var (wallet, mnemonic) = await RealWalletManager(repository, new WalletServicePurposeKeyPlan())
-            .CreateWalletAsync("validator", "ED25519", "validator:v1", "system", wordCount: 24);
-        var stored = (await repository.GetDerivedKeysAsync(wallet.Address)).ToDictionary(k => k.DerivationPath);
-
-        var ceremonyMaster = new NBitcoinMnemonic(mnemonic.Phrase).DeriveExtKey();
-        foreach (var path in new[] { "m/44'/0'/0'/0/101", "m/44'/0'/0'/0/102", "m/44'/0'/0'/0/103" })
-        {
-            var scalar = ceremonyMaster.Derive(new NBitcoinKeyPath(path)).PrivateKey.ToBytes();
-            var ceremonyKey = (await new CryptoModule().GenerateKeySetAsync(WalletNetworks.ED25519, seed: scalar)).Value!;
-
-            stored[path].PublicKey.Should().Be(Convert.ToBase64String(ceremonyKey.PublicKey.Key!),
-                $"{path}: the stored purpose key must be the genesis ceremony's key for the same phrase");
-        }
-    }
+    // The genesis-ceremony anchor (stored 101-103 == the CLI ceremony's keys) lives in
+    // Sorcha.Cli.ContractTests/GenesisCeremonyPurposeKeyContractTests, which can call the CLI's own
+    // derivation code instead of re-implementing it here.
 
     [Theory]
     [MemberData(nameof(WalletAlgorithmContexts))]

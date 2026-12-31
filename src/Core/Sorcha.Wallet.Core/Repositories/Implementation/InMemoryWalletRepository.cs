@@ -26,6 +26,11 @@ public class InMemoryWalletRepository : IWalletRepository
 
         cancellationToken.ThrowIfCancellationRequested();
 
+        // Validate the derived keys BEFORE inserting anything, so a refused write leaves no wallet
+        // behind (EfCoreWalletRepository writes both in one SaveChanges, all or nothing).
+        var derivedKeys = wallet.DerivedKeys.Select(CloneDerivedKey).ToList();
+        RefuseDuplicateContexts(wallet.Address, derivedKeys, existing: []);
+
         if (!_wallets.TryAdd(wallet.Address, wallet))
         {
             throw new InvalidOperationException($"Wallet with address {wallet.Address} already exists");
@@ -43,11 +48,9 @@ public class InMemoryWalletRepository : IWalletRepository
         }
 
         // Saved with the wallet, as EfCoreWalletRepository saves the navigation in the same write.
-        if (wallet.DerivedKeys.Any())
+        if (derivedKeys.Count > 0)
         {
-            var keys = wallet.DerivedKeys.Select(CloneDerivedKey).ToList();
-            RefuseDuplicateContexts(wallet.Address, keys, existing: []);
-            _derivedKeys[wallet.Address] = keys;
+            _derivedKeys[wallet.Address] = derivedKeys;
         }
 
         return Task.CompletedTask;
