@@ -298,12 +298,12 @@ public enum SignatureAlgorithm
     /// <summary>
     /// SLH-DSA-128s (FIPS 205) — hash-based post-quantum signature
     /// </summary>
-    SLH_DSA_128s
+    SLH_DSA_128s,
 
-    // SLH-DSA-192s is deliberately NOT a member yet (SEC-016 PR 1b). The member set is mirrored as
-    // an enum in the register-governance-v1 system blueprint's approval schema, so appending one
-    // changes that blueprint's canonical bytes and needs an operator publish (Feature 197). When it
-    // is added, APPEND it: the ordinal is persisted.
+    /// <summary>
+    /// SLH-DSA-192s (FIPS 205) — hash-based post-quantum signature, NIST category 3
+    /// </summary>
+    SLH_DSA_192s
 }
 
 /// <summary>

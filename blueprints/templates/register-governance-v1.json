@@ -314,7 +314,8 @@
                       "NISTP256",
                       "RSA4096",
                       "ML_DSA_65",
-                      "SLH_DSA_128s"
+                      "SLH_DSA_128s",
+                      "SLH_DSA_192s"
                     ],
                     "title": "Algorithm of publicKey",
                     "description": "Carried because, unlike an organisation, an individual has no roster entry recording it."
@@ -326,7 +327,8 @@
                       "NISTP256",
                       "RSA4096",
                       "ML_DSA_65",
-                      "SLH_DSA_128s"
+                      "SLH_DSA_128s",
+                      "SLH_DSA_192s"
                     ],
                     "title": "Algorithm of delegationPublicKey"
                   },

@@ -53,9 +53,9 @@ public class AlgorithmListCharacterisationTests
         ("SLH-DSA-128s",     true,  true,  true,  true,  true),
         ("SLHDSA128S",       true,  false, false, true,  true),
         ("SLH_DSA_128s",     false, true,  true,  true,  true),
-        ("SLH-DSA-192s",     true,  false, false, true,  true),
+        ("SLH-DSA-192s",     true,  false, true,  true,  true),
         ("SLHDSA192S",       true,  false, false, true,  true),
-        ("SLH_DSA_192s",     false, false, false, true,  true),
+        ("SLH_DSA_192s",     false, false, true,  true,  true),
         ("ML-KEM-768",       true,  false, false, true,  false),
         ("MLKEM768",         true,  false, false, true,  false),
         ("ML_KEM_768",       false, false, false, true,  false),
@@ -137,6 +137,7 @@ public class AlgorithmListCharacterisationTests
     [InlineData(SignatureAlgorithm.RSA4096, "RSA4096")]
     [InlineData(SignatureAlgorithm.ML_DSA_65, "ML_DSA_65")]
     [InlineData(SignatureAlgorithm.SLH_DSA_128s, "SLH_DSA_128s")]
+    [InlineData(SignatureAlgorithm.SLH_DSA_192s, "SLH_DSA_192s")]
     public void SignatureAlgorithmConverter_Write_EmitsTheEnumNameUnchanged(SignatureAlgorithm value, string expected)
     {
         // Canonical bytes of sealed payloads must not move: these are exactly the strings the
@@ -154,7 +155,8 @@ public class AlgorithmListCharacterisationTests
         ((int)SignatureAlgorithm.RSA4096).Should().Be(2);
         ((int)SignatureAlgorithm.ML_DSA_65).Should().Be(3);
         ((int)SignatureAlgorithm.SLH_DSA_128s).Should().Be(4);
-        Enum.GetValues<SignatureAlgorithm>().Should().HaveCount(5);
+        ((int)SignatureAlgorithm.SLH_DSA_192s).Should().Be(5);
+        Enum.GetValues<SignatureAlgorithm>().Should().HaveCount(6);
     }
 
     [Fact]
