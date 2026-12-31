@@ -116,8 +116,8 @@
             <p>
                 OpenID4VCI (issuance), OpenID4VP (presentation), SD-JWT VC, W3C Verifiable Credentials
                 2.0, and the <code class="mono">did:sorcha</code> DID method. HAIP requires classical
-                signatures at the wallet boundary, so a post-quantum wallet derives a classical co-key
-                for it.
+                signatures at the wallet boundary. Credentials are signed by the organisation's
+                issuance key, which is currently Ed25519 even for a post-quantum organisation.
             </p>
 
             <h2>Run it</h2>

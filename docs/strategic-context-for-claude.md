@@ -145,7 +145,9 @@ Sorcha's PQC support is relevant for long-lived records. It is **opt-in per wall
 
 Known honest gaps (do not overclaim):
 - HAIP 1.0 mandates classical signatures (ES256/EdDSA) at the wallet boundary — Sorcha
-  bridges this with a classical co-key derived alongside PQC primary keys
+  signs credentials with the organisation's VC-issuance key, which is currently Ed25519
+  (EdDSA) even for a post-quantum organisation; an ES256 co-key exists but is not yet used
+  for credential signing (SEC-016)
 - Wallets default to ED25519, dockets are signed with ED25519, and service tokens use
   HMAC-SHA256. A register's crypto policy is not yet enforced per transaction
 - Never claim CNSA 2.0 compliance: it requires ML-DSA-87 and ML-KEM-1024, and Sorcha
