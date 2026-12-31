@@ -1,0 +1,2 @@
+# NIST ACVP vectors are vendored byte-for-byte (see README.md). Never normalise line endings.
+*.json -text
