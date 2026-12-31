@@ -552,10 +552,10 @@ WITHOUT revealing: Which specific participant they are
 | SLH-DSA-256f | Level 5 (256-bit) | 49,856 bytes | 64 bytes | 128 bytes | ~20 sign/sec |
 
 - **Key Advantage:** Security based purely on hash function security — no lattice/number-theory assumptions. If lattice-based schemes (ML-DSA) are broken, SLH-DSA remains secure.
-- **CNSA 2.0:** SLH-DSA-192s or higher required for government/defence compliance.
+- **CNSA 2.0:** SLH-DSA is not part of the suite. Its signature algorithms are ML-DSA-87, plus LMS/XMSS for software and firmware.
 - **Status:** ✅ **NIST Standard** (FIPS 205)
 
-**Recommendation for Sorcha:** **HIGH PRIORITY** - Primary fallback signature scheme alongside ML-DSA-65. Use SLH-DSA-128s as default (compact signatures, adequate security). Support SLH-DSA-192s for CNSA 2.0 compliance. Register crypto policy should allow selection between "s" (small) and "f" (fast) variants.
+**Recommendation for Sorcha:** **HIGH PRIORITY** - Primary fallback signature scheme alongside ML-DSA-65. Use SLH-DSA-128s as default (compact signatures, adequate security). Support SLH-DSA-192s where a higher security level is needed. Register crypto policy should allow selection between "s" (small) and "f" (fast) variants.
 
 #### 4. **FALCON** (Signatures - Compact)
 - **Type:** Lattice-based (NTRU)
@@ -732,11 +732,11 @@ Algorithm selection for Sorcha registers should consider the deployment context.
 
 | Framework | Signature | Key Encapsulation | Hash | Symmetric | Notes |
 |-----------|-----------|-------------------|------|-----------|-------|
-| **CNSA 2.0** (NSA) | ML-DSA-65/87 or SLH-DSA-192s+ | ML-KEM-768/1024 | SHA-384+ | AES-256 | Required for US government/defence |
+| **CNSA 2.0** (NSA) | ML-DSA-87 (LMS/XMSS for firmware) | ML-KEM-1024 | SHA-384/512 | AES-256 | US National Security Systems. Not met by Sorcha today |
 | **NIST SP 800-208** | SLH-DSA (any level) | N/A | SHA-256+ | N/A | Stateless hash-based signatures guidance |
 | **ETSI QSC** (EU) | ML-DSA-65+ or SLH-DSA-128s+ | ML-KEM-768+ | SHA-256+ | AES-256 | European quantum-safe recommendations |
 | **BSI TR-02102** (Germany) | ML-DSA-65+ | ML-KEM-768+ | SHA-256+ | AES-256 | German federal IT security |
-| **Commercial (General)** | ML-DSA-65 (default) | ML-KEM-768 | SHA-256 | XChaCha20-Poly1305 | Sorcha default — balanced security/performance |
+| **Commercial (General)** | ML-DSA-65 | ML-KEM-768 | SHA-256 | XChaCha20-Poly1305 | Recommended post-quantum choice. Sorcha's shipped default is ED25519 |
 | **Maximum Security** | ML-DSA-87 + SLH-DSA-256s | ML-KEM-1024 | SHA-512 | AES-256-GCM | Dual-algorithm with highest security levels |
 | **Backward Compatible** | ED25519 + ML-DSA-65 (hybrid) | XChaCha20-Poly1305 | SHA-256 | XChaCha20-Poly1305 | Migration mode — classical + PQC concurrent |
 
