@@ -2,7 +2,7 @@
 
 **Feature Branch**: `198-pqc-default-crypto`
 **Created**: 2026-12-31
-**Status**: Approved. Decisions recorded 2026-12-31 (see "Decision outcomes"). Phase 1 in progress.
+**Status**: Approved. Decisions recorded 2026-12-31 (see "Decision outcomes"). Phase 1 done; Phases 2–5 in progress.
 **Input**: Move Sorcha's default cryptography off Ed25519, X25519 and P-256 onto NIST post-quantum
 algorithms (ML-DSA-65 signatures, ML-KEM-768 key wrapping), adding the features the defaults need,
 while keeping everything already on a ledger verifiable and readable. Carries out SEC-016; depends on
@@ -208,6 +208,24 @@ Recorded from the decision form. Every recommendation above was accepted except:
   set, policy names, ACVP vectors, and the UI's "advanced" group. Do not claim CNSA 2.0 compliance until
   every CNSA path uses them.
 - **D17: land the docs-correction patch now** as its own docs-only PR, with the HAIP co-key claim fixed.
+
+**Second decision (Stuart, 2026-12-31, after Phase 1):**
+
+- **SLH-DSA-192s becomes a `SignatureAlgorithm` member.** The `register-governance-v1` approval schema
+  is updated with it. That moves the blueprint's publication id, which is accepted: no operator publish
+  is needed, because the network is re-genesised.
+- **Phases 2–5 proceed without stopping between phases.** Ask again before the genesis ceremony
+  (key material on Stuart's machine) and before wiping n1 and tiny.
+- **One clean re-genesis of n1 and tiny, at the end.** Sorcha is the only installation. So:
+  - design §4.8's network-wide `MinValidatorVersion` gate is not built. The rule "deploy validators
+    first" still holds for the one deploy;
+  - design §6's "upgrade wallet" flow for pre-existing Ed25519 wallets is not built;
+  - legacy **verify** and **decrypt** stay, with tests: v1 wraps, `ws1` signatures,
+    `LegacyEnvelopeDecryptor`. The brief requires them, and they cost little.
+- **Rotation path (design §3.5), settled:** the encryption key stays at the fixed slot-110 path. The key
+  version is carried in the HKDF info: version 1 uses `"Sorcha PQC key generation v1|ML-KEM-768"`
+  (unchanged), and version *n* > 1 appends `"|kv<n>"`. The reflection test that every context resolves
+  under `m/44'/0'/0'/0/` is unchanged.
 
 **Note on D3 (Stuart):** "Is this not the role of the participant record, unless of course they are
 individual users?"

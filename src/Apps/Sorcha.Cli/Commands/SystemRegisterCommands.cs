@@ -402,6 +402,7 @@ public class SystemRegisterCreateCommand : Command
             "RSA4096" => SignatureAlgorithm.RSA4096,
             "ML_DSA_65" or "ML-DSA-65" => SignatureAlgorithm.ML_DSA_65,
             "SLH_DSA_128S" or "SLH-DSA-128S" => SignatureAlgorithm.SLH_DSA_128s,
+            "SLH_DSA_192S" or "SLH-DSA-192S" => SignatureAlgorithm.SLH_DSA_192s,
             _ => throw new ArgumentOutOfRangeException(nameof(algorithm), algorithm, "Unsupported signature algorithm")
         };
 

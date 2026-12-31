@@ -169,7 +169,7 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
 
 ### 3.5 Rotation and recovery
 
-- **Rotation (open design point).** The obvious path, key version *v* at `m/44'/0'/{v-1}'/0/110`,
+- **Rotation (settled 2026-12-31: fixed path, version in the HKDF info; see spec "Second decision").** The obvious path, key version *v* at `m/44'/0'/{v-1}'/0/110`,
   breaks the reflection test that every context resolves under `m/44'/0'/0'/0/`. The alternative is to
   put the version in the HKDF info string at a fixed path. To be settled in the Phase 2 plan. Either
   way: publish the new key with a participant-record update, and mark the old key `DecryptOnly`.

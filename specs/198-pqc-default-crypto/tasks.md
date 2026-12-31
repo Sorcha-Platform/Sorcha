@@ -55,6 +55,20 @@ Rules for every task:
 - The classical-defaults ratchet (T018) stands at 57 lines across 31 files. The remaining UI, CLI, MCP,
   demo and governance-model defaults are listed there.
 
-## Phases 2–5
+## Phase 2 — encryption first
 
-Tracked in `design.md` §8 (PRs 7–16). Each phase gets its own task block here when it starts.
+PRs 7, 8 and 9 run one after another: each amends Wallet `InitialCreate` (CLAUDE.md §19).
+
+| ID | PR | Task | Status |
+|---|---|---|---|
+| T020 | — | `SLH_DSA_192s` appended to `SignatureAlgorithm`; `register-governance-v1` approval schema updated; contract test and blueprint golden vector regenerated knowingly | 📋 |
+| T021 | 7 | Failing test first for F3 (original and restored wallets derive different purpose keys); retract if it passes. Then derive-at-creation `WalletDerivedKey` (D5 = A), fixing F2/F3; the stored seed is no longer written on restore | 📋 |
+| T022 | 8 | Encryption key (slot 110, `sorcha:envelope-encryption`), storage, participant-record v2 with key-binding statement, resolver, holder-keys | 📋 |
+| T023 | 9 | Wrap v2, decrypt dispatch on recorded algorithm, `LegacyEnvelopeDecryptor`, refusal policy | 📋 |
+| T024 | — | Local Docker: core suite + `EncryptionAtRest` with recreated databases (not n1) | 📋 |
+
+## Phases 3–5
+
+Tracked in `design.md` §8 (PRs 10–16). Each phase gets its own task block here when it starts.
+Before PR 12 flips the default, prove a real ML-DSA transaction's stored label survives the converter
+and verification end to end (underscore names fail `AlgorithmMapper` today).

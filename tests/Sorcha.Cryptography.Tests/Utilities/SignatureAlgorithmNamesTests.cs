@@ -25,6 +25,8 @@ public class SignatureAlgorithmNamesTests
     [InlineData("ML-DSA-65", SignatureAlgorithm.ML_DSA_65)]
     [InlineData("ML_DSA_65", SignatureAlgorithm.ML_DSA_65)]
     [InlineData("SLH-DSA-128s", SignatureAlgorithm.SLH_DSA_128s)]
+    [InlineData("SLH-DSA-192s", SignatureAlgorithm.SLH_DSA_192s)]
+    [InlineData("SLH_DSA_192s", SignatureAlgorithm.SLH_DSA_192s)]
     public void ToSignatureEnum_KnownSigningAlgorithm_MapsToTheSameAlgorithm(string name, SignatureAlgorithm expected)
     {
         SignatureAlgorithmNames.ToSignatureEnum<SignatureAlgorithm>(name).Should().Be(expected);
