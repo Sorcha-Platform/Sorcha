@@ -64,10 +64,24 @@ public sealed class PqcEncapsulationProvider : IDisposable
     /// </summary>
     /// <param name="derivedKey">The BIP32-derived key for the path; expanded per algorithm.</param>
     public CryptoResult<KeySet> GenerateMlKem768KeyPair(byte[] derivedKey)
+        => GenerateMlKem768KeyPair(derivedKey, keyVersion: 1);
+
+    /// <summary>
+    /// Deterministically generates the ML-KEM-768 key pair for key version <paramref name="keyVersion"/>
+    /// of an envelope-encryption key (SEC-016 rotation: a fixed path, the version in the HKDF info).
+    /// Version 1 is byte-identical to <see cref="GenerateMlKem768KeyPair(byte[])"/>.
+    /// </summary>
+    /// <param name="derivedKey">The BIP32-derived key for the path; expanded per algorithm and version.</param>
+    /// <param name="keyVersion">The key version, 1 or more.</param>
+    public CryptoResult<KeySet> GenerateMlKem768KeyPair(byte[] derivedKey, int keyVersion)
     {
+        byte[]? seed = null;
         try
         {
-            var seed = PqcSeedDerivation.Expand(derivedKey, "ML-KEM-768", PqcSeedDerivation.MlKemSeedLength);
+            if (keyVersion < 1)
+                return CryptoResult<KeySet>.Failure(CryptoStatus.InvalidParameter, "Key version must be 1 or more");
+
+            seed = PqcSeedDerivation.Expand(derivedKey, "ML-KEM-768", PqcSeedDerivation.MlKemSeedLength, keyVersion);
             var privateParams = MLKemPrivateKeyParameters.FromSeed(MLKemParameters.ml_kem_768, seed);
 
             return CryptoResult<KeySet>.Success(new KeySet
@@ -80,6 +94,11 @@ public sealed class PqcEncapsulationProvider : IDisposable
         {
             return CryptoResult<KeySet>.Failure(CryptoStatus.KeyGenerationFailed,
                 $"ML-KEM-768 key derivation failed: {ex.Message}");
+        }
+        finally
+        {
+            if (seed is not null)
+                CryptographicOperations.ZeroMemory(seed);
         }
     }
 
@@ -218,17 +237,26 @@ public sealed class PqcEncapsulationProvider : IDisposable
         if (!decapResult.IsSuccess)
             return CryptoResult<byte[]>.Failure(decapResult.Status, decapResult.ErrorMessage);
 
-        // Decrypt with shared secret
-        var symmetricCrypto = new SymmetricCrypto();
-        var cipherObj = new Models.SymmetricCiphertext
+        // Decrypt with shared secret. The decapsulated secret is a key: zero it once used (FR-016;
+        // research F10 noted it was left in memory).
+        var sharedSecret = decapResult.Value!;
+        try
         {
-            Data = symCiphertext,
-            Key = decapResult.Value!,
-            IV = nonce,
-            Type = Enums.EncryptionType.XCHACHA20_POLY1305
-        };
+            var symmetricCrypto = new SymmetricCrypto();
+            var cipherObj = new Models.SymmetricCiphertext
+            {
+                Data = symCiphertext,
+                Key = sharedSecret,
+                IV = nonce,
+                Type = Enums.EncryptionType.XCHACHA20_POLY1305
+            };
 
-        return await symmetricCrypto.DecryptAsync(cipherObj, cancellationToken);
+            return await symmetricCrypto.DecryptAsync(cipherObj, cancellationToken);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(sharedSecret);
+        }
     }
 
     /// <summary>

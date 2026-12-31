@@ -29,7 +29,9 @@ namespace Sorcha.Wallet.Service.Services.Implementation;
 ///   <item>Slot 104 (persona vault): not a BIP32 key. <see cref="PersonaCryptoService"/> derives it
 ///   with HKDF from the primary key.</item>
 ///   <item>Slot 107 (tenant CA signing): no consumer reads it.</item>
-///   <item>Slot 110 (envelope encryption): added by SEC-016 PR 8.</item>
+///   <item>Slot 110 (envelope encryption): not a signing key, so not a purpose key. It is derived by
+///   <see cref="Sorcha.Wallet.Core.Services.Implementation.EnvelopeKeyCustodian"/> into its own table
+///   (<c>WalletEncryptionKeys</c>), where no sign path can reach it (SEC-016 PR 8).</item>
 /// </list>
 /// </remarks>
 public sealed class WalletServicePurposeKeyPlan : IPurposeKeyPlan

@@ -39,14 +39,37 @@ internal static class PqcSeedDerivation
     /// <paramref name="algorithm"/>.
     /// </summary>
     public static byte[] Expand(byte[] derivedKey, string algorithm, int length)
+        => Expand(derivedKey, algorithm, length, keyVersion: 1);
+
+    /// <summary>
+    /// Expands <paramref name="derivedKey"/> into seed material for <paramref name="algorithm"/> at
+    /// key version <paramref name="keyVersion"/> (SEC-016 rotation, settled 2026-12-31).
+    /// </summary>
+    /// <remarks>
+    /// Version 1 is exactly <c>"Sorcha PQC key generation v1|{algorithm}"</c>, the string every
+    /// existing key was derived under; version <i>n</i> &gt; 1 appends <c>"|kv{n}"</c>. Rotation therefore
+    /// keeps a fixed derivation path, and version 1 can never move.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="keyVersion"/> is below 1.</exception>
+    public static byte[] Expand(byte[] derivedKey, string algorithm, int length, int keyVersion)
     {
         ArgumentNullException.ThrowIfNull(derivedKey);
         if (derivedKey.Length == 0)
             throw new ArgumentException("Seed cannot be empty", nameof(derivedKey));
+        ArgumentOutOfRangeException.ThrowIfLessThan(keyVersion, 1);
 
-        var info = Encoding.UTF8.GetBytes($"Sorcha PQC key generation v1|{algorithm}");
+        var info = Encoding.UTF8.GetBytes(InfoString(algorithm, keyVersion));
         return HKDF.DeriveKey(HashAlgorithmName.SHA256, derivedKey, length, salt: null, info: info);
     }
+
+    /// <summary>
+    /// The HKDF info string for <paramref name="algorithm"/> at <paramref name="keyVersion"/>. Part of
+    /// the key-derivation contract: changing it changes every key derived under it.
+    /// </summary>
+    public static string InfoString(string algorithm, int keyVersion) =>
+        keyVersion == 1
+            ? $"Sorcha PQC key generation v1|{algorithm}"
+            : $"Sorcha PQC key generation v1|{algorithm}|kv{keyVersion}";
 
     /// <summary>
     /// A random source that yields exactly the bytes it was given and then refuses. Used to drive a

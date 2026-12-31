@@ -579,8 +579,15 @@ public class StateReconstructionService : IStateReconstructionService
                     // Unwrap the group's symmetric key with this wallet's private key. On the owner
                     // node only the acting participant's wallet is local; a non-local wallet (e.g. the
                     // cross-node citizen) throws here and we move on to the next wrapped key.
-                    symmetricKey = await _walletClient.DecryptWithDelegationAsync(
-                        wkAddress, encryptedKey, delegationToken, ct);
+                    // SEC-016: pass the wrap's recorded algorithm, so a KEM wrap opens with the
+                    // wallet's envelope-encryption key and a legacy wrap with its own key.
+                    symmetricKey = await _walletClient.DecryptWrappedKeyAsync(
+                        wkAddress, encryptedKey,
+                        wk.TryGetProperty("algorithm", out var algEl) && algEl.ValueKind == JsonValueKind.String
+                            ? algEl.GetString() : null,
+                        wk.TryGetProperty("keyVersion", out var kvEl) && kvEl.ValueKind == JsonValueKind.Number
+                            ? kvEl.GetInt32() : null,
+                        delegationToken, ct);
                 }
                 catch (Exception ex)
                 {

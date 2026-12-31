@@ -89,6 +89,8 @@ public static class WalletServiceExtensions
         // WalletManager and every co-key consumer resolve the same custodian and plan.
         services.AddSingleton<IPurposeKeyPlan, Services.Implementation.WalletServicePurposeKeyPlan>();
         services.AddScoped<IPurposeKeyCustodian, PurposeKeyCustodian>();
+        // SEC-016 design 3.1: the slot-110 envelope-encryption key, derived at create / restore.
+        services.AddScoped<IEnvelopeKeyCustodian, EnvelopeKeyCustodian>();
 
         services.AddScoped<WalletManager>();
 

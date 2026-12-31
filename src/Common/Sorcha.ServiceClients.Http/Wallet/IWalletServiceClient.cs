@@ -187,6 +187,27 @@ public interface IWalletServiceClient
         string delegationToken,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Unwraps a disclosure group's payload key (a <c>wrappedKeys[]</c> entry), passing the algorithm
+    /// and key version the wrap RECORDS so the Wallet Service opens it with the right private key
+    /// (SEC-016): a key-encapsulation algorithm (<c>ML_KEM_768</c>) with the wallet's envelope-encryption
+    /// key, a signing algorithm (<c>ED25519</c>) with the wallet's own key.
+    /// </summary>
+    /// <param name="walletAddress">The recipient wallet (<c>wrappedKeys[].walletAddress</c>).</param>
+    /// <param name="wrappedKey">The wrapped key bytes (<c>wrappedKeys[].encryptedKey</c>).</param>
+    /// <param name="wrapAlgorithm">The recorded <c>wrappedKeys[].algorithm</c>; null for the legacy path.</param>
+    /// <param name="keyVersion">The recorded key version; null means version 1.</param>
+    /// <param name="delegationToken">Optional delegation token, as <see cref="DecryptWithDelegationAsync"/>.</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    /// <returns>The unwrapped payload key.</returns>
+    Task<byte[]> DecryptWrappedKeyAsync(
+        string walletAddress,
+        byte[] wrappedKey,
+        string? wrapAlgorithm,
+        int? keyVersion,
+        string? delegationToken = null,
+        CancellationToken cancellationToken = default);
+
     // =========================================================================
     // Credential Operations (Blueprint Service)
     // =========================================================================

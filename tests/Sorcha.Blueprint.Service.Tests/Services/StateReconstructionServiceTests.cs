@@ -308,9 +308,11 @@ public class StateReconstructionServiceTests
 
         // Unwrap the symmetric key for the officer wallet (service-to-service unwrap).
         _mockWalletClient
-            .Setup(x => x.DecryptWithDelegationAsync(
+            .Setup(x => x.DecryptWrappedKeyAsync(
                 "wallet-officer",
                 It.Is<byte[]>(b => b.SequenceEqual(wrappedKeyBytes)),
+                "ED25519", // SEC-016 PR 8: the wrap's recorded algorithm is passed through
+                null,
                 delegationToken,
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(symmetricKeyBytes);
@@ -332,7 +334,7 @@ public class StateReconstructionServiceTests
         result.PreviousTransactionId.Should().Be("tx-001");
 
         _mockWalletClient.Verify(
-            x => x.DecryptWithDelegationAsync("wallet-officer", It.IsAny<byte[]>(), delegationToken, It.IsAny<CancellationToken>()),
+            x => x.DecryptWrappedKeyAsync("wallet-officer", It.IsAny<byte[]>(), "ED25519", null, delegationToken, It.IsAny<CancellationToken>()),
             Times.Once);
     }
 
@@ -418,9 +420,11 @@ public class StateReconstructionServiceTests
             .ReturnsAsync(transactions);
 
         _mockWalletClient
-            .Setup(x => x.DecryptWithDelegationAsync(
+            .Setup(x => x.DecryptWrappedKeyAsync(
                 "wallet-officer",
                 It.Is<byte[]>(b => b.SequenceEqual(wrappedKeyBytes)),
+                "ED25519", // SEC-016 PR 8: the wrap's recorded algorithm is passed through
+                null,
                 delegationToken,
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(symmetricKeyBytes);
@@ -511,6 +515,9 @@ public class StateReconstructionServiceTests
 
         _mockWalletClient.Verify(
             x => x.DecryptWithDelegationAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        _mockWalletClient.Verify(
+            x => x.DecryptWrappedKeyAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
 

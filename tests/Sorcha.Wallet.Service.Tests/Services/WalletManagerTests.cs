@@ -103,6 +103,12 @@ public class WalletManagerTests : IDisposable
         _mockWalletUtilities
             .Setup(x => x.PublicKeyToWallet(It.IsAny<byte[]>(), It.IsAny<byte>()))
             .Returns((byte[] pk, byte network) => $"ws1{Convert.ToBase64String(pk)[..20]}");
+
+        // SEC-016 PR 8: creation now signs the envelope-encryption key's binding statement with the
+        // primary key, so the mocked crypto module must answer SignAsync (it returned null before).
+        _mockCryptoModule
+            .Setup(x => x.SignAsync(It.IsAny<byte[]>(), It.IsAny<byte>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CryptoResult<byte[]>.Success(new byte[64]));
     }
 
     [Fact]

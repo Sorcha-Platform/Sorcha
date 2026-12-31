@@ -3111,9 +3111,12 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
             {
                 if (externalKeys.TryGetValue(wallet, out var keyInfo))
                 {
-                    if (!Enum.TryParse<WalletNetworks>(keyInfo.Algorithm, ignoreCase: true, out var algorithm))
+                    // SEC-016 (research F6): names resolve through the registry, so "ML-KEM-768" and
+                    // "ML_KEM_768" both parse; a key that cannot wrap (e.g. an ML-DSA signing key) is
+                    // not a recipient key. Either way the wallet falls through to register resolution.
+                    if (!TryResolveWrapAlgorithm(keyInfo.Algorithm, out var algorithm))
                     {
-                        continue; // Skip unrecognized algorithms
+                        continue;
                     }
 
                     recipients.Add(new RecipientInfo
@@ -3154,10 +3157,10 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
             // Step 5: Add resolved keys from register
             foreach (var (wallet, resolution) in batchResponse.Resolved)
             {
-                if (!Enum.TryParse<WalletNetworks>(resolution.Algorithm, ignoreCase: true, out var algorithm))
+                if (!TryResolveWrapAlgorithm(resolution.Algorithm, out var algorithm))
                 {
                     _logger.LogWarning(
-                        "Unrecognized algorithm '{Algorithm}' for wallet {Wallet} from register — skipping",
+                        "Algorithm '{Algorithm}' for wallet {Wallet} from register is unknown or cannot wrap a key — treating as unresolved",
                         resolution.Algorithm, wallet);
                     skippedRecipients.Add(wallet);
                     continue;
@@ -3205,6 +3208,25 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
         }
 
         return (recipients.ToArray(), null, skippedRecipients);
+    }
+
+    /// <summary>
+    /// Resolves a recipient key's algorithm name through the registry (any spelling: <c>ML-KEM-768</c>,
+    /// <c>ML_KEM_768</c>, <c>NISTP256</c>, <c>P-256</c>, …) and accepts it only if it can wrap a key.
+    /// Unknown names and signing-only algorithms (ML-DSA, SLH-DSA) are refused, never defaulted.
+    /// </summary>
+    internal static bool TryResolveWrapAlgorithm(string? name, out WalletNetworks algorithm)
+    {
+        if (Sorcha.Cryptography.Utilities.AlgorithmRegistry.TryResolve(name, out var descriptor)
+            && (descriptor.Purpose & Sorcha.Cryptography.Utilities.AlgorithmPurpose.KeyEncapsulation) != 0
+            && descriptor.Status != Sorcha.Cryptography.Utilities.AlgorithmStatus.Disabled)
+        {
+            algorithm = descriptor.Network;
+            return true;
+        }
+
+        algorithm = default;
+        return false;
     }
 
     /// <summary>

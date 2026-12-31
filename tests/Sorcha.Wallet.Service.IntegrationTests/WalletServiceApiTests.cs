@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Sorcha.Wallet.Contracts.Models;
 using Sorcha.Wallet.Service.IntegrationTests.Fixtures;
 using Sorcha.Wallet.Service.Models;
@@ -439,6 +440,63 @@ public class WalletServiceApiTests
         var decryptedData = System.Text.Encoding.UTF8.GetString(
             Convert.FromBase64String(decryptResult!.DecryptedPayload));
         decryptedData.Should().Be(originalData);
+    }
+
+    // SEC-016 PR 8: the endpoint routes by the wrap's recorded algorithm.
+    private async Task<(string Address, byte[] KemPublicKey)> CreateWalletWithEncryptionKeyAsync()
+    {
+        var create = await _client.PostAsJsonAsync("/api/v1/wallets",
+            new CreateWalletRequest { Name = "PR8 wallet", Algorithm = "ED25519", WordCount = 12 });
+        create.StatusCode.Should().Be(HttpStatusCode.Created);
+        var address = (await create.Content.ReadFromJsonAsync<CreateWalletResponse>())!.Wallet.Address;
+
+        using var scope = _factory.Services.CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<Sorcha.Wallet.Core.Repositories.Interfaces.IWalletRepository>();
+        var key = (await repository.GetEncryptionKeysAsync(address)).Should().ContainSingle(
+            "a wallet created through the API must hold its slot-110 encryption key").Subject;
+        return (address, Convert.FromBase64String(key.PublicKey));
+    }
+
+    [Theory]
+    [InlineData("ML_KEM_768")]
+    [InlineData("ML-KEM-768")]
+    public async Task Decrypt_AKemWrap_WithTheRecordedAlgorithm_OpensWithTheEnvelopeKey(string recorded)
+    {
+        var (address, kem) = await CreateWalletWithEncryptionKeyAsync();
+        var payloadKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        var wrap = await new Sorcha.Cryptography.Core.CryptoModule().EncryptAsync(
+            payloadKey, (byte)Sorcha.Cryptography.Enums.WalletNetworks.ML_KEM_768, kem);
+
+        var response = await _client.PostAsJsonAsync($"/api/v1/wallets/{address}/decrypt",
+            new DecryptPayloadRequest { EncryptedPayload = Convert.ToBase64String(wrap.Value!), Algorithm = recorded });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        Convert.FromBase64String((await response.Content.ReadFromJsonAsync<DecryptPayloadResponse>())!.DecryptedPayload)
+            .Should().Equal(payloadKey);
+    }
+
+    [Fact]
+    public async Task Decrypt_AKemWrapAtAVersionTheWalletDoesNotHold_Is409()
+    {
+        var (address, _) = await CreateWalletWithEncryptionKeyAsync();
+
+        var response = await _client.PostAsJsonAsync($"/api/v1/wallets/{address}/decrypt",
+            new DecryptPayloadRequest { EncryptedPayload = Convert.ToBase64String(new byte[1200]), Algorithm = "ML-KEM-768", KeyVersion = 2 });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Theory]
+    [InlineData("NISTP256")]
+    [InlineData("NOT-AN-ALGORITHM")]
+    public async Task Decrypt_AnUnknownOrMismatchedRecordedAlgorithm_Is400(string recorded)
+    {
+        var (address, _) = await CreateWalletWithEncryptionKeyAsync();
+
+        var response = await _client.PostAsJsonAsync($"/api/v1/wallets/{address}/decrypt",
+            new DecryptPayloadRequest { EncryptedPayload = Convert.ToBase64String(new byte[80]), Algorithm = recorded });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     #endregion

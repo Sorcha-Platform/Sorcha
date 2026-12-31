@@ -43,6 +43,21 @@ public interface IKeyManagementService
         DerivationPath derivationPath);
 
     /// <summary>
+    /// Derives an ML-KEM-768 envelope-encryption key pair at a BIP32 path for a key version (SEC-016):
+    /// BIP32 at the path, then the ML-KEM-768 seed expansion with the version in the HKDF info
+    /// (<c>"Sorcha PQC key generation v1|ML-KEM-768"</c> for version 1, <c>"…|kv&lt;n&gt;"</c> for n &gt; 1).
+    /// Version 1 is identical to <see cref="DeriveKeyAtPathAsync"/> with <c>ML-KEM-768</c>.
+    /// </summary>
+    /// <param name="seed">The 64-byte BIP39 seed.</param>
+    /// <param name="derivationPath">The BIP32 path (<c>m/44'/0'/0'/0/110</c>).</param>
+    /// <param name="keyVersion">The key version, 1 or more.</param>
+    /// <returns>The ML-KEM-768 private and public keys. The caller zeroes the private key.</returns>
+    Task<(byte[] PrivateKey, byte[] PublicKey)> DeriveEnvelopeKeyAtPathAsync(
+        byte[] seed,
+        DerivationPath derivationPath,
+        int keyVersion);
+
+    /// <summary>
     /// Generates a public address from a public key
     /// </summary>
     /// <param name="publicKey">Public key bytes</param>

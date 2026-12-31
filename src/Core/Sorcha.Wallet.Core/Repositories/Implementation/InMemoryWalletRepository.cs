@@ -17,6 +17,7 @@ public class InMemoryWalletRepository : IWalletRepository
     private readonly ConcurrentDictionary<string, List<WalletAddress>> _addresses = new();
     private readonly ConcurrentDictionary<string, List<WalletAccess>> _accessGrants = new();
     private readonly ConcurrentDictionary<string, List<WalletDerivedKey>> _derivedKeys = new();
+    private readonly ConcurrentDictionary<string, List<WalletEncryptionKey>> _encryptionKeys = new();
 
     /// <inheritdoc/>
     public Task AddAsync(WalletEntity wallet, CancellationToken cancellationToken = default)
@@ -30,6 +31,8 @@ public class InMemoryWalletRepository : IWalletRepository
         // behind (EfCoreWalletRepository writes both in one SaveChanges, all or nothing).
         var derivedKeys = wallet.DerivedKeys.Select(CloneDerivedKey).ToList();
         RefuseDuplicateContexts(wallet.Address, derivedKeys, existing: []);
+        var encryptionKeys = wallet.EncryptionKeys.Select(CloneEncryptionKey).ToList();
+        RefuseDuplicateVersions(wallet.Address, encryptionKeys, existing: []);
 
         if (!_wallets.TryAdd(wallet.Address, wallet))
         {
@@ -51,6 +54,11 @@ public class InMemoryWalletRepository : IWalletRepository
         if (derivedKeys.Count > 0)
         {
             _derivedKeys[wallet.Address] = derivedKeys;
+        }
+
+        if (encryptionKeys.Count > 0)
+        {
+            _encryptionKeys[wallet.Address] = encryptionKeys;
         }
 
         return Task.CompletedTask;
@@ -107,6 +115,7 @@ public class InMemoryWalletRepository : IWalletRepository
         _addresses.TryRemove(address, out _);
         _accessGrants.TryRemove(address, out _);
         _derivedKeys.TryRemove(address, out _);
+        _encryptionKeys.TryRemove(address, out _);
 
         return Task.CompletedTask;
     }
@@ -394,6 +403,7 @@ public class InMemoryWalletRepository : IWalletRepository
         _addresses.Clear();
         _accessGrants.Clear();
         _derivedKeys.Clear();
+        _encryptionKeys.Clear();
     }
 
     /// <inheritdoc/>
@@ -465,6 +475,67 @@ public class InMemoryWalletRepository : IWalletRepository
                 $"Wallet {walletAddress} would hold two keys for one derivation context");
         }
     }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<WalletEncryptionKey>> GetEncryptionKeysAsync(
+        string walletAddress,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(walletAddress);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        IReadOnlyList<WalletEncryptionKey> result = _encryptionKeys.TryGetValue(walletAddress, out var keys)
+            ? keys.OrderBy(k => k.KeyVersion).Select(CloneEncryptionKey).ToList()
+            : [];
+        return Task.FromResult(result);
+    }
+
+    /// <inheritdoc/>
+    public Task AddEncryptionKeyAsync(
+        WalletEncryptionKey key,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (!_wallets.ContainsKey(key.WalletAddress))
+        {
+            throw new InvalidOperationException($"Wallet with address {key.WalletAddress} not found");
+        }
+
+        var existing = _encryptionKeys.GetOrAdd(key.WalletAddress, _ => []);
+        var adding = new List<WalletEncryptionKey> { CloneEncryptionKey(key) };
+        RefuseDuplicateVersions(key.WalletAddress, adding, existing);
+        existing.AddRange(adding);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Mirrors the unique (WalletAddress, KeyVersion) index of the relational store.</summary>
+    private static void RefuseDuplicateVersions(
+        string walletAddress, List<WalletEncryptionKey> adding, List<WalletEncryptionKey> existing)
+    {
+        if (existing.Concat(adding).GroupBy(k => k.KeyVersion).Any(g => g.Count() > 1))
+        {
+            throw new InvalidOperationException(
+                $"Wallet {walletAddress} would hold two encryption keys for one key version");
+        }
+    }
+
+    private static WalletEncryptionKey CloneEncryptionKey(WalletEncryptionKey key) => new()
+    {
+        Id = key.Id,
+        WalletAddress = key.WalletAddress,
+        Algorithm = key.Algorithm,
+        KeyVersion = key.KeyVersion,
+        DerivationPath = key.DerivationPath,
+        PublicKey = key.PublicKey,
+        EncryptedPrivateKey = key.EncryptedPrivateKey,
+        EncryptionKeyId = key.EncryptionKeyId,
+        BindingSigningAlgorithm = key.BindingSigningAlgorithm,
+        BindingSignature = key.BindingSignature,
+        Status = key.Status,
+        CreatedAt = key.CreatedAt
+    };
 
     private static WalletDerivedKey CloneDerivedKey(WalletDerivedKey key) => new()
     {

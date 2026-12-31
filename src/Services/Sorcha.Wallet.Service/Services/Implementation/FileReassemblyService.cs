@@ -382,8 +382,15 @@ public sealed class FileReassemblyService : IFileReassemblyService
                 byte[] symmetricKey;
                 try
                 {
+                    // SEC-016: the wrap's recorded algorithm chooses the private key (KEM wraps open
+                    // with the envelope-encryption key, legacy wraps with the wallet's own key).
                     symmetricKey = await _walletManager.DecryptPayloadAsync(
-                        walletAddress, encryptedSymKey, ct);
+                        walletAddress, encryptedSymKey,
+                        wkElement.TryGetProperty("algorithm", out var algEl) && algEl.ValueKind == JsonValueKind.String
+                            ? algEl.GetString() : null,
+                        wkElement.TryGetProperty("keyVersion", out var kvEl) && kvEl.ValueKind == JsonValueKind.Number
+                            ? kvEl.GetInt32() : null,
+                        ct);
                 }
                 catch (Exception ex)
                 {

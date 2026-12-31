@@ -277,8 +277,13 @@ public static class WalletEndpoints
         walletGroup.MapPost("/{address}/decrypt", DecryptPayload)
             .WithName("DecryptPayload")
             .WithSummary("Decrypt a payload")
-            .WithDescription("Decrypt an encrypted payload using the wallet's private key")
+            .WithDescription("Decrypt an encrypted payload (typically a wrapped payload key). Optional `algorithm` "
+                + "(the wrap's recorded algorithm) and `keyVersion` choose the private key: a key-encapsulation "
+                + "algorithm (ML-KEM-768 / ML_KEM_768) opens with the wallet's slot-110 envelope-encryption key, "
+                + "a signing algorithm (ED25519, NISTP256) with the wallet's own key. Omitted: the wallet's own key. "
+                + "409 when the wallet holds no envelope key at that version.")
             .Produces<DecryptPayloadResponse>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status409Conflict)
             .ProducesValidationProblem()
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status404NotFound);
@@ -376,8 +381,11 @@ public static class WalletEndpoints
         walletGroup.MapPost("/{address}/decapsulate", DecapsulateKey)
             .WithName("DecapsulateKey")
             .WithSummary("Decapsulate a shared secret using PQC private key")
-            .WithDescription("Performs ML-KEM-768 key decapsulation to recover the shared secret and decrypt the payload.")
+            .WithDescription("Performs ML-KEM-768 key decapsulation to recover the shared secret and decrypt the payload. "
+                + "Uses the wallet's slot-110 envelope-encryption key at `keyVersion` (default 1); a standalone "
+                + "ML-KEM-768 wallet uses its own key. 409 when the wallet holds no envelope key at that version.")
             .Produces<object>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status409Conflict)
             .ProducesValidationProblem()
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status404NotFound);
@@ -1308,9 +1316,13 @@ public static class WalletEndpoints
             }
 
             var encryptedPayload = Convert.FromBase64String(request.EncryptedPayload);
+
+            // SEC-016: the wrap's recorded algorithm chooses the private key. Absent = legacy path.
             var decryptedPayload = await walletManager.DecryptPayloadAsync(
                 address,
                 encryptedPayload,
+                request.Algorithm,
+                request.KeyVersion,
                 cancellationToken);
 
             var response = new DecryptPayloadResponse
@@ -1331,6 +1343,33 @@ public static class WalletEndpoints
                 Detail = "Encrypted payload must be valid base64 encoded string",
                 Status = StatusCodes.Status400BadRequest
             });
+        }
+        catch (Sorcha.Cryptography.Utilities.UnknownAlgorithmException)
+        {
+            return Results.BadRequest(new ProblemDetails
+            {
+                Title = "Unknown Algorithm",
+                Detail = "The recorded wrap algorithm is not a known algorithm",
+                Status = StatusCodes.Status400BadRequest
+            });
+        }
+        catch (ArgumentException ex) when (ex.ParamName == "wrapAlgorithm")
+        {
+            return Results.BadRequest(new ProblemDetails
+            {
+                Title = "Algorithm Mismatch",
+                Detail = "The recorded wrap algorithm does not match a key this wallet holds",
+                Status = StatusCodes.Status400BadRequest
+            });
+        }
+        catch (Sorcha.Wallet.Core.Exceptions.EncryptionKeyNotFoundException ex)
+        {
+            // The wrap names an envelope-encryption key version the wallet does not hold. Never
+            // answered with another key; the remedy is to re-enter the recovery phrase.
+            return Results.Problem(
+                title: "Encryption Key Not Held",
+                detail: ex.Message,
+                statusCode: StatusCodes.Status409Conflict);
         }
         catch (InvalidOperationException ex) when (ex.Message.Contains("not found"))
         {
@@ -2327,7 +2366,10 @@ public static class WalletEndpoints
 
             // Use the existing wallet decryption infrastructure (handles key access, storage)
             var ciphertextBytes = Convert.FromBase64String(request.Ciphertext);
-            var plaintext = await walletManager.DecryptPayloadAsync(address, ciphertextBytes, cancellationToken);
+            // SEC-016: this is ML-KEM-768 decapsulation, so it opens with the wallet's envelope-encryption
+            // key (or, for a standalone ML-KEM-768 wallet, its own key), never its signing key.
+            var plaintext = await walletManager.DecryptPayloadAsync(
+                address, ciphertextBytes, "ML-KEM-768", request.KeyVersion, cancellationToken);
 
             return Results.Ok(new
             {
@@ -2342,6 +2384,13 @@ public static class WalletEndpoints
                 Detail = "ciphertext must be valid base64",
                 Status = StatusCodes.Status400BadRequest
             });
+        }
+        catch (Sorcha.Wallet.Core.Exceptions.EncryptionKeyNotFoundException ex)
+        {
+            return Results.Problem(
+                title: "Encryption Key Not Held",
+                detail: ex.Message,
+                statusCode: StatusCodes.Status409Conflict);
         }
         catch (InvalidOperationException ex) when (ex.Message.Contains("not found"))
         {

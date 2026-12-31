@@ -380,6 +380,32 @@ public class EfCoreWalletRepository : IWalletRepository
         await _context.SaveChangesAsync(cancellationToken);
     }
 
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<WalletEncryptionKey>> GetEncryptionKeysAsync(
+        string walletAddress,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(walletAddress);
+
+        return await _context.WalletEncryptionKeys
+            .AsNoTracking()
+            .Where(k => k.WalletAddress == walletAddress)
+            .OrderBy(k => k.KeyVersion)
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task AddEncryptionKeyAsync(
+        WalletEncryptionKey key,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+
+        // The unique (WalletAddress, KeyVersion) index refuses a duplicate at SaveChanges.
+        await _context.WalletEncryptionKeys.AddAsync(key, cancellationToken);
+        await _context.SaveChangesAsync(cancellationToken);
+    }
+
     /// <summary>
     /// Updates the last accessed timestamp for a wallet
     /// </summary>

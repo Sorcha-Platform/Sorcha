@@ -67,6 +67,15 @@ public class WalletManagerTests
             .ReturnsAsync((privateKey, publicKey));
         _keyManagementMock.Setup(k => k.GenerateAddressAsync(publicKey, TestAlgorithm))
             .ReturnsAsync(TestAddress);
+        // SEC-016 PR 8: creation also derives the slot-110 envelope-encryption key, encrypts it, and
+        // signs its binding with the primary key. The generic encrypt setup comes first so the
+        // primary key's specific setup below still wins for it.
+        _keyManagementMock.Setup(k => k.DeriveEnvelopeKeyAtPathAsync(It.IsAny<byte[]>(), It.IsAny<DerivationPath>(), 1))
+            .ReturnsAsync((new byte[2400], new byte[1184]));
+        _keyManagementMock.Setup(k => k.EncryptPrivateKeyAsync(It.IsAny<byte[]>(), It.IsAny<string>()))
+            .ReturnsAsync(("encrypted-envelope-key", "key-id"));
+        _transactionServiceMock.Setup(t => t.SignTransactionAsync(It.IsAny<byte[]>(), It.IsAny<byte[]>(), It.IsAny<string>(), true))
+            .ReturnsAsync(new byte[64]);
         _keyManagementMock.Setup(k => k.EncryptPrivateKeyAsync(privateKey, It.IsAny<string>()))
             .ReturnsAsync(("encrypted-key", "key-id"));
     }

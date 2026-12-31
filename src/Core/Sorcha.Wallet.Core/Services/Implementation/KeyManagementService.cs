@@ -191,6 +191,37 @@ public class KeyManagementService : IKeyManagementService
     }
 
     /// <inheritdoc/>
+    public Task<(byte[] PrivateKey, byte[] PublicKey)> DeriveEnvelopeKeyAtPathAsync(
+        byte[] seed,
+        DerivationPath derivationPath,
+        int keyVersion)
+    {
+        if (seed == null || seed.Length == 0)
+            throw new ArgumentException("Seed cannot be empty", nameof(seed));
+        ArgumentNullException.ThrowIfNull(derivationPath);
+        ArgumentOutOfRangeException.ThrowIfLessThan(keyVersion, 1);
+
+        var extKey = ExtKey.CreateFromSeed(seed);
+        var derived = extKey.Derive(derivationPath.KeyPath);
+        var bip32Key = derived.PrivateKey.ToBytes();
+        try
+        {
+            using var kem = new Sorcha.Cryptography.Core.PqcEncapsulationProvider();
+            var result = kem.GenerateMlKem768KeyPair(bip32Key, keyVersion);
+            if (!result.IsSuccess)
+                throw new InvalidOperationException($"Failed to derive the envelope-encryption key: {result.Status}");
+
+            _logger.LogDebug("Derived envelope-encryption key v{KeyVersion} at path {Path}",
+                keyVersion, derivationPath.Path);
+            return Task.FromResult((result.Value.PrivateKey.Key!, result.Value.PublicKey.Key!));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bip32Key);
+        }
+    }
+
+    /// <inheritdoc/>
     public Task<string> GenerateAddressAsync(byte[] publicKey, string algorithm)
     {
         if (publicKey == null || publicKey.Length == 0)

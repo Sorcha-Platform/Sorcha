@@ -31,6 +31,7 @@ public class WalletManager : IWalletService
     private readonly ISigningProvider? _signingProvider;
     private readonly WalletKeyManagementOptions _keyManagementOptions;
     private readonly IPurposeKeyCustodian _purposeKeys;
+    private readonly IEnvelopeKeyCustodian _envelopeKeys;
     private readonly ILogger<WalletManager> _logger;
 
     /// <summary>
@@ -53,6 +54,10 @@ public class WalletManager : IWalletService
     /// When null, a custodian over <paramref name="repository"/> with the ledger plan (slots 100-103)
     /// is used; the Wallet Service registers one with its wider plan.
     /// </param>
+    /// <param name="envelopeKeyCustodian">
+    /// Derives the slot-110 envelope-encryption key while the phrase is in hand and serves it from
+    /// storage (SEC-016 design §3.1). When null, one over <paramref name="repository"/> is used.
+    /// </param>
     public WalletManager(
         IKeyManagementService keyManagement,
         ITransactionService transactionService,
@@ -63,7 +68,8 @@ public class WalletManager : IWalletService
         IRecoveryKeyService recoveryKeyService,
         ISigningProvider? signingProvider = null,
         IOptions<WalletKeyManagementOptions>? keyManagementOptions = null,
-        IPurposeKeyCustodian? purposeKeyCustodian = null)
+        IPurposeKeyCustodian? purposeKeyCustodian = null,
+        IEnvelopeKeyCustodian? envelopeKeyCustodian = null)
     {
         _keyManagement = keyManagement ?? throw new ArgumentNullException(nameof(keyManagement));
         _transactionService = transactionService ?? throw new ArgumentNullException(nameof(transactionService));
@@ -74,6 +80,8 @@ public class WalletManager : IWalletService
         _signingProvider = signingProvider;
         _keyManagementOptions = keyManagementOptions?.Value ?? new WalletKeyManagementOptions();
         _purposeKeys = purposeKeyCustodian ?? new PurposeKeyCustodian(_keyManagement, _repository);
+        _envelopeKeys = envelopeKeyCustodian
+            ?? new EnvelopeKeyCustodian(_keyManagement, _repository, _transactionService);
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -210,6 +218,19 @@ public class WalletManager : IWalletService
         var derivedKeys = await _purposeKeys.DeriveAsync(
             address, algorithm, mnemonic, passphrase, keyId, cancellationToken);
 
+        // SEC-016 design 3.1: the envelope-encryption key (slot 110) too, and its binding statement,
+        // signed now because the primary private key is in hand. Then the primary key is zeroed.
+        WalletEncryptionKey? envelopeKey;
+        try
+        {
+            envelopeKey = await _envelopeKeys.DeriveAsync(
+                address, algorithm, privateKey, mnemonic, passphrase, keyId, keyVersion: 1, cancellationToken);
+        }
+        finally
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(privateKey);
+        }
+
         // Create wallet entity
         var wallet = new WalletEntity
         {
@@ -230,7 +251,8 @@ public class WalletManager : IWalletService
                 ["WordCount"] = mnemonic.WordCount.ToString(),
                 ["DerivationPath"] = path.Path
             },
-            DerivedKeys = derivedKeys.ToList()
+            DerivedKeys = derivedKeys.ToList(),
+            EncryptionKeys = envelopeKey is null ? new List<WalletEncryptionKey>() : [envelopeKey]
         };
 
         // Generate recovery key and encrypt master key (Feature 060)
@@ -380,6 +402,7 @@ public class WalletManager : IWalletService
                 // BEFORE reactivating: if it failed afterwards, recover would refuse the now-active
                 // address and the missing keys could never be added.
                 await AddMissingPurposeKeysAsync(existing, mnemonic, passphrase, cancellationToken);
+                await AddMissingEnvelopeKeyAsync(existing, primaryPrivateKey, mnemonic, passphrase, cancellationToken);
 
                 existing.Status = WalletStatus.Active;
                 existing.Name = name;
@@ -535,6 +558,12 @@ public class WalletManager : IWalletService
         var derivedKeys = await _purposeKeys.DeriveAsync(
             address, algorithm, mnemonic, passphrase, keyId, cancellationToken);
 
+        // SEC-016 design 3.1: the slot-110 envelope-encryption key and its binding, as creation does.
+        // A hybrid companion derives the same KEM key as its classical half (same phrase, same path,
+        // same HKDF info); each half carries its own binding, to its own address.
+        var envelopeKey = await _envelopeKeys.DeriveAsync(
+            address, algorithm, primaryPrivateKey, mnemonic, passphrase, keyId, keyVersion: 1, cancellationToken);
+
         var wallet = new WalletEntity
         {
             Address = address,
@@ -542,6 +571,7 @@ public class WalletManager : IWalletService
             EncryptedPrivateKey = encryptedKey,
             EncryptionKeyId = keyId,
             DerivedKeys = derivedKeys.ToList(),
+            EncryptionKeys = envelopeKey is null ? new List<WalletEncryptionKey>() : [envelopeKey],
             Algorithm = algorithm,
             Owner = owner,
             Tenant = tenant,
@@ -577,6 +607,28 @@ public class WalletManager : IWalletService
             await _repository.AddDerivedKeysAsync(missing, cancellationToken);
             _logger.LogInformation("Stored {Count} missing purpose keys for wallet {Address}",
                 missing.Count, wallet.Address);
+        }
+    }
+
+    /// <summary>
+    /// Stores the version-1 envelope-encryption key for an existing wallet that has none (one created
+    /// before SEC-016 PR 8), now that the phrase is in hand. A wallet that already holds keys is left
+    /// untouched.
+    /// </summary>
+    private async Task AddMissingEnvelopeKeyAsync(
+        WalletEntity wallet, byte[] primaryPrivateKey, Mnemonic mnemonic, string? passphrase,
+        CancellationToken cancellationToken)
+    {
+        if ((await _repository.GetEncryptionKeysAsync(wallet.Address, cancellationToken)).Count > 0)
+            return;
+
+        var key = await _envelopeKeys.DeriveAsync(
+            wallet.Address, wallet.Algorithm, primaryPrivateKey, mnemonic, passphrase,
+            wallet.EncryptionKeyId, keyVersion: 1, cancellationToken);
+        if (key is not null)
+        {
+            await _repository.AddEncryptionKeyAsync(key, cancellationToken);
+            _logger.LogInformation("Stored the missing envelope-encryption key for wallet {Address}", wallet.Address);
         }
     }
 
@@ -1058,9 +1110,37 @@ public class WalletManager : IWalletService
     /// <param name="encryptedPayload">Encrypted payload bytes</param>
     /// <param name="cancellationToken">Cancellation token</param>
     /// <returns>Decrypted payload</returns>
+    public Task<byte[]> DecryptPayloadAsync(
+        string walletAddress,
+        byte[] encryptedPayload,
+        CancellationToken cancellationToken = default)
+        => DecryptPayloadAsync(walletAddress, encryptedPayload, wrapAlgorithm: null, keyVersion: null, cancellationToken);
+
+    /// <summary>
+    /// Decrypts a payload (typically a wrapped payload key), choosing the private key by the
+    /// algorithm the wrap RECORDS (SEC-016 design §3.2, §3.3).
+    /// </summary>
+    /// <remarks>
+    /// <list type="bullet">
+    ///   <item>No recorded algorithm: the legacy path, the wallet's primary key with the wallet's
+    ///   algorithm, exactly as before.</item>
+    ///   <item>A key-encapsulation-only algorithm (<c>ML-KEM-768</c> / <c>ML_KEM_768</c>): the wallet's
+    ///   envelope-encryption key at <paramref name="keyVersion"/> (default 1). A standalone ML-KEM-768
+    ///   wallet, whose primary key is itself a KEM key and holds no slot-110 key, keeps using its
+    ///   primary key.</item>
+    ///   <item>A signing algorithm (<c>ED25519</c>, <c>NISTP256</c>, …): the wallet's primary
+    ///   (signing) key, the legacy X25519 / ECIES decrypt. It must be the wallet's own algorithm.</item>
+    /// </list>
+    /// No case falls back to another key.
+    /// </remarks>
+    /// <exception cref="Sorcha.Cryptography.Utilities.UnknownAlgorithmException">The recorded algorithm is unknown.</exception>
+    /// <exception cref="ArgumentException">The recorded algorithm is a signing algorithm other than the wallet's.</exception>
+    /// <exception cref="EncryptionKeyNotFoundException">A KEM wrap names a key version the wallet does not hold.</exception>
     public async Task<byte[]> DecryptPayloadAsync(
         string walletAddress,
         byte[] encryptedPayload,
+        string? wrapAlgorithm,
+        int? keyVersion,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(walletAddress))
@@ -1076,23 +1156,66 @@ public class WalletManager : IWalletService
                 throw new InvalidOperationException($"Wallet {walletAddress} not found");
             }
 
-            // Decrypt private key
-            var privateKey = await _keyManagement.DecryptPrivateKeyAsync(
-                wallet.EncryptedPrivateKey,
-                wallet.EncryptionKeyId);
+            byte[] privateKey;
+            string algorithm;
+            if (wrapAlgorithm is not null && UsesEnvelopeKey(wallet, wrapAlgorithm))
+            {
+                var key = await _envelopeKeys.GetPrivateAsync(wallet.Address, keyVersion ?? 1, cancellationToken);
+                privateKey = key.PrivateKey;
+                algorithm = key.Algorithm;
+            }
+            else
+            {
+                privateKey = await _keyManagement.DecryptPrivateKeyAsync(
+                    wallet.EncryptedPrivateKey,
+                    wallet.EncryptionKeyId);
+                algorithm = wallet.Algorithm;
+            }
 
-            // Decrypt payload
-            var decryptedPayload = await _transactionService.DecryptPayloadAsync(
-                encryptedPayload, privateKey, wallet.Algorithm);
+            try
+            {
+                var decryptedPayload = await _transactionService.DecryptPayloadAsync(
+                    encryptedPayload, privateKey, algorithm);
 
-            _logger.LogInformation("Decrypted payload for wallet {Address}", walletAddress);
-            return decryptedPayload;
+                _logger.LogInformation("Decrypted payload for wallet {Address}", walletAddress);
+                return decryptedPayload;
+            }
+            finally
+            {
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(privateKey);
+            }
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to decrypt payload for wallet {Address}", walletAddress);
             throw;
         }
+    }
+
+    /// <summary>
+    /// True when a wrap recorded as <paramref name="wrapAlgorithm"/> is opened with the wallet's
+    /// envelope-encryption key rather than its primary key. See <see cref="DecryptPayloadAsync(string, byte[], string?, int?, CancellationToken)"/>.
+    /// </summary>
+    internal static bool UsesEnvelopeKey(WalletEntity wallet, string wrapAlgorithm)
+    {
+        var recorded = Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(wrapAlgorithm);
+        var own = Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(wallet.Algorithm);
+
+        if (Sorcha.Cryptography.Utilities.EncryptionKeyBinding.IsKemOnly(recorded))
+        {
+            // A standalone KEM wallet: its primary key is the key the wrap was made to.
+            return !(own.Network == recorded.Network);
+        }
+
+        if (recorded.Network != own.Network)
+        {
+            throw new ArgumentException(
+                $"The wrap records algorithm '{wrapAlgorithm}', but wallet {wallet.Address} is "
+                + $"{own.CanonicalName}; a legacy wrap can only have been made to the wallet's own key.",
+                nameof(wrapAlgorithm));
+        }
+
+        return false;
     }
 
     /// <summary>

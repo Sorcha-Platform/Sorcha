@@ -410,6 +410,45 @@ public class WalletServiceClient : IWalletServiceClient
         }
     }
 
+    public async Task<byte[]> DecryptWrappedKeyAsync(
+        string walletAddress,
+        byte[] wrappedKey,
+        string? wrapAlgorithm,
+        int? keyVersion,
+        string? delegationToken = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            _logger.LogDebug("Unwrapping payload key with wallet {WalletAddress} ({Algorithm})",
+                walletAddress, wrapAlgorithm ?? "legacy");
+
+            await SetAuthHeaderAsync(cancellationToken);
+
+            // Omit-when-null, so a legacy unwrap sends exactly what DecryptPayloadAsync sends.
+            var requestBody = new Dictionary<string, object>
+            {
+                ["encryptedPayload"] = Convert.ToBase64String(wrappedKey)
+            };
+            if (wrapAlgorithm is not null) requestBody["algorithm"] = wrapAlgorithm;
+            if (keyVersion is not null) requestBody["keyVersion"] = keyVersion.Value;
+            if (delegationToken is not null) requestBody["delegationToken"] = delegationToken;
+
+            var response = await _httpClient.PostAsJsonAsync(
+                $"/api/v1/wallets/{walletAddress}/decrypt", requestBody, JsonOptions, cancellationToken);
+            response.EnsureSuccessStatusCode();
+
+            var result = await response.Content.ReadFromJsonAsync<DecryptResponse>(SorchaJson.Options, cancellationToken);
+            return Convert.FromBase64String(result?.DecryptedPayload
+                ?? throw new InvalidOperationException("Decrypt response missing payload"));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to unwrap payload key with wallet {WalletAddress}", walletAddress);
+            throw;
+        }
+    }
+
     // =========================================================================
     // Credential Operations
     // =========================================================================
