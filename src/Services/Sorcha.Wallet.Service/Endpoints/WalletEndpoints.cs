@@ -11,6 +11,8 @@ using System.Security.Cryptography;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Sorcha.Cryptography.Configuration;
 
 using Sorcha.Cryptography.Enums;
 using Sorcha.Cryptography.Interfaces;
@@ -63,7 +65,8 @@ public static class WalletEndpoints
             .WithDescription("Recovers (or imports) a system wallet for a validator from a provided BIP39 mnemonic. " +
                 "Used by 'sorcha system-register import-validator-key' to seat the genesis-ceremony validator wallet so " +
                 "the Validator Service can sign system register dockets. Idempotent only when the existing wallet's seed " +
-                "already matches the supplied mnemonic — otherwise returns 409 Conflict.")
+                "already matches the supplied mnemonic — otherwise returns 409 Conflict. The algorithm is required and never " +
+                "defaulted (SEC-016): a missing or non-signing algorithm is 400.")
             // Feature 147 / review H1: service-tier caller OR platform-tier administrator (the genesis
             // ceremony operator). Enforced in-code so a direct internal-network call is gated too.
             // The 409-on-exists guard in the handler remains as belt-and-braces.
@@ -1139,22 +1142,22 @@ public static class WalletEndpoints
                 }
 
                 // Sign concurrently with both wallets
-                var classicalTask = walletManager.SignTransactionAsync(
+                var classicalTask = walletManager.SignTransactionWithAlgorithmAsync(
                     address, transactionData, request.DerivationPath, request.IsPreHashed, cancellationToken);
-                var pqcTask = walletManager.SignTransactionAsync(
+                var pqcTask = walletManager.SignTransactionWithAlgorithmAsync(
                     request.PqcWalletAddress, transactionData, request.DerivationPath, request.IsPreHashed, cancellationToken);
                 await Task.WhenAll(classicalTask, pqcTask);
 
-                var (classicalSig, classicalPublicKey) = await classicalTask;
-                var (pqcSig, pqcPublicKey) = await pqcTask;
+                var classical = await classicalTask;
+                var pqc = await pqcTask;
 
                 var hybrid = new HybridSignature
                 {
-                    Classical = Convert.ToBase64String(classicalSig),
+                    Classical = Convert.ToBase64String(classical.Signature),
                     ClassicalAlgorithm = classicalWallet.Algorithm,
-                    Pqc = Convert.ToBase64String(pqcSig),
+                    Pqc = Convert.ToBase64String(pqc.Signature),
                     PqcAlgorithm = pqcWallet.Algorithm,
-                    WitnessPublicKey = Convert.ToBase64String(pqcPublicKey)
+                    WitnessPublicKey = Convert.ToBase64String(pqc.PublicKey)
                 };
 
                 return Results.Ok(new SignTransactionResponse
@@ -1162,11 +1165,16 @@ public static class WalletEndpoints
                     Signature = hybrid.ToJson(),
                     SignedBy = address,
                     SignedAt = DateTime.UtcNow,
-                    PublicKey = Convert.ToBase64String(classicalPublicKey)
+                    PublicKey = Convert.ToBase64String(classical.PublicKey),
+                    // SEC-016: the response's top-level Algorithm describes PublicKey, which is the
+                    // classical half. The PQC algorithm travels inside the hybrid signature JSON.
+                    Algorithm = classical.Algorithm
                 });
             }
 
-            var (signature, publicKey) = await walletManager.SignTransactionAsync(
+            // SEC-016 F4: the algorithm comes from the signer itself, on every path (primary key,
+            // derivation path, KMS-resident, delegated organisation signing), never from a guess.
+            var signed = await walletManager.SignTransactionWithAlgorithmAsync(
                 address,
                 transactionData,
                 request.DerivationPath,
@@ -1175,10 +1183,11 @@ public static class WalletEndpoints
 
             var response = new SignTransactionResponse
             {
-                Signature = Convert.ToBase64String(signature),
+                Signature = Convert.ToBase64String(signed.Signature),
                 SignedBy = address,
                 SignedAt = DateTime.UtcNow,
-                PublicKey = Convert.ToBase64String(publicKey)
+                PublicKey = Convert.ToBase64String(signed.PublicKey),
+                Algorithm = signed.Algorithm
             };
 
             return Results.Ok(response);
@@ -1866,6 +1875,7 @@ public static class WalletEndpoints
     private static async Task<IResult> CreateOrRetrieveSystemWallet(
         [FromBody] SystemWalletRequest request,
         WalletManager walletManager,
+        IOptions<CryptographyDefaultsOptions> cryptoDefaults,
         ILogger<Program> logger,
         CancellationToken cancellationToken = default)
     {
@@ -1897,10 +1907,10 @@ public static class WalletEndpoints
                 return Results.Ok(new SystemWalletResponse { Address = existingWallet.Address });
             }
 
-            // Create new system wallet with ED25519 (fast signing)
+            // SEC-016: the configured signing default (ED25519 until PR 12).
             var (wallet, _) = await walletManager.CreateWalletAsync(
                 systemWalletName,
-                "ED25519",
+                cryptoDefaults.Value.ResolveSigningAlgorithm().CanonicalName,
                 systemOwner,
                 systemTenant,
                 wordCount: 24, // Strong entropy for system wallets
@@ -1959,6 +1969,24 @@ public static class WalletEndpoints
                 ["mnemonic"] = ["Mnemonic is required."]
             });
         }
+        // SEC-016: never the configured default. The wrong algorithm derives a different, valid key
+        // from the same phrase, and nothing downstream would notice until dockets stopped sealing.
+        if (string.IsNullOrWhiteSpace(request.Algorithm))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["algorithm"] = ["Algorithm is required: name the algorithm the phrase was created with "
+                    + "(for a pre-SEC-016 ceremony key file, ED25519). It is never assumed."]
+            });
+        }
+        if (!AlgorithmRegistry.TryResolve(request.Algorithm, out var recoverAlgorithm)
+            || (recoverAlgorithm.Purpose & AlgorithmPurpose.Sign) == 0)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["algorithm"] = [$"'{request.Algorithm}' is not a known signing algorithm."]
+            });
+        }
 
         var validatorId = request.ValidatorId;
         var systemWalletName = $"system-wallet-{validatorId}";
@@ -1992,7 +2020,7 @@ public static class WalletEndpoints
             var wallet = await walletManager.RecoverWalletAsync(
                 mnemonic,
                 systemWalletName,
-                request.Algorithm,
+                recoverAlgorithm.CanonicalName,
                 systemOwner,
                 systemTenant,
                 passphrase: null,

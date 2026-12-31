@@ -109,15 +109,4 @@ public class CryptoPolicyModelTests
 
         json.Should().Contain("\"Strict\"");
     }
-
-    [Fact]
-    public void KnownAlgorithms_ShouldContainAllExpected()
-    {
-        CryptoPolicy.KnownAlgorithms.All.Should().Contain("ED25519");
-        CryptoPolicy.KnownAlgorithms.All.Should().Contain("ML-DSA-65");
-        CryptoPolicy.KnownAlgorithms.All.Should().Contain("SLH-DSA-128s");
-        CryptoPolicy.KnownAlgorithms.All.Should().Contain("ML-KEM-768");
-        CryptoPolicy.KnownAlgorithms.All.Should().Contain("XCHACHA20-POLY1305");
-        CryptoPolicy.KnownAlgorithms.All.Should().HaveCount(11);
-    }
 }

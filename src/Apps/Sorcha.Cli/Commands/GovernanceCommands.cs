@@ -295,6 +295,16 @@ public class GovernanceApproveCommand : Command
                 return ExitCodes.GeneralError;
             }
 
+            // SEC-016: the individual's signature is labelled with the algorithm the wallet reports.
+            // An absent or unknown one is an error, never ED25519 (which mislabelled any other key).
+            if (!SignatureAlgorithmLabel.TryResolve(
+                    individualSignature.Algorithm, "the individual's signature",
+                    out var individualAlgorithm, out var algorithmError))
+            {
+                ConsoleHelper.WriteError(algorithmError!);
+                return ExitCodes.GeneralError;
+            }
+
             var submission = new GovernanceApprovalSubmission
             {
                 RequestId = proposalId,
@@ -311,7 +321,7 @@ public class GovernanceApproveCommand : Command
                     Signature = individualSignature.Signature,
                     PublicKey = individualSignature.PublicKey!,
                     AuthMethod = ApprovalAuthMethod.Service,
-                    Algorithm = SignatureAlgorithm.ED25519,
+                    Algorithm = individualAlgorithm,
                 }
             };
 

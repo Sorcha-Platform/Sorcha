@@ -184,6 +184,20 @@ public sealed class WalletSignTool
                 };
             }
 
+            // SEC-016: the wallet reports which algorithm signed. Absent is an error, never Ed25519:
+            // a guessed label is how every non-Ed25519 signature used to be mislabelled.
+            if (string.IsNullOrWhiteSpace(result.Algorithm))
+            {
+                _logger.LogWarning("Wallet sign response carried no algorithm; refusing to guess one");
+                return new WalletSignResult
+                {
+                    Status = "Error",
+                    Message = "The wallet service did not report the signing algorithm, so the signature cannot be labelled.",
+                    CheckedAt = DateTimeOffset.UtcNow,
+                    ResponseTimeMs = (int)stopwatch.ElapsedMilliseconds
+                };
+            }
+
             _logger.LogInformation(
                 "Data signed successfully in {ElapsedMs}ms",
                 stopwatch.ElapsedMilliseconds);
@@ -196,7 +210,7 @@ public sealed class WalletSignTool
                 ResponseTimeMs = (int)stopwatch.ElapsedMilliseconds,
                 Signature = result.Signature ?? "",
                 SignatureFormat = result.SignatureFormat ?? "Base64",
-                Algorithm = result.Algorithm ?? "ED25519",
+                Algorithm = result.Algorithm,
                 SignerAddress = result.SignerAddress ?? ""
             };
         }
@@ -294,9 +308,9 @@ public sealed record WalletSignResult
     public string SignatureFormat { get; init; } = "Base64";
 
     /// <summary>
-    /// The algorithm used for signing.
+    /// The algorithm used for signing, as the wallet reported it. Empty when the operation failed.
     /// </summary>
-    public string Algorithm { get; init; } = "ED25519";
+    public string Algorithm { get; init; } = "";
 
     /// <summary>
     /// The address that created the signature.

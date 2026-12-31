@@ -86,6 +86,7 @@ public class OrgKeyDerivationServiceTests : IDisposable
             _cryptoModuleMock.Object,
             _walletUtilitiesMock.Object,
             _addressRegistrationMock.Object,
+            Microsoft.Extensions.Options.Options.Create(new Sorcha.Cryptography.Configuration.CryptographyDefaultsOptions()),
             _loggerMock.Object);
     }
 

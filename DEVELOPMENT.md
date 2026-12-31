@@ -296,5 +296,4 @@ See [docs/reference/development-status.md](docs/reference/development-status.md)
 - Azure AD B2C (Tenant Service)
 - Decentralized consensus / leader election
 - Fork detection and enclave support
-- BLS threshold coordination
 - Cloud deployment templates

@@ -107,7 +107,8 @@ public static class OrgKeyEndpoints
 
         try
         {
-            var result = await orgKeyService.ProvisionMasterKeyAsync(orgId, createdBy, "ED25519", ct);
+            // SEC-016: null = the configured Cryptography:DefaultSigningAlgorithm.
+            var result = await orgKeyService.ProvisionMasterKeyAsync(orgId, createdBy, algorithm: null, ct);
             return Results.Created($"/api/wallets/org/{orgId}/master-key", result);
         }
         catch (InvalidOperationException ex) when (ex.Message.Contains("already has a provisioned master key"))

@@ -637,11 +637,16 @@ public class RegisterCreateCommand : Command
                         return ExitCodes.NotFound;
                     }
 
-                    // The wallet sign endpoint does not return a signature algorithm, so ED25519 (the
-                    // platform default for register attestations) is used. This is unchanged behaviour:
-                    // the former SignTransactionResponse.Algorithm field was never populated by the
-                    // server, so the previous Enum.TryParse always fell through to this default.
-                    var algorithm = SignatureAlgorithm.ED25519;
+                    // SEC-016: the wallet sign endpoint now returns the algorithm that signed. It is
+                    // resolved through the registry; an absent or unknown value is an error, never
+                    // Ed25519 (which mislabelled any other signer in the genesis roster).
+                    if (!SignatureAlgorithmLabel.TryResolve(
+                            signResponse.Algorithm, $"wallet '{attestation.WalletId}'",
+                            out var algorithm, out var algorithmError))
+                    {
+                        ConsoleHelper.WriteError(algorithmError!);
+                        return ExitCodes.GeneralError;
+                    }
 
                     signedAttestations.Add(new SignedAttestation
                     {

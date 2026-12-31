@@ -22,11 +22,18 @@
     </PackageReference>
     <PackageReference Include="FluentAssertions" />
     <PackageReference Include="Moq" />
+    <!-- SEC-016: real host startup for the Cryptography:Default*Algorithm ValidateOnStart tests. -->
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Common\Sorcha.Cryptography\Sorcha.Cryptography.csproj" />
     <ProjectReference Include="..\..\src\Common\Sorcha.Register.Models\Sorcha.Register.Models.csproj" />
+  </ItemGroup>
+
+  <!-- NIST ACVP vectors (SEC-016 T019) - read at test time; provenance in TestVectors/Nist/README.md -->
+  <ItemGroup>
+    <Content Include="TestVectors\**\*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

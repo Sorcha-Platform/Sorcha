@@ -18,7 +18,9 @@ namespace Sorcha.Cryptography.Utilities;
 /// </para>
 /// <para>
 /// Canonical names come from <see cref="AlgorithmMapper.ToAlgorithmName"/>, so the two cannot drift.
-/// This type is an addition only: no existing caller routes through it yet (SEC-016 PR 1b does that).
+/// The Validator's two signature-algorithm lists (<c>ValidationEngine</c>'s crypto-policy rule and
+/// <c>TransactionValidator.ValidateSignatures</c>) resolve through <see cref="TryResolveForSignature"/>
+/// (SEC-016 PR 1b), so they cannot disagree with each other or with this table.
 /// </para>
 /// </remarks>
 public static class AlgorithmRegistry
@@ -114,6 +116,45 @@ public static class AlgorithmRegistry
         Enum.IsDefined(network) && ByNetwork.TryGetValue(network, out var descriptor)
             ? descriptor
             : throw new UnknownAlgorithmException(network);
+
+    /// <summary>
+    /// Resolves a name that labels a transaction signature, and accepts it only if the algorithm can
+    /// sign and is not <see cref="AlgorithmStatus.Disabled"/>. The single rule behind every Validator
+    /// signature-algorithm check (SEC-016 PR 1b), so the lists cannot drift apart again.
+    /// </summary>
+    /// <remarks>
+    /// Name resolution is <see cref="TryResolve"/>'s: canonical names and aliases, case-insensitive;
+    /// numeric, padded, empty and unknown names are refused. A key-encapsulation-only algorithm such
+    /// as ML-KEM-768 is refused, because it cannot have produced a signature. Per-register policy
+    /// (accepted or required algorithms) is not consulted; that is SEC-018.
+    /// </remarks>
+    /// <param name="name">The algorithm name carried on the signature.</param>
+    /// <param name="descriptor">The matching descriptor when accepted; otherwise <c>null</c>.</param>
+    /// <returns><c>true</c> when the name resolves to an enabled signing algorithm.</returns>
+    public static bool TryResolveForSignature(string? name, [NotNullWhen(true)] out AlgorithmDescriptor? descriptor)
+    {
+        if (TryResolve(name, out var resolved)
+            && (resolved.Purpose & AlgorithmPurpose.Sign) != 0
+            && resolved.Status != AlgorithmStatus.Disabled)
+        {
+            descriptor = resolved;
+            return true;
+        }
+
+        descriptor = null;
+        return false;
+    }
+
+    /// <summary>
+    /// The canonical names of every enabled signing algorithm, in <see cref="WalletNetworks"/>
+    /// declaration order: exactly the names <see cref="TryResolveForSignature"/> accepts canonically.
+    /// For error messages that tell a caller what would have been accepted.
+    /// </summary>
+    public static IReadOnlyList<string> SignatureAlgorithmNames =>
+        Descriptors
+            .Where(d => (d.Purpose & AlgorithmPurpose.Sign) != 0 && d.Status != AlgorithmStatus.Disabled)
+            .Select(d => d.CanonicalName)
+            .ToArray();
 
     /// <summary>
     /// Asserts that an algorithm supports a purpose.

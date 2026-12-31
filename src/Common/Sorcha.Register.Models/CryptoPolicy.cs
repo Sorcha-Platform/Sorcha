@@ -131,33 +131,6 @@ public class CryptoPolicy
 
         return true;
     }
-
-    /// <summary>
-    /// Known algorithm identifiers used across crypto policies.
-    /// </summary>
-    public static class KnownAlgorithms
-    {
-        public const string ED25519 = "ED25519";
-        public const string NISTP256 = "NISTP256";
-        public const string RSA4096 = "RSA4096";
-        public const string ML_DSA_65 = "ML-DSA-65";
-        public const string SLH_DSA_128s = "SLH-DSA-128s";
-        public const string ML_KEM_768 = "ML-KEM-768";
-        public const string XCHACHA20_POLY1305 = "XCHACHA20-POLY1305";
-        public const string AES_256_GCM = "AES-256-GCM";
-        public const string SHA_256 = "SHA-256";
-        public const string SHA_512 = "SHA-512";
-        public const string BLAKE2B_256 = "BLAKE2B-256";
-
-        /// <summary>
-        /// All known algorithm identifiers.
-        /// </summary>
-        public static readonly string[] All =
-        [
-            ED25519, NISTP256, RSA4096, ML_DSA_65, SLH_DSA_128s, ML_KEM_768,
-            XCHACHA20_POLY1305, AES_256_GCM, SHA_256, SHA_512, BLAKE2B_256
-        ];
-    }
 }
 
 /// <summary>

@@ -5,6 +5,7 @@ using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Sorcha.Cryptography.Utilities;
 using Sorcha.Cryptography.Interfaces;
 using Sorcha.Register.Core.Managers;
 using Sorcha.Register.Models;
@@ -373,8 +374,9 @@ public class RegisterCreationOrchestrator : IRegisterCreationOrchestrator
                     {
                         ValidatorId = docketSignResult.WalletAddress,
                         PublicKey = Convert.ToBase64String(docketSignResult.PublicKey),
-                        Algorithm = Enum.TryParse<SignatureAlgorithm>(docketSignResult.Algorithm, true, out var alg)
-                            ? alg : SignatureAlgorithm.ED25519,
+                        // SEC-016 F6: resolve, never default. A failed parse used to label the
+                        // roster entry ED25519 whatever key had signed.
+                        Algorithm = SignatureAlgorithmNames.ToSignatureEnum<SignatureAlgorithm>(docketSignResult.Algorithm),
                         DerivationContext = SorchaDerivationPaths.DocketSigning,
                         Status = ValidatorKeyStatus.Active,
                         AuthorizedAt = controlRecord.CreatedAt
@@ -384,8 +386,7 @@ public class RegisterCreationOrchestrator : IRegisterCreationOrchestrator
                         // Same node id as the docket-signing entry: one node, two purpose keys.
                         ValidatorId = docketSignResult.WalletAddress,
                         PublicKey = Convert.ToBase64String(publishSignResult.PublicKey),
-                        Algorithm = Enum.TryParse<SignatureAlgorithm>(publishSignResult.Algorithm, true, out var pubAlg)
-                            ? pubAlg : SignatureAlgorithm.ED25519,
+                        Algorithm = SignatureAlgorithmNames.ToSignatureEnum<SignatureAlgorithm>(publishSignResult.Algorithm),
                         DerivationContext = SorchaDerivationPaths.BlueprintPublish,
                         Status = ValidatorKeyStatus.Active,
                         AuthorizedAt = controlRecord.CreatedAt

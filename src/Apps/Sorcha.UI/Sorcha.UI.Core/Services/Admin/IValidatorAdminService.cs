@@ -39,10 +39,6 @@ public interface IValidatorAdminService
     Task<PoolSummaryViewModel> GetPoolMetricsAsync(CancellationToken ct = default);
     Task<CacheSummaryViewModel> GetCacheMetricsAsync(CancellationToken ct = default);
 
-    // Threshold
-    Task<List<ThresholdConfigViewModel>> GetThresholdStatusAsync(CancellationToken ct = default);
-    Task<ThresholdConfigViewModel> SetupThresholdAsync(ThresholdSetupRequest request, CancellationToken ct = default);
-
     // Config
     Task<ValidatorConfigViewModel> GetConfigAsync(CancellationToken ct = default);
 }

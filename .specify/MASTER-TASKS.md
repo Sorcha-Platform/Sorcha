@@ -1416,7 +1416,7 @@ These are the **Tier 1** trust improvements identified in the transaction archit
 | P2P-002 | Transaction distribution via gossip protocol (PEER-2) | P3 | 10h | 📋 | P2P gossip |
 | P2P-003 | gRPC streaming communication (PEER-3) | P3 | 8h | 📋 | Bidirectional streaming |
 | P2P-009 | Relay-aware communication for NAT'd peers (Feature 060) | P2 | 20h | ✅ | RelayCommunicationService, RelayMessageHandler, relay batch sync, periodic poll, semaphore guards — PR #65 |
-| P2P-004 | BLS12-381 threshold coordination for distributed docket signing | P3 | 24h | 📋 | t-of-n validation |
+| P2P-004 | BLS12-381 threshold coordination for distributed docket signing | P3 | 24h | ❌ | Removed (SEC-016 / D10): BLS has no consensus use |
 | P2P-005 | Fork detection in Validator Service | P3 | 16h | 📋 | Chain fork handling |
 | P2P-006 | Decentralized consensus / leader election | P3 | 32h | 📋 | Beyond simple quorum |
 | P2P-007 | Enclave support for Validator (trusted execution) | P3 | 24h | 📋 | SGX/TDX integration |

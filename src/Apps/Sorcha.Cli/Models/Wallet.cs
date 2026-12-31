@@ -39,8 +39,12 @@ public class RecoverSystemWalletApiRequest
     [JsonPropertyName("mnemonic")]
     public string Mnemonic { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The algorithm the phrase was created with. Required: the Wallet Service refuses a recover
+    /// without it (SEC-016), because the wrong algorithm derives a different, valid key.
+    /// </summary>
     [JsonPropertyName("algorithm")]
-    public string Algorithm { get; set; } = "ED25519";
+    public string Algorithm { get; set; } = string.Empty;
 }
 
 /// <summary>
