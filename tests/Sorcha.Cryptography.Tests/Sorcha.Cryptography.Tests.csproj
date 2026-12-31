@@ -22,6 +22,8 @@
     </PackageReference>
     <PackageReference Include="FluentAssertions" />
     <PackageReference Include="Moq" />
+    <!-- SEC-016: real host startup for the Cryptography:Default*Algorithm ValidateOnStart tests. -->
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
   </ItemGroup>
 
   <ItemGroup>

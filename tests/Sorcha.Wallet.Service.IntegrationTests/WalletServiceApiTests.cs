@@ -268,6 +268,102 @@ public class WalletServiceApiTests
         result.SignedAt.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromMinutes(1));
     }
 
+    /// <summary>
+    /// SEC-016 F4: the sign response names the algorithm that signed, on the primary-key path and
+    /// on the derivation-path (purpose key) path. Before this, the field did not exist and every
+    /// caller guessed ED25519.
+    /// </summary>
+    [Theory]
+    [InlineData("ED25519", null, "ED25519")]
+    [InlineData("ED25519", "sorcha:docket-signing", "ED25519")]
+    [InlineData("NISTP256", null, "NISTP256")]
+    [InlineData("NISTP256", "sorcha:register-attestation", "NISTP256")]
+    [InlineData("ML-DSA-65", null, "ML-DSA-65")]
+    // No ML-DSA-65 derivation-path row: a derivation-path signature from an ML-DSA-65 wallet fails
+    // today (500, "A BIP32 seed should be between 16 and 64 bytes"), because the legacy-leaf chain
+    // feeds the 4,032-byte ML-DSA private key to BIP32. Pre-existing; SEC-016 PR 7 (research F2/F3).
+    [InlineData("P-256", null, "NISTP256")] // an alias stored at create comes back canonical
+    public async Task SignTransaction_ReturnsTheSigningAlgorithm(
+        string walletAlgorithm, string? derivationPath, string expectedAlgorithm)
+    {
+        var createResponse = await _client.PostAsJsonAsync("/api/v1/wallets", new CreateWalletRequest
+        {
+            Name = $"Algorithm {walletAlgorithm} Wallet",
+            Algorithm = walletAlgorithm,
+            WordCount = 12
+        });
+        createResponse.StatusCode.Should().Be(HttpStatusCode.Created);
+        var wallet = (await createResponse.Content.ReadFromJsonAsync<CreateWalletResponse>())!.Wallet;
+
+        var response = await _client.PostAsJsonAsync($"/api/v1/wallets/{wallet.Address}/sign", new SignTransactionRequest
+        {
+            TransactionData = Convert.ToBase64String(new byte[32]),
+            DerivationPath = derivationPath,
+            IsPreHashed = true
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var result = await response.Content.ReadFromJsonAsync<SignTransactionResponse>();
+        result!.Algorithm.Should().Be(expectedAlgorithm);
+        if (derivationPath is not null)
+        {
+            result.PublicKey.Should().NotBe(wallet.PublicKey,
+                "a derivation-path signature is made with the derived purpose key, whose algorithm is reported");
+        }
+    }
+
+    /// <summary>
+    /// SEC-016: a system-wallet recover without an algorithm is refused, never given the configured
+    /// default. The wrong algorithm derives a different, valid key from the same phrase.
+    /// </summary>
+    [Theory]
+    [InlineData(false, null)]   // property absent
+    [InlineData(true, null)]    // explicit null
+    [InlineData(true, "")]
+    [InlineData(true, "ML-KEM-768")] // cannot sign
+    public async Task RecoverSystemWallet_NoUsableAlgorithm_ReturnsBadRequest(bool include, string? algorithm)
+    {
+        const string phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        object body = include
+            ? new { validatorId = $"v-{Guid.NewGuid():N}", mnemonic = phrase, algorithm }
+            : new { validatorId = $"v-{Guid.NewGuid():N}", mnemonic = phrase };
+
+        // CanRecoverSystemWallet admits a service-tier caller; the 400 must come from the algorithm
+        // check, not from authorization.
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/wallets/system/recover")
+        {
+            Content = JsonContent.Create(body)
+        };
+        request.Headers.Add("X-Test-Token-Type", "service");
+        var response = await _client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        if (include)
+        {
+            (await response.Content.ReadAsStringAsync()).Should().Contain("algorithm");
+        }
+    }
+
+    [Fact]
+    public async Task RecoverSystemWallet_ExplicitAlgorithm_IsCreated()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/wallets/system/recover")
+        {
+            Content = JsonContent.Create(new
+            {
+                validatorId = $"v-{Guid.NewGuid():N}",
+                mnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+                algorithm = "ED25519"
+            })
+        };
+        request.Headers.Add("X-Test-Token-Type", "service");
+
+        var response = await _client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created,
+            "the same request with the algorithm named succeeds, so the 400s above come from the algorithm check");
+    }
+
     [Fact]
     public async Task SignTransaction_ShouldReturnBadRequest_WhenInvalidBase64()
     {

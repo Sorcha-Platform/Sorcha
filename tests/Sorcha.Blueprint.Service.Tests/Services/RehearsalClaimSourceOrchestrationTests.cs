@@ -230,6 +230,7 @@ public class RehearsalClaimSourceOrchestrationTests
             _sandboxProvider.Object,
             metrics,
             NullLogger<RehearsalOrchestrationService>.Instance,
+            Microsoft.Extensions.Options.Options.Create(new Sorcha.Cryptography.Configuration.CryptographyDefaultsOptions()),
             new ExecutableDefinitionHasher(),
             // This harness drives the REAL ActionExecutionService but runs no InstanceProjector, so
             // nothing ever folds the submitted transaction. Post-F145 the step therefore always ends

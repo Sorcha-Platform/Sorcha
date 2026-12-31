@@ -31,6 +31,11 @@ var builder = WebApplication.CreateBuilder(args);
 // Add service defaults (OpenTelemetry, health checks, service discovery)
 builder.AddServiceDefaults();
 
+// SEC-016: the algorithm for NEW keys comes from Cryptography:DefaultSigningAlgorithm (and
+// DefaultEncryptionAlgorithm), validated against the algorithm registry at startup.
+Sorcha.Cryptography.Extensions.CryptographyServiceExtensions.AddCryptographyDefaults(
+    builder.Services, builder.Configuration);
+
 // Wire format: the shared SorchaJson shape (camelCase properties + kebab-case string enums).
 //
 // Minimal APIs already default to JsonSerializerDefaults.Web, so property casing is UNCHANGED by

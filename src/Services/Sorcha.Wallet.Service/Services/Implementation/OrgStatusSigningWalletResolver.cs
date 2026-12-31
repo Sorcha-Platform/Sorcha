@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Sorcha Contributors
 
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Sorcha.Cryptography.Configuration;
 using Sorcha.Wallet.Core.Domain;
 using Sorcha.Wallet.Core.Services.Implementation;
 using Sorcha.Wallet.Service.Services.Interfaces;
@@ -19,14 +21,17 @@ public sealed class OrgStatusSigningWalletResolver : IOrgStatusSigningWalletReso
     private const string NamePrefix = "citizen-status-signer-";
 
     private readonly WalletManager _walletManager;
+    private readonly IOptions<CryptographyDefaultsOptions> _cryptoDefaults;
     private readonly ILogger<OrgStatusSigningWalletResolver> _logger;
 
     /// <summary>Initialises a new instance of the <see cref="OrgStatusSigningWalletResolver"/> class.</summary>
     public OrgStatusSigningWalletResolver(
         WalletManager walletManager,
+        IOptions<CryptographyDefaultsOptions> cryptoDefaults,
         ILogger<OrgStatusSigningWalletResolver> logger)
     {
         _walletManager = walletManager ?? throw new ArgumentNullException(nameof(walletManager));
+        _cryptoDefaults = cryptoDefaults ?? throw new ArgumentNullException(nameof(cryptoDefaults));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -43,10 +48,12 @@ public sealed class OrgStatusSigningWalletResolver : IOrgStatusSigningWalletReso
             return match.Address;
         }
 
-        // ED25519 — fast deterministic signing, matches CitizenStatusListPublisher's
-        // EdDSA branch which avoids the per-signature randomness of ECDSA.
+        // SEC-016: the configured signing default (Ed25519 in Phase 1). The status-list JWS key is
+        // derived from this wallet at sorcha:citizen-status-signing and stays classical either way
+        // (CitizenStatusListPublisher.DeriveStatusKeyAsync falls back to ES256 for a non-classical
+        // wallet), because Token Status List verifiers are an external boundary.
         var (wallet, _) = await _walletManager.CreateWalletAsync(
-            name, "ED25519", owner, SystemTenant,
+            name, _cryptoDefaults.Value.ResolveSigningAlgorithm().CanonicalName, owner, SystemTenant,
             wordCount: 24,
             passphrase: null,
             signingModeOverride: null,

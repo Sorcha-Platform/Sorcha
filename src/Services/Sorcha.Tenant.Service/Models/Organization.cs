@@ -107,9 +107,11 @@ public class Organization
     public string? EncryptionPublicKey { get; set; }
 
     /// <summary>
-    /// Signing algorithm used by this organization's wallet. Default: "ED25519".
+    /// Signing algorithm of this organization's wallet, copied from the wallet when it is linked.
+    /// <c>null</c> while the organisation is awaiting its wallet (#1525): there is no default to
+    /// assume, because the wallet's algorithm is the org admin's choice (SEC-016).
     /// </summary>
-    public string? SigningAlgorithm { get; set; } = "ED25519";
+    public string? SigningAlgorithm { get; set; }
 }
 
 /// <summary>

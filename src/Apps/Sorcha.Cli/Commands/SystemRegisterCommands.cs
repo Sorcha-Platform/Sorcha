@@ -628,7 +628,7 @@ public class SystemRegisterVerifyCommand : Command
 /// Imports a genesis validator key into the local Wallet Service by recovering
 /// a wallet from the BIP39 mnemonic in the key file.
 /// </summary>
-public class SystemRegisterImportValidatorKeyCommand : Command
+public partial class SystemRegisterImportValidatorKeyCommand : Command
 {
     public SystemRegisterImportValidatorKeyCommand(
         HttpClientFactory clientFactory,
@@ -666,6 +666,15 @@ public class SystemRegisterImportValidatorKeyCommand : Command
                 }
 
                 var json = await File.ReadAllTextAsync(keyFilePath, ct);
+
+                // SEC-016: the algorithm is never assumed. Checked before the typed read, so a
+                // legacy file without the field gets an actionable message, not a JSON error.
+                if (KeyFileAlgorithmError(json) is { } algorithmError)
+                {
+                    ConsoleHelper.WriteError(algorithmError);
+                    return ExitCodes.ValidationError;
+                }
+
                 var keyFile = JsonSerializer.Deserialize<GenesisValidatorKeyFile>(json,
                     new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
 
@@ -701,7 +710,7 @@ public class SystemRegisterImportValidatorKeyCommand : Command
                 {
                     ValidatorId = validatorId,
                     Mnemonic = keyFile.Mnemonic,
-                    Algorithm = keyFile.Algorithm ?? "ED25519"
+                    Algorithm = keyFile.Algorithm
                 };
 
                 ConsoleHelper.WriteInfo(
@@ -748,6 +757,59 @@ public class SystemRegisterImportValidatorKeyCommand : Command
                 return ExitCodes.GeneralError;
             }
         });
+    }
+}
+
+public partial class SystemRegisterImportValidatorKeyCommand
+{
+    /// <summary>
+    /// Returns an operator-facing error when a validator key file does not state a usable signing
+    /// algorithm, or <c>null</c> when it does (SEC-016).
+    /// </summary>
+    /// <remarks>
+    /// Recovering a phrase under the wrong algorithm derives a different, perfectly valid key: the
+    /// import succeeds and the node silently signs with a key no roster knows. So an absent algorithm
+    /// is refused, never defaulted. Every ceremony-written key file carries the field.
+    /// </remarks>
+    /// <param name="json">The key file contents.</param>
+    /// <returns>The error message, or <c>null</c>.</returns>
+    internal static string? KeyFileAlgorithmError(string json)
+    {
+        string? algorithm = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var property in doc.RootElement.EnumerateObject())
+                {
+                    if (string.Equals(property.Name, "algorithm", StringComparison.OrdinalIgnoreCase)
+                        && property.Value.ValueKind == JsonValueKind.String)
+                    {
+                        algorithm = property.Value.GetString();
+                    }
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            return null; // Not JSON at all: the typed read reports that.
+        }
+
+        if (string.IsNullOrWhiteSpace(algorithm))
+        {
+            return "Key file has no \"algorithm\". The algorithm is never assumed, because recovering the "
+                + "phrase under the wrong one derives a different key. For a key file written before the "
+                + "field existed, add \"algorithm\": \"ED25519\" (the ceremony default at the time) and re-run.";
+        }
+
+        if (!AlgorithmRegistry.TryResolve(algorithm, out var descriptor)
+            || (descriptor.Purpose & AlgorithmPurpose.Sign) == 0)
+        {
+            return $"Key file \"algorithm\" '{algorithm}' is not a known signing algorithm.";
+        }
+
+        return null;
     }
 }
 

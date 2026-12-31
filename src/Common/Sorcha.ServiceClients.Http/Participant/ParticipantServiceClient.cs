@@ -265,6 +265,15 @@ public class ParticipantServiceClient : IParticipantServiceClient
         string? algorithm = null,
         CancellationToken cancellationToken = default)
     {
+        // SEC-016: this labels an EXISTING wallet, so there is no default to apply — guessing ED25519
+        // mislabels every other key. Checked before the try below, whose catch-all would otherwise turn
+        // the refusal into a silent "skipped".
+        if (string.IsNullOrWhiteSpace(algorithm))
+        {
+            throw new ArgumentException(
+                $"The algorithm of wallet {walletAddress} is required to auto-link it.", nameof(algorithm));
+        }
+
         try
         {
             await SetAuthHeaderAsync(cancellationToken);
@@ -275,7 +284,7 @@ public class ParticipantServiceClient : IParticipantServiceClient
                 organizationId,
                 walletAddress,
                 publicKey = publicKeyBase64 != null ? Convert.FromBase64String(publicKeyBase64) : Array.Empty<byte>(),
-                algorithm = algorithm ?? "ED25519"
+                algorithm
             };
 
             var response = await _httpClient.PostAsJsonAsync(

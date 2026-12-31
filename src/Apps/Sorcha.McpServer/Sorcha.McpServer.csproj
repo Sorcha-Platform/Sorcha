@@ -39,6 +39,9 @@
     <!-- Project References -->
     <ProjectReference Include="..\..\Common\Sorcha.ServiceClients\Sorcha.ServiceClients.csproj" />
     <ProjectReference Include="..\..\Common\Sorcha.ServiceDefaults\Sorcha.ServiceDefaults.csproj" />
+    <!-- SEC-016: the algorithm registry, so a signer's algorithm name resolves instead of
+         falling back to ED25519 (RegisterCreateTool.ParseAlgorithm). -->
+    <ProjectReference Include="..\..\Common\Sorcha.Cryptography\Sorcha.Cryptography.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -116,6 +116,7 @@ public class RehearsalOrchestrationServiceTests
             _sandboxProvider.Object,
             metrics,
             NullLogger<RehearsalOrchestrationService>.Instance,
+            Microsoft.Extensions.Options.Options.Create(new Sorcha.Cryptography.Configuration.CryptographyDefaultsOptions()),
             new ExecutableDefinitionHasher(),
             // Short projection wait so the timeout path is testable in milliseconds rather than the
             // 90s production default.
