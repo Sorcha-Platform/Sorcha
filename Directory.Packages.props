@@ -144,8 +144,6 @@
     <!-- Load Testing -->
     <PackageVersion Include="NBomber" Version="6.7.1" />
     <PackageVersion Include="NBomber.Http" Version="6.2.1" />
-    <!-- Crypto - BLS -->
-    <PackageVersion Include="Nethermind.MclBindings" Version="1.0.5" />
     <!-- Email -->
     <PackageVersion Include="MailKit" Version="4.18.2" />
     <!-- JSON Serialization -->
