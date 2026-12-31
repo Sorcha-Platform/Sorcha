@@ -8,7 +8,7 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
-using Sorcha.Wallet.Core.Domain.ValueObjects;
+using Sorcha.Wallet.Contracts.Constants;
 using Sorcha.Wallet.Core.Repositories.Interfaces;
 using Sorcha.Wallet.Core.Services.Interfaces;
 using Sorcha.Wallet.Service.Services.Implementation;
@@ -25,7 +25,7 @@ namespace Sorcha.Wallet.Service.Tests.Services;
 public sealed class HolderKeyServiceTests
 {
     private readonly Mock<IWalletRepository> _repoMock = new();
-    private readonly Mock<IKeyManagementService> _keyMgmtMock = new();
+    private readonly Mock<IPurposeKeyCustodian> _purposeKeysMock = new();
     private readonly IDistributedCache _cache = new MemoryDistributedCache(
         Options.Create(new MemoryDistributedCacheOptions()));
     private readonly HolderKeyService _service;
@@ -34,9 +34,22 @@ public sealed class HolderKeyServiceTests
     {
         _service = new HolderKeyService(
             _repoMock.Object,
-            _keyMgmtMock.Object,
+            _purposeKeysMock.Object,
             _cache,
             Mock.Of<ILogger<HolderKeyService>>());
+    }
+
+    private void SetupStoredKey(byte[] privateKey, byte[] publicKey, string algorithm)
+    {
+        // A fresh private-key copy per call: the service zeroes what it is given.
+        _purposeKeysMock
+            .Setup(p => p.GetAsync("ws1qcitizen1", SorchaDerivationPaths.CitizenHolder, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new PurposeKeyMaterial((byte[])privateKey.Clone(), publicKey, algorithm,
+                SorchaDerivationPaths.CitizenHolder, SorchaDerivationPaths.CitizenHolderPath));
+        _purposeKeysMock
+            .Setup(p => p.GetPublicKeyAsync("ws1qcitizen1", SorchaDerivationPaths.CitizenHolder, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new PurposeKeyPublic(publicKey, algorithm,
+                SorchaDerivationPaths.CitizenHolder, SorchaDerivationPaths.CitizenHolderPath));
     }
 
     private static WalletEntity CreateTestWallet(string algorithm = "ES256") => new()
@@ -52,25 +65,21 @@ public sealed class HolderKeyServiceTests
     };
 
     [Fact]
-    public async Task GetHolderPublicJwkAsync_DerivesAtSlot108()
+    public async Task GetHolderPublicJwkAsync_ReadsTheStoredSlot108Key()
     {
+        // SEC-016 D5 = A: the holder key is the one stored at slot 108 at create / restore. (Was
+        // GetHolderPublicJwkAsync_DerivesAtSlot108, which encoded derivation from the primary key.)
         var wallet = CreateTestWallet();
-        var masterKey = new byte[64];
-        DerivationPath? capturedPath = null;
-
         _repoMock.Setup(r => r.GetByAddressAsync("ws1qcitizen1", false, false, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(wallet);
-        _keyMgmtMock.Setup(k => k.DecryptPrivateKeyAsync(It.IsAny<string>(), It.IsAny<string>()))
-            .ReturnsAsync(masterKey);
-        _keyMgmtMock.Setup(k => k.DeriveKeyAtPathAsync(masterKey, It.IsAny<DerivationPath>(), "ES256"))
-            .Callback<byte[], DerivationPath, string>((_, path, _) => capturedPath = path)
-            .ReturnsAsync((new byte[32], GenerateP256PublicKeyBytes()));
+        SetupStoredKey(new byte[32], GenerateP256PublicKeyBytes(), "ES256");
 
         await _service.GetHolderPublicJwkAsync("ws1qcitizen1");
 
-        capturedPath.Should().NotBeNull();
-        capturedPath!.ToString().Should().Contain("108",
-            because: "citizen holder key uses index 108 in the derivation path");
+        SorchaDerivationPaths.ResolvePath(SorchaDerivationPaths.CitizenHolder).Should().EndWith("/108");
+        _purposeKeysMock.Verify(p => p.GetPublicKeyAsync("ws1qcitizen1", SorchaDerivationPaths.CitizenHolder, It.IsAny<CancellationToken>()), Times.Once,
+            "a public-key read must not decrypt the private key");
+        _purposeKeysMock.VerifyNoOtherCalls();
     }
 
     [Fact]
@@ -122,14 +131,10 @@ public sealed class HolderKeyServiceTests
         var publicKey = ecdsa.ExportSubjectPublicKeyInfo();
 
         var wallet = CreateTestWallet();
-        var masterKey = new byte[64];
 
         _repoMock.Setup(r => r.GetByAddressAsync("ws1qcitizen1", false, false, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(wallet);
-        _keyMgmtMock.Setup(k => k.DecryptPrivateKeyAsync(It.IsAny<string>(), It.IsAny<string>()))
-            .ReturnsAsync(masterKey);
-        _keyMgmtMock.Setup(k => k.DeriveKeyAtPathAsync(masterKey, It.IsAny<DerivationPath>(), "ES256"))
-            .ReturnsAsync((privateKey, publicKey));
+        SetupStoredKey(privateKey, publicKey, "ES256");
 
         var signingInput = System.Text.Encoding.UTF8.GetBytes("delegation-credential-payload");
 
@@ -202,13 +207,9 @@ public sealed class HolderKeyServiceTests
     public async Task GetDeliveryKeysAsync_Ed25519Wallet_MapsAlgorithmToEd25519()
     {
         var wallet = CreateTestWallet(algorithm: "ED25519");
-        var masterKey = new byte[64];
         _repoMock.Setup(r => r.GetByAddressAsync("ws1qcitizen1", false, false, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(wallet);
-        _keyMgmtMock.Setup(k => k.DecryptPrivateKeyAsync(It.IsAny<string>(), It.IsAny<string>()))
-            .ReturnsAsync(masterKey);
-        _keyMgmtMock.Setup(k => k.DeriveKeyAtPathAsync(masterKey, It.IsAny<DerivationPath>(), "ED25519"))
-            .ReturnsAsync((new byte[32], new byte[32]));
+        SetupStoredKey(new byte[32], new byte[32], "ED25519");
 
         var keys = await _service.GetDeliveryKeysAsync("ws1qcitizen1");
 
@@ -232,13 +233,9 @@ public sealed class HolderKeyServiceTests
     {
         var wallet = CreateTestWallet();
         wallet.PublicKey = null;
-        var masterKey = new byte[64];
         _repoMock.Setup(r => r.GetByAddressAsync("ws1qcitizen1", false, false, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(wallet);
-        _keyMgmtMock.Setup(k => k.DecryptPrivateKeyAsync(It.IsAny<string>(), It.IsAny<string>()))
-            .ReturnsAsync(masterKey);
-        _keyMgmtMock.Setup(k => k.DeriveKeyAtPathAsync(masterKey, It.IsAny<DerivationPath>(), "ES256"))
-            .ReturnsAsync((new byte[32], GenerateP256PublicKeyBytes()));
+        SetupStoredKey(new byte[32], GenerateP256PublicKeyBytes(), "ES256");
 
         var act = () => _service.GetDeliveryKeysAsync("ws1qcitizen1");
 
@@ -248,15 +245,11 @@ public sealed class HolderKeyServiceTests
     private void SetupHappyPath(out byte[] derivedPublic)
     {
         var wallet = CreateTestWallet();
-        var masterKey = new byte[64];
         derivedPublic = GenerateP256PublicKeyBytes();
 
         _repoMock.Setup(r => r.GetByAddressAsync("ws1qcitizen1", false, false, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(wallet);
-        _keyMgmtMock.Setup(k => k.DecryptPrivateKeyAsync(It.IsAny<string>(), It.IsAny<string>()))
-            .ReturnsAsync(masterKey);
-        _keyMgmtMock.Setup(k => k.DeriveKeyAtPathAsync(masterKey, It.IsAny<DerivationPath>(), "ES256"))
-            .ReturnsAsync((new byte[32], derivedPublic));
+        SetupStoredKey(new byte[32], derivedPublic, "ES256");
     }
 
     private static byte[] GenerateP256PublicKeyBytes()

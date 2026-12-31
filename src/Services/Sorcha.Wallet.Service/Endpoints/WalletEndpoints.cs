@@ -244,11 +244,14 @@ public static class WalletEndpoints
         walletGroup.MapPost("/{address}/sign", SignTransaction)
             .WithName("SignTransaction")
             .WithSummary("Sign a transaction")
-            .WithDescription("Sign transaction data with the wallet's private key. Returns a base64 signature plus the algorithm identifier so a verifier can pick the correct verify path.")
+            .WithDescription("Sign transaction data with the wallet's private key. Returns a base64 signature plus the algorithm identifier so a verifier can pick the correct verify path. " +
+                "With a derivationPath (a sorcha:* context or its BIP44 path) the wallet signs with the purpose key stored for that context when the wallet was created or restored, " +
+                "and reports that key's algorithm. A context the wallet holds no key for returns 409; it is never signed with another key.")
             .Produces<SignTransactionResponse>(StatusCodes.Status200OK)
             .ProducesValidationProblem()
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
             .WithOpenApi(operation =>
             {
                 // Spec 117 FR-006 — wallet signing MUST carry at least one example for
@@ -1141,6 +1144,31 @@ public static class WalletEndpoints
                     });
                 }
 
+                // SEC-016: a purpose key may not have the wallet's algorithm. At a co-key context (106 is
+                // always ES256; 105/108/109 are ES256 on a PQC companion) BOTH halves would sign with
+                // classical keys, and labelling them with the wallets' algorithms would present a
+                // classical signature as the post-quantum half. Check what would actually sign BEFORE
+                // signing: the PQC half must be a PQC signature algorithm and the classical half must not.
+                var classicalSigner = await walletManager.ResolveSigningAlgorithmAsync(
+                    address, request.DerivationPath, cancellationToken);
+                var pqcSigner = await walletManager.ResolveSigningAlgorithmAsync(
+                    request.PqcWalletAddress, request.DerivationPath, cancellationToken);
+                if (!WalletManager.IsHybridCompanionAlgorithm(pqcSigner)
+                    || WalletManager.IsHybridCompanionAlgorithm(classicalSigner))
+                {
+                    logger.LogWarning(
+                        "Hybrid signing refused for {Wallet} at {Path}: halves would sign with {Classical} + {Pqc}",
+                        address, request.DerivationPath ?? "(primary)", classicalSigner, pqcSigner);
+                    return Results.BadRequest(new ProblemDetails
+                    {
+                        Title = "Hybrid Signing Not Available Here",
+                        Detail = $"At derivation path '{request.DerivationPath ?? "(primary)"}' the halves would sign with "
+                            + $"{classicalSigner} and {pqcSigner}. A hybrid signature needs one classical and one "
+                            + "post-quantum signing key; sign this context without hybridMode.",
+                        Status = StatusCodes.Status400BadRequest
+                    });
+                }
+
                 // Sign concurrently with both wallets
                 var classicalTask = walletManager.SignTransactionWithAlgorithmAsync(
                     address, transactionData, request.DerivationPath, request.IsPreHashed, cancellationToken);
@@ -1154,9 +1182,10 @@ public static class WalletEndpoints
                 var hybrid = new HybridSignature
                 {
                     Classical = Convert.ToBase64String(classical.Signature),
-                    ClassicalAlgorithm = classicalWallet.Algorithm,
+                    // Labels come from the keys that actually signed, never the wallets.
+                    ClassicalAlgorithm = classical.Algorithm,
                     Pqc = Convert.ToBase64String(pqc.Signature),
-                    PqcAlgorithm = pqcWallet.Algorithm,
+                    PqcAlgorithm = pqc.Algorithm,
                     WitnessPublicKey = Convert.ToBase64String(pqc.PublicKey)
                 };
 
@@ -1201,6 +1230,19 @@ public static class WalletEndpoints
                 Detail = "Transaction data must be valid base64 encoded string",
                 Status = StatusCodes.Status400BadRequest
             });
+        }
+        catch (Sorcha.Wallet.Core.Exceptions.DerivedKeyNotFoundException ex)
+        {
+            // SEC-016 D5 = A: the wallet holds no stored key for this context. Purpose keys are derived
+            // only while the phrase is in hand, so this is a state of the wallet (409), not a missing
+            // wallet (404) and not a server fault. The message names the context; it carries no key.
+            logger.LogWarning("Wallet {Address} holds no purpose key for {Context}", ex.WalletAddress, ex.DerivationContext);
+            return Results.Json(new ProblemDetails
+            {
+                Title = "Derived Key Not Available",
+                Detail = ex.Message,
+                Status = StatusCodes.Status409Conflict
+            }, statusCode: StatusCodes.Status409Conflict);
         }
         catch (InvalidOperationException ex) when (ex.Message.Contains("not found"))
         {

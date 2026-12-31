@@ -16,6 +16,7 @@ public class WalletGrpcServiceTests
     private readonly Mock<IWalletRepository> _mockRepository;
     private readonly Mock<IKeyManagementService> _mockKeyManagement;
     private readonly Mock<ICryptoModule> _mockCryptoModule;
+    private readonly Mock<IPurposeKeyCustodian> _mockPurposeKeys;
     private readonly WalletGrpcService _service;
     private readonly ServerCallContext _context;
 
@@ -30,12 +31,14 @@ public class WalletGrpcServiceTests
         _mockRepository = new Mock<IWalletRepository>();
         _mockKeyManagement = new Mock<IKeyManagementService>();
         _mockCryptoModule = new Mock<ICryptoModule>();
+        _mockPurposeKeys = new Mock<IPurposeKeyCustodian>();
 
         _service = new WalletGrpcService(
             _mockLogger.Object,
             _mockRepository.Object,
             _mockKeyManagement.Object,
-            _mockCryptoModule.Object);
+            _mockCryptoModule.Object,
+            _mockPurposeKeys.Object);
 
         _context = CreateTestContext();
 
@@ -82,7 +85,7 @@ public class WalletGrpcServiceTests
     public void Constructor_NullLogger_ThrowsArgumentNullException()
     {
         var act = () => new WalletGrpcService(
-            null!, _mockRepository.Object, _mockKeyManagement.Object, _mockCryptoModule.Object);
+            null!, _mockRepository.Object, _mockKeyManagement.Object, _mockCryptoModule.Object, _mockPurposeKeys.Object);
 
         act.Should().Throw<ArgumentNullException>().WithParameterName("logger");
     }
@@ -91,7 +94,7 @@ public class WalletGrpcServiceTests
     public void Constructor_NullRepository_ThrowsArgumentNullException()
     {
         var act = () => new WalletGrpcService(
-            _mockLogger.Object, null!, _mockKeyManagement.Object, _mockCryptoModule.Object);
+            _mockLogger.Object, null!, _mockKeyManagement.Object, _mockCryptoModule.Object, _mockPurposeKeys.Object);
 
         act.Should().Throw<ArgumentNullException>().WithParameterName("repository");
     }
@@ -100,7 +103,7 @@ public class WalletGrpcServiceTests
     public void Constructor_NullKeyManagement_ThrowsArgumentNullException()
     {
         var act = () => new WalletGrpcService(
-            _mockLogger.Object, _mockRepository.Object, null!, _mockCryptoModule.Object);
+            _mockLogger.Object, _mockRepository.Object, null!, _mockCryptoModule.Object, _mockPurposeKeys.Object);
 
         act.Should().Throw<ArgumentNullException>().WithParameterName("keyManagement");
     }
@@ -109,7 +112,7 @@ public class WalletGrpcServiceTests
     public void Constructor_NullCryptoModule_ThrowsArgumentNullException()
     {
         var act = () => new WalletGrpcService(
-            _mockLogger.Object, _mockRepository.Object, _mockKeyManagement.Object, null!);
+            _mockLogger.Object, _mockRepository.Object, _mockKeyManagement.Object, null!, _mockPurposeKeys.Object);
 
         act.Should().Throw<ArgumentNullException>().WithParameterName("cryptoModule");
     }
@@ -231,8 +234,10 @@ public class WalletGrpcServiceTests
     }
 
     [Fact]
-    public async Task SignData_WithDerivationPath_UsesDerivedKey()
+    public async Task SignData_WithDerivationPath_UsesTheStoredPurposeKey()
     {
+        // SEC-016 D5 = A. Was SignData_WithDerivationPath_UsesDerivedKey, which asserted a derivation
+        // from the primary key (DeriveKeyAtPathAsync on the decrypted leaf): the old behaviour.
         var wallet = CreateTestWallet();
         var derivedPrivate = new byte[64];
         var derivedPublic = new byte[32];
@@ -243,13 +248,10 @@ public class WalletGrpcServiceTests
             .Setup(r => r.GetByAddressAsync("ws11qtest123", false, false, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(wallet);
 
-        _mockKeyManagement
-            .Setup(k => k.DecryptPrivateKeyAsync("encrypted-key-data", "key-1"))
-            .ReturnsAsync(TestPrivateKey);
-
-        _mockKeyManagement
-            .Setup(k => k.DeriveKeyAtPathAsync(TestPrivateKey, It.IsAny<DerivationPath>(), "ED25519"))
-            .ReturnsAsync((derivedPrivate, derivedPublic));
+        _mockPurposeKeys
+            .Setup(p => p.GetAsync("ws11qtest123", "m/44'/0'/0'/0/102", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PurposeKeyMaterial(derivedPrivate, derivedPublic, "ED25519",
+                "sorcha:docket-signing", "m/44'/0'/0'/0/102"));
 
         _mockCryptoModule
             .Setup(c => c.SignAsync(It.IsAny<byte[]>(), (byte)WalletNetworks.ED25519, derivedPrivate, It.IsAny<CancellationToken>()))
@@ -259,7 +261,7 @@ public class WalletGrpcServiceTests
         {
             WalletId = "ws11qtest123",
             DataHash = ByteString.CopyFrom(TestDataHash),
-            DerivationPath = "m/44'/0'/0'/0/5"
+            DerivationPath = "m/44'/0'/0'/0/102"
         };
 
         var response = await _service.SignData(request, _context);
@@ -267,7 +269,31 @@ public class WalletGrpcServiceTests
         response.Signature.Should().NotBeEmpty();
         response.PublicKey.ToByteArray().Should().BeEquivalentTo(derivedPublic);
         _mockKeyManagement.Verify(k => k.DeriveKeyAtPathAsync(
-            TestPrivateKey, It.IsAny<DerivationPath>(), "ED25519"), Times.Once);
+            It.IsAny<byte[]>(), It.IsAny<DerivationPath>(), It.IsAny<string>()), Times.Never,
+            "a purpose key is never derived from the primary key");
+    }
+
+    [Fact]
+    public async Task SignData_PathTheWalletHoldsNoKeyFor_ThrowsFailedPrecondition()
+    {
+        var wallet = CreateTestWallet();
+        _mockRepository
+            .Setup(r => r.GetByAddressAsync("ws11qtest123", false, false, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(wallet);
+        _mockPurposeKeys
+            .Setup(p => p.GetAsync("ws11qtest123", "m/44'/0'/0'/0/5", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new Sorcha.Wallet.Core.Exceptions.DerivedKeyNotFoundException("ws11qtest123", "m/44'/0'/0'/0/5"));
+
+        var act = async () => await _service.SignData(new SignDataRequest
+        {
+            WalletId = "ws11qtest123",
+            DataHash = ByteString.CopyFrom(TestDataHash),
+            DerivationPath = "m/44'/0'/0'/0/5"
+        }, _context);
+
+        var ex = await act.Should().ThrowAsync<RpcException>();
+        ex.Which.StatusCode.Should().Be(StatusCode.FailedPrecondition);
+        ex.Which.Status.Detail.Should().Contain("m/44'/0'/0'/0/5");
     }
 
     [Fact]
@@ -379,9 +405,10 @@ public class WalletGrpcServiceTests
             .Setup(r => r.GetByAddressAsync("ws11qtest123", false, false, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(wallet);
 
-        _mockKeyManagement
-            .Setup(k => k.DecryptPrivateKeyAsync("encrypted-key-data", "key-1"))
-            .ReturnsAsync(TestPrivateKey);
+        // The custodian parses the path (as the real one does, through DerivationPath) and refuses it.
+        _mockPurposeKeys
+            .Setup(p => p.GetAsync("ws11qtest123", "invalid/path/format", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ArgumentException("Invalid derivation path", "path"));
 
         var request = new SignDataRequest
         {

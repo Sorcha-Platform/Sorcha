@@ -45,6 +45,12 @@ public class WalletDbContext : DbContext
     public DbSet<RecoveryKeyWrap> RecoveryKeyWraps => Set<RecoveryKeyWrap>();
 
     /// <summary>
+    /// Purpose keys derived from the BIP39 seed at create / restore and stored encrypted
+    /// (SEC-016 D5 = A).
+    /// </summary>
+    public DbSet<WalletDerivedKey> WalletDerivedKeys => Set<WalletDerivedKey>();
+
+    /// <summary>
     /// Recovery audit log (immutable trail of recovery operations)
     /// </summary>
     public DbSet<RecoveryAuditLog> RecoveryAuditLogs => Set<RecoveryAuditLog>();
@@ -137,6 +143,7 @@ public class WalletDbContext : DbContext
         ConfigureWalletTransaction(modelBuilder);
         ConfigureCredential(modelBuilder);
         ConfigureRecoveryKeyWrap(modelBuilder);
+        ConfigureWalletDerivedKey(modelBuilder);
         ConfigureRecoveryAuditLog(modelBuilder);
         ConfigureOrgMasterKey(modelBuilder);
         ConfigureDerivedKeyRecord(modelBuilder);
@@ -704,6 +711,67 @@ public class WalletDbContext : DbContext
 
             entity.HasIndex(e => new { e.WalletAddress, e.RecoveryPath })
                 .HasDatabaseName("IX_RecoveryKeyWraps_Wallet_Path");
+        });
+    }
+
+    // SEC-016 D5 = A: a wallet's purpose keys, derived from the BIP39 seed while the phrase was in
+    // hand and stored encrypted as the primary key is. One key per (wallet, context) and per
+    // (wallet, path): a second key for one context is exactly the divergence (F3) this table removes.
+    // Lengths fit the largest signing keys in the registry (ML-DSA-65: 4,032-byte private key,
+    // base64 ~5.4 KB once wrapped; 1,952-byte public key).
+    private static void ConfigureWalletDerivedKey(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<WalletDerivedKey>(entity =>
+        {
+            entity.ToTable("WalletDerivedKeys");
+
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id)
+                .HasDefaultValueSql("gen_random_uuid()");
+
+            entity.Property(e => e.WalletAddress)
+                .IsRequired()
+                .HasColumnType("text");
+
+            entity.Property(e => e.DerivationContext)
+                .IsRequired()
+                .HasMaxLength(128);
+
+            entity.Property(e => e.DerivationPath)
+                .IsRequired()
+                .HasMaxLength(256);
+
+            entity.Property(e => e.Algorithm)
+                .IsRequired()
+                .HasMaxLength(50);
+
+            entity.Property(e => e.PublicKey)
+                .IsRequired()
+                .HasMaxLength(8192);
+
+            entity.Property(e => e.EncryptedPrivateKey)
+                .IsRequired()
+                .HasMaxLength(16384);
+
+            entity.Property(e => e.EncryptionKeyId)
+                .IsRequired()
+                .HasMaxLength(512);
+
+            entity.Property(e => e.CreatedAt)
+                .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+            entity.HasOne(e => e.Wallet)
+                .WithMany(w => w.DerivedKeys)
+                .HasForeignKey(e => e.WalletAddress)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(e => new { e.WalletAddress, e.DerivationContext })
+                .IsUnique()
+                .HasDatabaseName("IX_WalletDerivedKeys_Wallet_Context");
+
+            entity.HasIndex(e => new { e.WalletAddress, e.DerivationPath })
+                .IsUnique()
+                .HasDatabaseName("IX_WalletDerivedKeys_Wallet_Path");
         });
     }
 

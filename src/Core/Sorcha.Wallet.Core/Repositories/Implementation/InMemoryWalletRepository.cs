@@ -16,6 +16,7 @@ public class InMemoryWalletRepository : IWalletRepository
     private readonly ConcurrentDictionary<string, WalletEntity> _wallets = new();
     private readonly ConcurrentDictionary<string, List<WalletAddress>> _addresses = new();
     private readonly ConcurrentDictionary<string, List<WalletAccess>> _accessGrants = new();
+    private readonly ConcurrentDictionary<string, List<WalletDerivedKey>> _derivedKeys = new();
 
     /// <inheritdoc/>
     public Task AddAsync(WalletEntity wallet, CancellationToken cancellationToken = default)
@@ -24,6 +25,11 @@ public class InMemoryWalletRepository : IWalletRepository
             throw new ArgumentNullException(nameof(wallet));
 
         cancellationToken.ThrowIfCancellationRequested();
+
+        // Validate the derived keys BEFORE inserting anything, so a refused write leaves no wallet
+        // behind (EfCoreWalletRepository writes both in one SaveChanges, all or nothing).
+        var derivedKeys = wallet.DerivedKeys.Select(CloneDerivedKey).ToList();
+        RefuseDuplicateContexts(wallet.Address, derivedKeys, existing: []);
 
         if (!_wallets.TryAdd(wallet.Address, wallet))
         {
@@ -39,6 +45,12 @@ public class InMemoryWalletRepository : IWalletRepository
         if (wallet.Delegates.Any())
         {
             _accessGrants[wallet.Address] = wallet.Delegates.ToList();
+        }
+
+        // Saved with the wallet, as EfCoreWalletRepository saves the navigation in the same write.
+        if (derivedKeys.Count > 0)
+        {
+            _derivedKeys[wallet.Address] = derivedKeys;
         }
 
         return Task.CompletedTask;
@@ -94,6 +106,7 @@ public class InMemoryWalletRepository : IWalletRepository
         _wallets.TryRemove(address, out _);
         _addresses.TryRemove(address, out _);
         _accessGrants.TryRemove(address, out _);
+        _derivedKeys.TryRemove(address, out _);
 
         return Task.CompletedTask;
     }
@@ -380,7 +393,91 @@ public class InMemoryWalletRepository : IWalletRepository
         _wallets.Clear();
         _addresses.Clear();
         _accessGrants.Clear();
+        _derivedKeys.Clear();
     }
+
+    /// <inheritdoc/>
+    public Task<WalletDerivedKey?> GetDerivedKeyAsync(
+        string walletAddress,
+        string derivationPath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(walletAddress);
+        ArgumentException.ThrowIfNullOrWhiteSpace(derivationPath);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var key = _derivedKeys.TryGetValue(walletAddress, out var keys)
+            ? keys.FirstOrDefault(k => k.DerivationPath == derivationPath)
+            : null;
+        return Task.FromResult(key is null ? null : CloneDerivedKey(key));
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<WalletDerivedKey>> GetDerivedKeysAsync(
+        string walletAddress,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(walletAddress);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        IReadOnlyList<WalletDerivedKey> result = _derivedKeys.TryGetValue(walletAddress, out var keys)
+            ? keys.OrderBy(k => k.DerivationPath, StringComparer.Ordinal).Select(CloneDerivedKey).ToList()
+            : [];
+        return Task.FromResult(result);
+    }
+
+    /// <inheritdoc/>
+    public Task AddDerivedKeysAsync(
+        IEnumerable<WalletDerivedKey> keys,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        foreach (var group in keys.GroupBy(k => k.WalletAddress))
+        {
+            if (!_wallets.ContainsKey(group.Key))
+            {
+                throw new InvalidOperationException($"Wallet with address {group.Key} not found");
+            }
+
+            var existing = _derivedKeys.GetOrAdd(group.Key, _ => []);
+            var adding = group.Select(CloneDerivedKey).ToList();
+            RefuseDuplicateContexts(group.Key, adding, existing);
+            existing.AddRange(adding);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Mirrors the unique (WalletAddress, DerivationContext) and (WalletAddress, DerivationPath)
+    /// indexes of the relational store, so a test cannot pass here that would fail on Postgres.
+    /// </summary>
+    private static void RefuseDuplicateContexts(
+        string walletAddress, List<WalletDerivedKey> adding, List<WalletDerivedKey> existing)
+    {
+        var all = existing.Concat(adding).ToList();
+        if (all.GroupBy(k => k.DerivationContext).Any(g => g.Count() > 1)
+            || all.GroupBy(k => k.DerivationPath).Any(g => g.Count() > 1))
+        {
+            throw new InvalidOperationException(
+                $"Wallet {walletAddress} would hold two keys for one derivation context");
+        }
+    }
+
+    private static WalletDerivedKey CloneDerivedKey(WalletDerivedKey key) => new()
+    {
+        Id = key.Id,
+        WalletAddress = key.WalletAddress,
+        DerivationContext = key.DerivationContext,
+        DerivationPath = key.DerivationPath,
+        Algorithm = key.Algorithm,
+        PublicKey = key.PublicKey,
+        EncryptedPrivateKey = key.EncryptedPrivateKey,
+        EncryptionKeyId = key.EncryptionKeyId,
+        CreatedAt = key.CreatedAt
+    };
 
     /// <summary>
     /// Gets count of wallets (for testing).
@@ -407,6 +504,17 @@ public class InMemoryWalletRepository : IWalletRepository
             UpdatedAt = wallet.UpdatedAt,
             LastAccessedAt = wallet.LastAccessedAt,
             DeletedAt = wallet.DeletedAt,
+            // Every persisted field must survive a read, as in CloneAccess. These five were dropped,
+            // so an in-memory wallet read back as a different wallet: no recovery blob, Local signing,
+            // no KMS key, never a HAIP issuer. Found by SEC-016 PR 7, where the dropped blob made a
+            // restored wallet sign like an original and hid research finding F3.
+            EncryptedMasterKeyBlob = wallet.EncryptedMasterKeyBlob,
+            RecoveryEnabled = wallet.RecoveryEnabled,
+            SigningMode = wallet.SigningMode,
+            KmsKeyId = wallet.KmsKeyId,
+            HaipIssuer = wallet.HaipIssuer,
+            DerivedKeyRecordId = wallet.DerivedKeyRecordId,
+            CustodyMode = wallet.CustodyMode,
             Version = wallet.Version,
             RowVersion = wallet.RowVersion,
             Addresses = new List<WalletAddress>(),

@@ -1076,6 +1076,65 @@ namespace Sorcha.Wallet.Core.Migrations
                     b.ToTable("WalletAddresses", "wallet");
                 });
 
+            modelBuilder.Entity("Sorcha.Wallet.Core.Domain.Entities.WalletDerivedKey", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<string>("Algorithm")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.Property<string>("DerivationContext")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("DerivationPath")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("EncryptedPrivateKey")
+                        .IsRequired()
+                        .HasMaxLength(16384)
+                        .HasColumnType("character varying(16384)");
+
+                    b.Property<string>("EncryptionKeyId")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<string>("PublicKey")
+                        .IsRequired()
+                        .HasMaxLength(8192)
+                        .HasColumnType("character varying(8192)");
+
+                    b.Property<string>("WalletAddress")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WalletAddress", "DerivationContext")
+                        .IsUnique()
+                        .HasDatabaseName("IX_WalletDerivedKeys_Wallet_Context");
+
+                    b.HasIndex("WalletAddress", "DerivationPath")
+                        .IsUnique()
+                        .HasDatabaseName("IX_WalletDerivedKeys_Wallet_Path");
+
+                    b.ToTable("WalletDerivedKeys", "wallet");
+                });
+
             modelBuilder.Entity("Sorcha.Wallet.Core.Domain.Entities.WalletTransaction", b =>
                 {
                     b.Property<string>("TransactionId")
@@ -1235,6 +1294,17 @@ namespace Sorcha.Wallet.Core.Migrations
                     b.Navigation("Wallet");
                 });
 
+            modelBuilder.Entity("Sorcha.Wallet.Core.Domain.Entities.WalletDerivedKey", b =>
+                {
+                    b.HasOne("Sorcha.Wallet.Core.Domain.Entities.Wallet", "Wallet")
+                        .WithMany("DerivedKeys")
+                        .HasForeignKey("WalletAddress")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Wallet");
+                });
+
             modelBuilder.Entity("Sorcha.Wallet.Core.Domain.Entities.WalletTransaction", b =>
                 {
                     b.HasOne("Sorcha.Wallet.Core.Domain.Entities.Wallet", "Wallet")
@@ -1269,6 +1339,8 @@ namespace Sorcha.Wallet.Core.Migrations
                     b.Navigation("Addresses");
 
                     b.Navigation("Delegates");
+
+                    b.Navigation("DerivedKeys");
 
                     b.Navigation("RecoveryKeyWraps");
 

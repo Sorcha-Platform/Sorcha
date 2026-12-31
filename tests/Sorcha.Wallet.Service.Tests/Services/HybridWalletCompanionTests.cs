@@ -51,7 +51,9 @@ public class HybridWalletCompanionTests
             repository,
             new InMemoryEventPublisher(NullLogger<InMemoryEventPublisher>.Instance),
             NullLogger<WalletManager>.Instance,
-            Mock.Of<IRecoveryKeyService>());
+            Mock.Of<IRecoveryKeyService>(),
+            // The Wallet Service's own plan, so the co-key contexts exist exactly as in production.
+            purposeKeyCustodian: new PurposeKeyCustodian(kms, repository, new Sorcha.Wallet.Service.Services.Implementation.WalletServicePurposeKeyPlan()));
     }
 
     private async Task<(Sorcha.Wallet.Core.Domain.Entities.Wallet Classical, Sorcha.Wallet.Core.Domain.Entities.Wallet Pqc, Sorcha.Wallet.Core.Domain.ValueObjects.Mnemonic Mnemonic)>
@@ -125,7 +127,7 @@ public class HybridWalletCompanionTests
             [new Claim("token_type", "service"), new Claim("client_id", "service-blueprint")], "Test"))
     };
 
-    private async Task<IResult> SignHybridAsync(string address, string pqcAddress, HttpContext context)
+    private async Task<IResult> SignHybridAsync(string address, string pqcAddress, HttpContext context, string? derivationPath = null)
     {
         var method = typeof(WalletEndpoints).GetMethod("SignTransaction", BindingFlags.NonPublic | BindingFlags.Static);
         method.Should().NotBeNull();
@@ -135,6 +137,7 @@ public class HybridWalletCompanionTests
             IsPreHashed = true,
             HybridMode = true,
             PqcWalletAddress = pqcAddress,
+            DerivationPath = derivationPath,
         };
         var task = (Task<IResult>)method!.Invoke(null, [
             address, request, _manager, null,
@@ -179,5 +182,43 @@ public class HybridWalletCompanionTests
         var result = await SignHybridAsync(aliceClassical.Address, bobPqc.Address, ServiceContext());
 
         StatusOf(result).Should().Be(StatusCodes.Status403Forbidden);
+    }
+
+    // ── SEC-016: at a purpose context the halves sign with the STORED keys, whose algorithms may not
+    //    be the wallets'. A co-key context would give two classical signatures; labelled with the
+    //    wallets' algorithms, the "post-quantum" half would be a classical signature. ─────────────
+
+    [Theory]
+    [InlineData("sorcha:haip-issuer-signing")]       // slot 106: ES256 on both halves
+    [InlineData("sorcha:credential-holder-binding")] // slot 105: Ed25519 + ES256 on the PQC companion
+    public async Task HybridSigning_AtAContextWhereThePqcHalfIsClassical_IsRefused(string context)
+    {
+        var (classical, pqc, _) = await CreateHybridAsync("alice");
+
+        var result = await SignHybridAsync(classical.Address, pqc.Address, UserContext("alice"), context);
+
+        StatusOf(result).Should().Be(StatusCodes.Status400BadRequest,
+            "a hybrid signature whose post-quantum half is classical must not be produced");
+        ((IValueHttpResult)result).Value.Should().BeOfType<Microsoft.AspNetCore.Mvc.ProblemDetails>()
+            .Which.Title.Should().Be("Hybrid Signing Not Available Here");
+    }
+
+    [Fact]
+    public async Task HybridSigning_AtALedgerContext_LabelsEachHalfWithTheKeyThatSigned()
+    {
+        var (classical, pqc, _) = await CreateHybridAsync("alice");
+
+        var result = await SignHybridAsync(classical.Address, pqc.Address, UserContext("alice"), "sorcha:docket-signing");
+
+        StatusOf(result).Should().Be(200);
+        var response = (SignTransactionResponse)((IValueHttpResult)result).Value!;
+        var hybrid = Sorcha.Cryptography.Models.HybridSignature.FromJson(response.Signature)!;
+        hybrid.ClassicalAlgorithm.Should().Be("ED25519");
+        hybrid.PqcAlgorithm.Should().Be("ML-DSA-65");
+
+        var digest = System.Security.Cryptography.SHA256.HashData("tx"u8.ToArray());
+        (await new CryptoModule().VerifyAsync(Convert.FromBase64String(hybrid.Pqc!), digest,
+                (byte)Sorcha.Cryptography.Enums.WalletNetworks.ML_DSA_65, Convert.FromBase64String(hybrid.WitnessPublicKey!)))
+            .Should().Be(Sorcha.Cryptography.Enums.CryptoStatus.Success, "the PQC half really is an ML-DSA-65 signature");
     }
 }

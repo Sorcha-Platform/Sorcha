@@ -21,6 +21,7 @@ public class HaipIssuerCoKeyServiceTests
 {
     private readonly Mock<IWalletRepository> _repoMock = new();
     private readonly Mock<IKeyManagementService> _keyMgmtMock = new();
+    private readonly Mock<IPurposeKeyCustodian> _purposeKeysMock = new();
     private readonly HaipIssuerCoKeyService _service;
 
     public HaipIssuerCoKeyServiceTests()
@@ -28,6 +29,7 @@ public class HaipIssuerCoKeyServiceTests
         _service = new HaipIssuerCoKeyService(
             _repoMock.Object,
             _keyMgmtMock.Object,
+            _purposeKeysMock.Object,
             Mock.Of<ILogger<HaipIssuerCoKeyService>>());
     }
 
@@ -61,38 +63,43 @@ public class HaipIssuerCoKeyServiceTests
         algorithm.Should().Be("ES256");
         privateKey.Should().BeEquivalentTo(masterKey);
 
-        // DeriveKeyAtPathAsync should NOT have been called
+        // Neither a derivation nor a stored purpose key: the primary key IS the issuing key.
         _keyMgmtMock.Verify(k =>
             k.DeriveKeyAtPathAsync(It.IsAny<byte[]>(), It.IsAny<DerivationPath>(), It.IsAny<string>()),
+            Times.Never);
+        _purposeKeysMock.Verify(p => p.GetAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
 
     [Fact]
-    public async Task PqcPrimaryWallet_WithHaipIssuerFlag_DerivesClassicalCoKey()
+    public async Task PqcPrimaryWallet_WithHaipIssuerFlag_SignsWithTheStoredClassicalCoKey()
     {
-        // FR-030: PQC wallet derives a classical co-key
-        var masterKey = new byte[64];
-        var derivedPrivate = new byte[32];
-        var derivedPublic = new byte[65];
+        // FR-030 + SEC-016 D5 = A: a PQC wallet's classical co-key is the one stored at slot 106 when
+        // the wallet was created or restored. It is NOT derived from the primary key, which for
+        // ML-DSA-65 is a 4,032-byte key NBitcoin refuses as a BIP32 seed (research F2).
+        // (Replaces PqcPrimaryWallet_WithHaipIssuerFlag_DerivesClassicalCoKey, which encoded the old
+        // derive-from-the-leaf behaviour.)
+        var storedPrivate = new byte[32];
+        var storedPublic = new byte[64];
         var wallet = CreateTestWallet(algorithm: "ML-DSA-65", haipIssuer: true);
-        DerivationPath? capturedPath = null;
 
         _repoMock.Setup(r => r.GetByAddressAsync("ws1qissuer1", false, false, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(wallet);
-        _keyMgmtMock.Setup(k => k.DecryptPrivateKeyAsync(It.IsAny<string>(), It.IsAny<string>()))
-            .ReturnsAsync(masterKey);
-        _keyMgmtMock.Setup(k => k.DeriveKeyAtPathAsync(masterKey, It.IsAny<DerivationPath>(), "ES256"))
-            .Callback<byte[], DerivationPath, string>((_, path, _) => capturedPath = path)
-            .ReturnsAsync((derivedPrivate, derivedPublic));
+        _purposeKeysMock
+            .Setup(p => p.GetAsync("ws1qissuer1", SorchaDerivationPaths.HaipIssuerSigning, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PurposeKeyMaterial(storedPrivate, storedPublic, "ES256",
+                SorchaDerivationPaths.HaipIssuerSigning, SorchaDerivationPaths.HaipIssuerSigningPath));
 
         var (privateKey, publicKey, algorithm) = await _service.GetSigningKeyForHaipIssuanceAsync("ws1qissuer1");
 
-        algorithm.Should().Be("ES256", "HAIP co-key should default to ES256");
-        privateKey.Should().BeEquivalentTo(derivedPrivate);
-        publicKey.Should().BeEquivalentTo(derivedPublic);
-        capturedPath.Should().NotBeNull();
-        capturedPath!.ToString().Should().Contain("106",
-            because: "HAIP issuer co-key uses index 106 in the derivation path");
+        algorithm.Should().Be("ES256", "the stored HAIP co-key is ES256");
+        privateKey.Should().BeSameAs(storedPrivate);
+        publicKey.Should().BeSameAs(storedPublic);
+        _keyMgmtMock.Verify(k =>
+            k.DeriveKeyAtPathAsync(It.IsAny<byte[]>(), It.IsAny<DerivationPath>(), It.IsAny<string>()),
+            Times.Never, "a purpose key is never derived from the primary key");
+        _keyMgmtMock.Verify(k => k.DecryptPrivateKeyAsync(It.IsAny<string>(), It.IsAny<string>()),
+            Times.Never, "the PQC primary key is not touched to issue a HAIP credential");
     }
 
     [Fact]

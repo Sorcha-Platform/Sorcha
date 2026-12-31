@@ -173,6 +173,13 @@ The original wallet derives purpose keys from `ExtKey(leaf)`. A wallet restored 
 direct-master branch, `ExtKey(BIP39 seed)`. These give different keys at the same path, so a recovered
 org wallet's slot-100 governance key would not match the roster. **Needs an executing test.** It bears
 directly on the "restored wallet gets back the same keys" criterion.
+- **[ran, 2026-12-31, SEC-016 PR 7] Reproduced.** `PurposeKeyCustodyTests.F3_*` drives the real `WalletManager`,
+  `KeyManagementService` and `CryptoModule`: create a wallet, restore it from its phrase in a separate
+  repository, sign at `sorcha:docket-signing` on both. Before the fix the two public keys **differed** for
+  Ed25519, P-256 and SLH-DSA-128s, and ML-DSA-65 / SLH-DSA-192s threw (F2). Trap found on the way: the
+  in-memory repository's `CloneWallet` dropped `EncryptedMasterKeyBlob` (and four other fields), so a
+  restored wallet read back took the leaf branch like an original and the test **passed vacuously** until
+  the clone was fixed. Fixed by D5 = A; the same tests now pass for all five algorithms.
 
 **F4. The sign API never reports the algorithm.** [read] `SignTransactionResponse` has no `Algorithm`, and
 `WalletServiceClient.cs:190` substitutes `"ED25519"`. Every docket, vote, receipt, genesis and governance

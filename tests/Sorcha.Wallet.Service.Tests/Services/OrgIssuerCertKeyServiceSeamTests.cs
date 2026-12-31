@@ -10,11 +10,10 @@ using Microsoft.Extensions.Logging;
 using Moq;
 
 using Sorcha.Cryptography.Core;
-using Sorcha.Cryptography.Interfaces;
-using Sorcha.Wallet.Core.Domain.ValueObjects;
-using Sorcha.Wallet.Core.Encryption.Interfaces;
+using Sorcha.Cryptography.Utilities;
 using Sorcha.Wallet.Core.Encryption.Providers;
-using Sorcha.Wallet.Core.Repositories.Interfaces;
+using Sorcha.Wallet.Core.Events.Publishers;
+using Sorcha.Wallet.Core.Repositories.Implementation;
 using Sorcha.Wallet.Core.Services.Implementation;
 using Sorcha.Wallet.Core.Services.Interfaces;
 using Sorcha.Wallet.Service.Services.Implementation;
@@ -22,92 +21,82 @@ using Sorcha.Wallet.Service.Services.Interfaces;
 
 using Xunit;
 
-using WalletEntity = Sorcha.Wallet.Core.Domain.Entities.Wallet;
-
 namespace Sorcha.Wallet.Service.Tests.Services;
 
 /// <summary>
-/// Seam test for the HaipCoKey derivation path in <see cref="OrgIssuerCertKeyService"/> (Feature 181
-/// US4/US5). Unlike <see cref="OrgIssuerCertKeyServiceTests"/> — which mocks
-/// <c>IKeyManagementService.DeriveKeyAtPathAsync</c> directly and therefore cannot see a defect at the
-/// join between <see cref="OrgIssuerCertKeyService"/> and the real key-derivation path — this test wires
-/// up a REAL <see cref="KeyManagementService"/> (with a real <see cref="CryptoModule"/> and real
-/// <see cref="LocalEncryptionProvider"/>) so the real
-/// <see cref="Sorcha.Cryptography.Utilities.AlgorithmMapper"/> call inside
-/// <c>DeriveKeyAtPathAsync</c> actually executes. A mismatch between the "ES256" literal
-/// <see cref="OrgIssuerCertKeyService"/> passes and the aliases <c>AlgorithmMapper</c> accepts throws
-/// there and is swallowed by <see cref="OrgIssuerCertKeyService"/>'s catch-and-log, so the endpoint
-/// silently reports "not eligible" for every ED25519-primary org instead of failing loudly.
+/// Seam test for the HaipCoKey path in <see cref="OrgIssuerCertKeyService"/> (Feature 181 US4/US5).
+/// Unlike <see cref="OrgIssuerCertKeyServiceTests"/>, which mocks the key source, this one creates the
+/// wallet through the REAL <see cref="WalletManager"/> with the Wallet Service's real
+/// <see cref="WalletServicePurposeKeyPlan"/>, a real <see cref="KeyManagementService"/>,
+/// <see cref="CryptoModule"/> and <see cref="LocalEncryptionProvider"/>. So the join it proves is the
+/// whole one: the ES256 key stored at slot 106 when the wallet was created is the key the cert rail
+/// resolves and signs with.
 /// </summary>
+/// <remarks>
+/// <para>
+/// History: this used to encrypt a raw 32-byte "master key" and let the service derive the co-key from
+/// it (the leaf). SEC-016 D5 = A removed that derivation: for an ML-DSA-65 org the leaf is a 4,032-byte
+/// key NBitcoin refuses as a BIP32 seed (research F2), so a PQC org could never get a cert key. The
+/// ML-DSA-65 case below is the regression for that.
+/// </para>
+/// <para>
+/// Still pinned: <see cref="OrgIssuerCertKeyService"/>'s catch-and-log turns any failure into "not
+/// eligible", so a mismatch between the "ES256" name the plan stores and the aliases
+/// <c>AlgorithmMapper</c> accepts (#1687), or a non-deterministic P-256 derivation (#1679), would make
+/// every org silently ineligible instead of failing loudly. Both are covered by the round trip.
+/// </para>
+/// </remarks>
 public class OrgIssuerCertKeyServiceSeamTests
 {
-    private readonly Mock<IWalletRepository> _repo = new();
-    private readonly KeyManagementService _realKeyManagement;
-    private readonly OrgIssuerCertKeyService _service;
-
-    public OrgIssuerCertKeyServiceSeamTests()
+    [Theory]
+    [InlineData("ED25519")]
+    [InlineData("ML-DSA-65")]
+    public async Task Resolve_OrgWalletCreatedNormally_SignsWithItsStoredHaipCoKey(string algorithm)
     {
-        var encryptionProvider = new LocalEncryptionProvider(Mock.Of<ILogger<LocalEncryptionProvider>>());
-        _realKeyManagement = new KeyManagementService(
-            (IKeyProtectionProvider)encryptionProvider,
-            new CryptoModule(),
-            Mock.Of<IWalletUtilities>(),
+        // Arrange — the real create path, exactly as POST /api/v1/wallets wires it.
+        var repository = new InMemoryWalletRepository();
+        var crypto = new CryptoModule();
+        var keyManagement = new KeyManagementService(
+            new LocalEncryptionProvider(Mock.Of<ILogger<LocalEncryptionProvider>>()),
+            crypto,
+            new WalletUtilities(),
             Mock.Of<ILogger<KeyManagementService>>());
+        var custodian = new PurposeKeyCustodian(keyManagement, repository, new WalletServicePurposeKeyPlan());
+        var walletManager = new WalletManager(
+            keyManagement,
+            new TransactionService(crypto, new HashProvider(), Mock.Of<ILogger<TransactionService>>()),
+            new DelegationService(repository, Mock.Of<ILogger<DelegationService>>()),
+            repository,
+            new InMemoryEventPublisher(Mock.Of<ILogger<InMemoryEventPublisher>>()),
+            Mock.Of<ILogger<WalletManager>>(),
+            Mock.Of<IRecoveryKeyService>(),
+            purposeKeyCustodian: custodian);
 
-        _service = new OrgIssuerCertKeyService(_repo.Object, _realKeyManagement, Mock.Of<ILogger<OrgIssuerCertKeyService>>());
-    }
+        var (wallet, _) = await walletManager.CreateWalletAsync("Seam Org Wallet", algorithm, "org-seam", "tenant-seam", wordCount: 12);
 
-    [Fact]
-    public async Task Resolve_Ed25519PrimaryOrgWallet_DerivesRealHaipCoKey()
-    {
-        // Arrange — an ED25519-primary org wallet, with its 32-byte master key encrypted through the
-        // SAME real KeyManagementService instance the service under test will decrypt it with, exactly
-        // mirroring what is stored at rest in production.
-        var masterKey = RandomNumberGenerator.GetBytes(32);
-        var (encryptedPrivateKey, keyId) = await _realKeyManagement.EncryptPrivateKeyAsync(masterKey, "seam-test-key");
-
-        _repo.Setup(r => r.GetByAddressAsync("ws1qseam", false, false, false, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new WalletEntity
-            {
-                Address = "ws1qseam",
-                EncryptedPrivateKey = encryptedPrivateKey,
-                EncryptionKeyId = keyId,
-                Algorithm = "ED25519",
-                Owner = "org-seam",
-                Tenant = "tenant-seam",
-                Name = "Seam Org Wallet",
-                PublicKey = Convert.ToBase64String(new byte[32]), // ED25519 primary public key — irrelevant to the co-key path
-                HaipIssuer = false,
-            });
+        IOrgIssuerCertKeyService service = new OrgIssuerCertKeyService(
+            repository, keyManagement, custodian, Mock.Of<ILogger<OrgIssuerCertKeyService>>());
 
         // Act — go through the public IOrgIssuerCertKeyService surface only.
-        IOrgIssuerCertKeyService service = _service;
-        var resolution = await service.ResolveAsync("ws1qseam");
+        var resolution = await service.ResolveAsync(wallet.Address);
 
-        // Assert — the real derivation actually completed and produced a real, usable P-256 key.
+        // Assert — a real, usable P-256 key was found.
         resolution.Eligible.Should().BeTrue(
-            "an ED25519-primary org wallet is eligible via the HaipCoKey derivation path — {0}", resolution.Reason);
+            "a {0}-primary org wallet is eligible via its stored HaipCoKey — {1}", algorithm, resolution.Reason);
         resolution.BoundKeySource.Should().Be("HaipCoKey");
         resolution.PublicKeySpki.Should().NotBeNull();
 
-        // Decode the SPKI back to its raw EC point to prove it is a genuine 64-byte (32+32) P-256 point,
-        // not a mock echoing whatever shape a test handed it.
         using var ecdsa = ECDsa.Create();
         ecdsa.ImportSubjectPublicKeyInfo(resolution.PublicKeySpki!, out _);
         var parameters = ecdsa.ExportParameters(false);
-        var rawPoint = parameters.Q.X!.Concat(parameters.Q.Y!).ToArray();
-        rawPoint.Should().HaveCount(64, "a P-256 public point is 32-byte X concatenated with 32-byte Y");
+        parameters.Q.X!.Concat(parameters.Q.Y!).Should().HaveCount(64,
+            "a P-256 public point is 32-byte X concatenated with 32-byte Y");
 
-        // And prove the derived key is actually usable end to end: TryResolveAsync is called AGAIN,
-        // independently, by SignPreHashedAsync (needPrivate: true) — a fresh master-key decrypt and a
-        // fresh HaipCoKey derivation, not a cached value from the ResolveAsync call above. The signature
-        // it produces must verify against the SPKI ResolveAsync returned, proving the derivation is
-        // genuinely deterministic (#1679 — CryptoModule.GenerateNISTP256KeySetAsync used to ignore its
-        // seed and hand back a fresh random P-256 key on every call, so this round trip could never pass;
-        // fixed alongside the #1687 ES256 alias fix in this PR).
+        // SignPreHashedAsync resolves AGAIN, independently (needPrivate: true). Its signature must verify
+        // against the SPKI ResolveAsync returned: the stored private and public halves belong together.
         var digest = SHA256.HashData("seam-test-payload"u8.ToArray());
-        var signature = await service.SignPreHashedAsync("ws1qseam", digest);
+        var signature = await service.SignPreHashedAsync(wallet.Address, digest);
         ecdsa.VerifyHash(digest, signature).Should().BeTrue(
-            "the HaipCoKey derivation must be deterministic — a later independent derivation must sign with the SAME key ResolveAsync reported");
+            "the stored HaipCoKey must sign with the same key ResolveAsync reported");
     }
 }

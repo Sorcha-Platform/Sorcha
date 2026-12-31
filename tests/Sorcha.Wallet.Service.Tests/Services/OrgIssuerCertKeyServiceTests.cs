@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Moq;
+using Sorcha.Wallet.Contracts.Constants;
 using Sorcha.Wallet.Core.Domain.ValueObjects;
 using Sorcha.Wallet.Core.Repositories.Interfaces;
 using Sorcha.Wallet.Core.Services.Interfaces;
@@ -24,10 +25,12 @@ public class OrgIssuerCertKeyServiceTests
 {
     private readonly Mock<IWalletRepository> _repo = new();
     private readonly Mock<IKeyManagementService> _keyMgmt = new();
+    private readonly Mock<IPurposeKeyCustodian> _purposeKeys = new();
     private readonly OrgIssuerCertKeyService _service;
 
     public OrgIssuerCertKeyServiceTests()
-        => _service = new OrgIssuerCertKeyService(_repo.Object, _keyMgmt.Object, Mock.Of<ILogger<OrgIssuerCertKeyService>>());
+        => _service = new OrgIssuerCertKeyService(
+            _repo.Object, _keyMgmt.Object, _purposeKeys.Object, Mock.Of<ILogger<OrgIssuerCertKeyService>>());
 
     private static (byte[] D, byte[] Point64, byte[] Spki) NewP256Key()
     {
@@ -70,15 +73,23 @@ public class OrgIssuerCertKeyServiceTests
     }
 
     [Fact]
-    public async Task Resolve_Ed25519Primary_DerivesHaipCoKey_And_SignVerifies()
+    public async Task Resolve_Ed25519Primary_UsesStoredHaipCoKey_And_SignVerifies()
     {
+        // SEC-016 D5 = A: the co-key is the ES256 key stored at slot 106 at create / restore. (Was
+        // Resolve_Ed25519Primary_DerivesHaipCoKey_And_SignVerifies, which mocked a derivation from the
+        // primary key and so encoded the old behaviour.)
         var (d, point, _) = NewP256Key();
         _repo.Setup(r => r.GetByAddressAsync("ws1qorg", false, false, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Wallet("ED25519"));
-        _keyMgmt.Setup(k => k.DecryptPrivateKeyAsync("enc", "k1")).ReturnsAsync(() => new byte[64]);
-        // Fresh clones per call — the service zeroises the derived private key after use.
-        _keyMgmt.Setup(k => k.DeriveKeyAtPathAsync(It.IsAny<byte[]>(), It.IsAny<DerivationPath>(), "ES256"))
-            .ReturnsAsync(() => ((byte[])d.Clone(), (byte[])point.Clone()));
+        // Fresh clones per call — the service zeroises the private key after use.
+        _purposeKeys
+            .Setup(p => p.GetAsync("ws1qorg", SorchaDerivationPaths.HaipIssuerSigning, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new PurposeKeyMaterial((byte[])d.Clone(), (byte[])point.Clone(), "ES256",
+                SorchaDerivationPaths.HaipIssuerSigning, SorchaDerivationPaths.HaipIssuerSigningPath));
+        _purposeKeys
+            .Setup(p => p.GetPublicKeyAsync("ws1qorg", SorchaDerivationPaths.HaipIssuerSigning, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new PurposeKeyPublic((byte[])point.Clone(), "ES256",
+                SorchaDerivationPaths.HaipIssuerSigning, SorchaDerivationPaths.HaipIssuerSigningPath));
 
         var resolution = await _service.ResolveAsync("ws1qorg");
         resolution.Eligible.Should().BeTrue();
@@ -86,6 +97,26 @@ public class OrgIssuerCertKeyServiceTests
         resolution.PublicKeySpki.Should().NotBeNull();
 
         await AssertSignRoundTripAsync(resolution.PublicKeySpki!);
+        _keyMgmt.Verify(k => k.DeriveKeyAtPathAsync(It.IsAny<byte[]>(), It.IsAny<DerivationPath>(), It.IsAny<string>()),
+            Times.Never, "the co-key is never derived from the primary key");
+    }
+
+    [Fact]
+    public async Task Resolve_WalletWithoutAStoredCoKey_ReportsNotEligible_AndDoesNotDerive()
+    {
+        // A wallet with no slot-106 row (e.g. created without its phrase in hand) is not eligible. It is
+        // never given a co-key derived from something else.
+        _repo.Setup(r => r.GetByAddressAsync("ws1qorg", false, false, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Wallet("ML-DSA-65"));
+        _purposeKeys
+            .Setup(p => p.GetPublicKeyAsync("ws1qorg", SorchaDerivationPaths.HaipIssuerSigning, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new Sorcha.Wallet.Core.Exceptions.DerivedKeyNotFoundException("ws1qorg", SorchaDerivationPaths.HaipIssuerSigning));
+
+        var resolution = await _service.ResolveAsync("ws1qorg");
+
+        resolution.Eligible.Should().BeFalse();
+        resolution.Reason.Should().Be("CERT_KEY_NOT_ELIGIBLE");
+        _keyMgmt.Verify(k => k.DeriveKeyAtPathAsync(It.IsAny<byte[]>(), It.IsAny<DerivationPath>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact]

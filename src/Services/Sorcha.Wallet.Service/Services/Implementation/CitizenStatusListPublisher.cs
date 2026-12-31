@@ -31,7 +31,7 @@ public sealed class CitizenStatusListPublisher : ICitizenStatusListPublisher
 
     private readonly WalletDbContext _db;
     private readonly IWalletRepository _walletRepository;
-    private readonly IKeyManagementService _keyManagement;
+    private readonly IPurposeKeyCustodian _purposeKeys;
     private readonly IIssuanceKeyService _issuanceKeys;
     private readonly TimeProvider _clock;
     private readonly IConfiguration _configuration;
@@ -41,7 +41,7 @@ public sealed class CitizenStatusListPublisher : ICitizenStatusListPublisher
     public CitizenStatusListPublisher(
         WalletDbContext db,
         IWalletRepository walletRepository,
-        IKeyManagementService keyManagement,
+        IPurposeKeyCustodian purposeKeys,
         IIssuanceKeyService issuanceKeys,
         TimeProvider clock,
         IConfiguration configuration,
@@ -49,7 +49,7 @@ public sealed class CitizenStatusListPublisher : ICitizenStatusListPublisher
     {
         _db = db ?? throw new ArgumentNullException(nameof(db));
         _walletRepository = walletRepository ?? throw new ArgumentNullException(nameof(walletRepository));
-        _keyManagement = keyManagement ?? throw new ArgumentNullException(nameof(keyManagement));
+        _purposeKeys = purposeKeys ?? throw new ArgumentNullException(nameof(purposeKeys));
         _issuanceKeys = issuanceKeys ?? throw new ArgumentNullException(nameof(issuanceKeys));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
@@ -320,17 +320,10 @@ public sealed class CitizenStatusListPublisher : ICitizenStatusListPublisher
         var wallet = await _walletRepository.GetByAddressAsync(signingWalletAddress, false, false, false, ct)
             ?? throw new KeyNotFoundException($"Signing wallet {signingWalletAddress} not found");
 
-        var masterKey = await _keyManagement.DecryptPrivateKeyAsync(
-            wallet.EncryptedPrivateKey, wallet.EncryptionKeyId);
-
-        var parsedPath = new DerivationPath(
-            SorchaDerivationPaths.ResolvePath(SorchaDerivationPaths.CitizenStatusSigning));
-        var derivationAlg = WalletAlgorithmClassification.ClassicalAlgorithms.Contains(wallet.Algorithm)
-            ? wallet.Algorithm
-            : WalletAlgorithmClassification.DefaultClassicalAlgorithm;
-
-        var (privateKey, publicKey) = await _keyManagement.DeriveKeyAtPathAsync(masterKey, parsedPath, derivationAlg);
-        return (privateKey, publicKey, derivationAlg);
+        // SEC-016 D5 = A: the status-signing key stored at create / restore, with the algorithm
+        // WalletServicePurposeKeyPlan chose for it (classical, ES256 for a PQC-primary wallet).
+        var key = await _purposeKeys.GetAsync(wallet.Address, SorchaDerivationPaths.CitizenStatusSigning, ct);
+        return (key.PrivateKey, key.PublicKey, key.Algorithm);
     }
 
     private static byte[] ZlibDeflate(byte[] input)

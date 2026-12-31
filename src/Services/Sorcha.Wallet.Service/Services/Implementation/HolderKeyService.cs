@@ -8,7 +8,6 @@ using System.Text.Json;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Logging;
 using Sorcha.Wallet.Contracts.Constants;
-using Sorcha.Wallet.Core.Domain.ValueObjects;
 using Sorcha.Wallet.Core.Repositories.Interfaces;
 using Sorcha.Wallet.Core.Services.Interfaces;
 using Sorcha.Wallet.Service.Services.Interfaces;
@@ -16,11 +15,11 @@ using Sorcha.Wallet.Service.Services.Interfaces;
 namespace Sorcha.Wallet.Service.Services.Implementation;
 
 /// <summary>
-/// Default implementation of <see cref="IHolderKeyService"/>. Derives the per-citizen
-/// holder key under <c>sorcha:citizen-holder</c> (slot 108) by re-using the existing
-/// wallet-derivation pipeline. Public keys + thumbprints are cached in Redis with a
-/// 24h TTL to keep the enrolment + delegation hot paths fast; signing always re-derives
-/// from the wallet so private key material never lives outside a single operation.
+/// Default implementation of <see cref="IHolderKeyService"/>. Reads the per-citizen
+/// holder key under <c>sorcha:citizen-holder</c> (slot 108), stored when the wallet was created
+/// or restored (SEC-016 D5 = A). Public keys + thumbprints are cached in Redis with a
+/// 24h TTL to keep the enrolment + delegation hot paths fast; signing always decrypts the
+/// stored key so private key material never lives outside a single operation.
 /// </summary>
 /// <remarks>
 /// Modelled on <see cref="HolderBindingKeyService"/> (slot 105, per-wallet KB-JWT signer)
@@ -31,7 +30,7 @@ namespace Sorcha.Wallet.Service.Services.Implementation;
 public sealed class HolderKeyService : IHolderKeyService
 {
     private readonly IWalletRepository _repository;
-    private readonly IKeyManagementService _keyManagement;
+    private readonly IPurposeKeyCustodian _purposeKeys;
     private readonly IDistributedCache _cache;
     private readonly ILogger<HolderKeyService> _logger;
 
@@ -41,12 +40,12 @@ public sealed class HolderKeyService : IHolderKeyService
     /// <summary>Initialises a new instance of the <see cref="HolderKeyService"/> class.</summary>
     public HolderKeyService(
         IWalletRepository repository,
-        IKeyManagementService keyManagement,
+        IPurposeKeyCustodian purposeKeys,
         IDistributedCache cache,
         ILogger<HolderKeyService> logger)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
-        _keyManagement = keyManagement ?? throw new ArgumentNullException(nameof(keyManagement));
+        _purposeKeys = purposeKeys ?? throw new ArgumentNullException(nameof(purposeKeys));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -63,8 +62,12 @@ public sealed class HolderKeyService : IHolderKeyService
             return JsonSerializer.Deserialize<JsonElement>(cached);
         }
 
-        var (_, publicKey, algorithm) = await DeriveHolderKeyAsync(walletAddress, ct);
-        var jwk = BuildJwk(publicKey, algorithm);
+        // Public half only: nothing is decrypted to build a JWK.
+        var wallet = await _repository.GetByAddressAsync(walletAddress, false, false, false, ct)
+            ?? throw new KeyNotFoundException($"Wallet {walletAddress} not found");
+        var key = await _purposeKeys.GetPublicKeyAsync(wallet.Address, SorchaDerivationPaths.CitizenHolder, ct);
+        var algorithm = key.Algorithm;
+        var jwk = BuildJwk(key.PublicKey, algorithm);
 
         await _cache.SetStringAsync(
             cacheKey,
@@ -178,24 +181,11 @@ public sealed class HolderKeyService : IHolderKeyService
         var wallet = await _repository.GetByAddressAsync(walletAddress, false, false, false, ct)
             ?? throw new KeyNotFoundException($"Wallet {walletAddress} not found");
 
-        var masterKey = await _keyManagement.DecryptPrivateKeyAsync(
-            wallet.EncryptedPrivateKey, wallet.EncryptionKeyId);
-
-        var resolvedPath = SorchaDerivationPaths.ResolvePath(SorchaDerivationPaths.CitizenHolder);
-        var parsedPath = new DerivationPath(resolvedPath);
-
-        // Citizen-holder credentials are consumed by external verifiers via the JWK in
-        // the cnf claim, so the holder key must be classical (ES256 / Ed25519). PQC-primary
-        // wallets derive a classical co-key — same pattern as HolderBindingKeyService /
-        // HaipIssuerCoKeyService.
-        var derivationAlg = WalletAlgorithmClassification.ClassicalAlgorithms.Contains(wallet.Algorithm)
-            ? wallet.Algorithm
-            : WalletAlgorithmClassification.DefaultClassicalAlgorithm;
-
-        var (derivedPrivate, derivedPublic) = await _keyManagement.DeriveKeyAtPathAsync(
-            masterKey, parsedPath, derivationAlg);
-
-        return (derivedPrivate, derivedPublic, derivationAlg);
+        // Citizen-holder credentials are consumed by external verifiers via the JWK in the cnf claim,
+        // so the holder key is classical (ES256 / Ed25519); a PQC-primary wallet's is ES256. The choice
+        // is made once, by WalletServicePurposeKeyPlan, and the stored row carries it (SEC-016 D5 = A).
+        var key = await _purposeKeys.GetAsync(wallet.Address, SorchaDerivationPaths.CitizenHolder, ct);
+        return (key.PrivateKey, key.PublicKey, key.Algorithm);
     }
 
     private static JsonElement BuildJwk(byte[] publicKey, string algorithm)

@@ -10,6 +10,7 @@ using Sorcha.Wallet.Core.Domain.ValueObjects;
 using Sorcha.Wallet.Core.Encryption.Configuration;
 using Sorcha.Wallet.Core.Encryption.Interfaces;
 using Sorcha.Wallet.Core.Events.Interfaces;
+using Sorcha.Wallet.Core.Exceptions;
 using Sorcha.Wallet.Core.Repositories.Interfaces;
 using Sorcha.Wallet.Core.Services.Interfaces;
 using Sorcha.Wallet.Contracts.Constants;
@@ -29,6 +30,7 @@ public class WalletManager : IWalletService
     private readonly IRecoveryKeyService _recoveryKeyService;
     private readonly ISigningProvider? _signingProvider;
     private readonly WalletKeyManagementOptions _keyManagementOptions;
+    private readonly IPurposeKeyCustodian _purposeKeys;
     private readonly ILogger<WalletManager> _logger;
 
     /// <summary>
@@ -46,6 +48,11 @@ public class WalletManager : IWalletService
     /// <param name="recoveryKeyService">Service for recovery key management.</param>
     /// <param name="signingProvider">Optional KMS signing provider for KMS-resident wallets.</param>
     /// <param name="keyManagementOptions">Optional key management options including signing policy.</param>
+    /// <param name="purposeKeyCustodian">
+    /// Derives purpose keys while the phrase is in hand and serves them from storage (SEC-016 D5 = A).
+    /// When null, a custodian over <paramref name="repository"/> with the ledger plan (slots 100-103)
+    /// is used; the Wallet Service registers one with its wider plan.
+    /// </param>
     public WalletManager(
         IKeyManagementService keyManagement,
         ITransactionService transactionService,
@@ -55,7 +62,8 @@ public class WalletManager : IWalletService
         ILogger<WalletManager> logger,
         IRecoveryKeyService recoveryKeyService,
         ISigningProvider? signingProvider = null,
-        IOptions<WalletKeyManagementOptions>? keyManagementOptions = null)
+        IOptions<WalletKeyManagementOptions>? keyManagementOptions = null,
+        IPurposeKeyCustodian? purposeKeyCustodian = null)
     {
         _keyManagement = keyManagement ?? throw new ArgumentNullException(nameof(keyManagement));
         _transactionService = transactionService ?? throw new ArgumentNullException(nameof(transactionService));
@@ -65,6 +73,7 @@ public class WalletManager : IWalletService
         _recoveryKeyService = recoveryKeyService ?? throw new ArgumentNullException(nameof(recoveryKeyService));
         _signingProvider = signingProvider;
         _keyManagementOptions = keyManagementOptions?.Value ?? new WalletKeyManagementOptions();
+        _purposeKeys = purposeKeyCustodian ?? new PurposeKeyCustodian(_keyManagement, _repository);
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -196,6 +205,11 @@ public class WalletManager : IWalletService
         var (encryptedKey, keyId) = await _keyManagement.EncryptPrivateKeyAsync(
             privateKey, string.Empty);
 
+        // SEC-016 D5 = A: derive every purpose key now, while the phrase is in hand. The service keeps
+        // no seed, so this is the only moment they can be derived. Saved in the same write as the wallet.
+        var derivedKeys = await _purposeKeys.DeriveAsync(
+            address, algorithm, mnemonic, passphrase, keyId, cancellationToken);
+
         // Create wallet entity
         var wallet = new WalletEntity
         {
@@ -215,7 +229,8 @@ public class WalletManager : IWalletService
             {
                 ["WordCount"] = mnemonic.WordCount.ToString(),
                 ["DerivationPath"] = path.Path
-            }
+            },
+            DerivedKeys = derivedKeys.ToList()
         };
 
         // Generate recovery key and encrypt master key (Feature 060)
@@ -360,6 +375,12 @@ public class WalletManager : IWalletService
             // If wallet was soft-deleted, reactivate it instead of creating a new one
             if (existing != null && existing.Status == WalletStatus.Deleted)
             {
+                // The phrase is in hand: store any purpose key this wallet does not hold yet (one added
+                // to the plan after it was created). A key it already holds is left untouched. Done
+                // BEFORE reactivating: if it failed afterwards, recover would refuse the now-active
+                // address and the missing keys could never be added.
+                await AddMissingPurposeKeysAsync(existing, mnemonic, passphrase, cancellationToken);
+
                 existing.Status = WalletStatus.Active;
                 existing.Name = name;
                 existing.UpdatedAt = DateTime.UtcNow;
@@ -486,8 +507,9 @@ public class WalletManager : IWalletService
     }
 
     /// <summary>
-    /// Encrypts a mnemonic-derived primary key and the BIP39 seed, and persists the wallet. The one
-    /// place a mnemonic-backed wallet entity is assembled, shared by recovery and hybrid companions.
+    /// Encrypts a mnemonic-derived primary key, derives and encrypts its purpose keys, and persists the
+    /// wallet. The one place a restored or companion wallet entity is assembled, shared by recovery and
+    /// hybrid companions. No seed is stored.
     /// </summary>
     private async Task<WalletEntity> PersistMnemonicWalletAsync(
         string address,
@@ -506,17 +528,12 @@ public class WalletManager : IWalletService
         var (encryptedKey, keyId) = await _keyManagement.EncryptPrivateKeyAsync(
             primaryPrivateKey, string.Empty);
 
-        // Encrypt the BIP39 PBKDF2 seed so sign-with-derivationPath can
-        // derive purpose keys (e.g. sorcha:docket-signing →
-        // m/44'/0'/0'/0/102) directly off the master ExtKey, without
-        // the double-HMAC chain that wraps the BIP44 0/0/0/0 leaf as a
-        // fresh seed. See issue #471.
-        //
-        // Re-uses the same encryption key as EncryptedPrivateKey above
-        // so a single rotation covers both fields.
-        var bip39Seed = mnemonic.DeriveBip39Seed(passphrase);
-        var (encryptedMasterSeed, _) = await _keyManagement.EncryptPrivateKeyAsync(
-            bip39Seed, keyId);
+        // SEC-016 D5 = A: derive and store the purpose keys from the BIP39 seed now, exactly as
+        // creation does, so the original and the restored wallet hold the same keys (F3). The seed
+        // itself is NOT stored: until this change it was written to EncryptedMasterKeyBlob (#471),
+        // which was mnemonic-equivalent custody, and only restored wallets carried it.
+        var derivedKeys = await _purposeKeys.DeriveAsync(
+            address, algorithm, mnemonic, passphrase, keyId, cancellationToken);
 
         var wallet = new WalletEntity
         {
@@ -524,10 +541,7 @@ public class WalletManager : IWalletService
             PublicKey = Convert.ToBase64String(primaryPublicKey),
             EncryptedPrivateKey = encryptedKey,
             EncryptionKeyId = keyId,
-            EncryptedMasterKeyBlob = encryptedMasterSeed,
-            // RecoveryEnabled stays false — this blob is the wallet-service-
-            // managed master seed for direct derivation, NOT the
-            // Feature 060 recovery-key-encrypted blob.
+            DerivedKeys = derivedKeys.ToList(),
             Algorithm = algorithm,
             Owner = owner,
             Tenant = tenant,
@@ -540,6 +554,30 @@ public class WalletManager : IWalletService
 
         await _repository.AddAsync(wallet, cancellationToken);
         return wallet;
+    }
+
+    /// <summary>
+    /// Stores the purpose keys in the plan that <paramref name="wallet"/> does not hold yet. Used when
+    /// a phrase is re-entered for a wallet that already exists, the only way to give an existing
+    /// wallet a context added after it was created.
+    /// </summary>
+    private async Task AddMissingPurposeKeysAsync(
+        WalletEntity wallet, Mnemonic mnemonic, string? passphrase, CancellationToken cancellationToken)
+    {
+        var held = (await _repository.GetDerivedKeysAsync(wallet.Address, cancellationToken))
+            .Select(k => k.DerivationContext)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var derived = await _purposeKeys.DeriveAsync(
+            wallet.Address, wallet.Algorithm, mnemonic, passphrase, wallet.EncryptionKeyId, cancellationToken);
+        var missing = derived.Where(k => !held.Contains(k.DerivationContext)).ToList();
+
+        if (missing.Count > 0)
+        {
+            await _repository.AddDerivedKeysAsync(missing, cancellationToken);
+            _logger.LogInformation("Stored {Count} missing purpose keys for wallet {Address}",
+                missing.Count, wallet.Address);
+        }
     }
 
     /// <inheritdoc/>
@@ -839,9 +877,10 @@ public class WalletManager : IWalletService
     /// Signs transaction data and reports the algorithm that signed it (SEC-016 F4).
     /// </summary>
     /// <remarks>
-    /// Every path (primary key, derivation path, KMS-resident) signs with the wallet's own
-    /// algorithm: a derived purpose key is derived with <c>wallet.Algorithm</c> too. The returned
-    /// name is that algorithm's canonical registry name, so a caller never has to guess it.
+    /// The primary and KMS-resident paths sign with the wallet's algorithm. A derivation path signs
+    /// with the stored purpose key and ITS algorithm (SEC-016 D5 = A), which for a boundary co-key
+    /// is not the wallet's. The returned name is the signing key's canonical registry name, so a
+    /// caller never has to guess it.
     /// </remarks>
     /// <param name="walletAddress">Wallet address.</param>
     /// <param name="transactionData">Data to sign.</param>
@@ -851,6 +890,9 @@ public class WalletManager : IWalletService
     /// <returns>The signature, verifying public key and canonical algorithm name.</returns>
     /// <exception cref="Sorcha.Cryptography.Utilities.UnknownAlgorithmException">
     /// The wallet's recorded algorithm is not in the registry.
+    /// </exception>
+    /// <exception cref="DerivedKeyNotFoundException">
+    /// A derivation path was given and the wallet holds no stored key for it.
     /// </exception>
     public async Task<WalletSignatureResult> SignTransactionWithAlgorithmAsync(
         string walletAddress,
@@ -872,9 +914,9 @@ public class WalletManager : IWalletService
                 throw new InvalidOperationException($"Wallet {walletAddress} not found");
             }
 
-            // Canonical name of the algorithm every branch below signs with. Resolved before signing,
-            // so an unrecognised recorded algorithm fails closed instead of producing an unlabelled
-            // signature.
+            // Canonical name of the wallet's algorithm, which the primary and KMS paths sign with (a
+            // stored purpose key replaces it with its own below). Resolved before signing, so an
+            // unrecognised recorded algorithm fails closed instead of producing an unlabelled signature.
             var algorithm = Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(wallet.Algorithm).CanonicalName;
 
             byte[] signature;
@@ -887,6 +929,11 @@ public class WalletManager : IWalletService
                     throw new InvalidOperationException(
                         $"Wallet {walletAddress} is KMS-resident but has no KmsKeyId.");
 
+                // A KMS-resident wallet holds one key, its primary, and no purpose keys. Signing a
+                // sorcha:docket-signing (or any purpose) request with the primary key would hand the
+                // caller a valid signature from the WRONG key, silently. Refuse like a missing key.
+                RefuseDerivationPathOnKmsWallet(walletAddress, derivationPath);
+
                 _logger.LogInformation(
                     "Signing transaction for KMS-resident wallet {Address} (KmsKeyId={KmsKeyId})",
                     walletAddress, wallet.KmsKeyId);
@@ -898,77 +945,27 @@ public class WalletManager : IWalletService
             else
             {
                 byte[] signingKey;
+                var signingAlgorithm = wallet.Algorithm;
 
-                // If derivation path provided, derive child key
                 if (!string.IsNullOrWhiteSpace(derivationPath))
                 {
-                    // Resolve Sorcha system paths (e.g., "sorcha:register-attestation") to BIP44 paths
-                    var resolvedPath = SorchaDerivationPaths.IsSystemPath(derivationPath)
-                        ? SorchaDerivationPaths.ResolvePath(derivationPath)
-                        : derivationPath;
+                    // SEC-016 D5 = A: a purpose key is READ from storage, where it was put while the
+                    // phrase was in hand. It is never derived from the primary key ("the leaf"): that
+                    // chain fails for ML-DSA-65 / SLH-DSA-192s (F2) and gave restored wallets different
+                    // keys from originals (F3). A missing key is DerivedKeyNotFoundException, naming
+                    // the context, never a fallback.
+                    var purposeKey = await _purposeKeys.GetAsync(wallet.Address, derivationPath, cancellationToken);
+                    signingKey = purposeKey.PrivateKey;
+                    publicKey = purposeKey.PublicKey;
+                    signingAlgorithm = purposeKey.Algorithm;
 
-                    var parsedPath = new DerivationPath(resolvedPath);
-
-                    // Prefer the direct-master derivation path (issue #471) when
-                    // the wallet carries a wallet-service-managed master seed blob.
-                    // RecoveryEnabled=true means the blob is the Feature 060
-                    // recovery-key-encrypted blob (not decryptable by us routinely)
-                    // — fall back to the legacy double-HMAC chain in that case.
-                    var useDirectMaster =
-                        !wallet.RecoveryEnabled
-                        && !string.IsNullOrEmpty(wallet.EncryptedMasterKeyBlob);
-
-                    byte[] derivedPrivateKey;
-                    byte[] derivedPublicKey;
-
-                    if (useDirectMaster)
-                    {
-                        // Direct chain: encrypted blob → BIP39 PBKDF2 seed →
-                        // ExtKey.CreateFromSeed(seed) → Derive(path). One HMAC,
-                        // matches a from-mnemonic BIP32 derivation.
-                        var bip39Seed = await _keyManagement.DecryptPrivateKeyAsync(
-                            wallet.EncryptedMasterKeyBlob!,
-                            wallet.EncryptionKeyId);
-
-                        (derivedPrivateKey, derivedPublicKey) =
-                            await _keyManagement.DeriveKeyAtPathAsync(
-                                bip39Seed,
-                                parsedPath,
-                                wallet.Algorithm);
-
-                        _logger.LogInformation(
-                            "Signing transaction for wallet {Address} with direct-master derivation at path {Path} (resolved: {ResolvedPath})",
-                            walletAddress, derivationPath, resolvedPath);
-                    }
-                    else
-                    {
-                        // Legacy chain: decrypt the BIP44 0/0/0/0 leaf, re-wrap
-                        // it as a fresh seed (extra HMAC), derive from there.
-                        // Preserved for pre-#471 wallets whose blob is null and
-                        // for Feature 060 wallets where the blob is unreadable.
-                        var leafKey = await _keyManagement.DecryptPrivateKeyAsync(
-                            wallet.EncryptedPrivateKey,
-                            wallet.EncryptionKeyId);
-
-                        (derivedPrivateKey, derivedPublicKey) =
-                            await _keyManagement.DeriveKeyAtPathAsync(
-                                leafKey,
-                                parsedPath,
-                                wallet.Algorithm);
-
-                        _logger.LogInformation(
-                            "Signing transaction for wallet {Address} with legacy-leaf derivation at path {Path} (resolved: {ResolvedPath})",
-                            walletAddress, derivationPath, resolvedPath);
-                    }
-
-                    signingKey = derivedPrivateKey;
-                    publicKey = derivedPublicKey;
+                    _logger.LogInformation(
+                        "Signing transaction for wallet {Address} with stored purpose key {Context} ({Path})",
+                        walletAddress, purposeKey.DerivationContext, purposeKey.DerivationPath);
                 }
                 else
                 {
-                    // No derivation path — sign with the primary leaf private key
-                    // (matches wallet.Address). This branch is unaffected by #471
-                    // — wallet addresses must stay stable across the chain change.
+                    // No derivation path — sign with the primary leaf private key (matches wallet.Address).
                     signingKey = await _keyManagement.DecryptPrivateKeyAsync(
                         wallet.EncryptedPrivateKey,
                         wallet.EncryptionKeyId);
@@ -979,9 +976,18 @@ public class WalletManager : IWalletService
                         walletAddress);
                 }
 
-                // Sign transaction
-                signature = await _transactionService.SignTransactionAsync(
-                    transactionData, signingKey, wallet.Algorithm, isPreHashed);
+                try
+                {
+                    // A stored purpose key may use a different algorithm from the wallet (a boundary
+                    // co-key), so the reported name is the key's own.
+                    algorithm = Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(signingAlgorithm).CanonicalName;
+                    signature = await _transactionService.SignTransactionAsync(
+                        transactionData, signingKey, signingAlgorithm, isPreHashed);
+                }
+                finally
+                {
+                    System.Security.Cryptography.CryptographicOperations.ZeroMemory(signingKey);
+                }
             }
 
             // Publish event
@@ -1000,6 +1006,49 @@ public class WalletManager : IWalletService
             _logger.LogError(ex, "Failed to sign transaction for wallet {Address}", walletAddress);
             throw;
         }
+    }
+
+    /// <summary>The primary key's path. A request naming it asks for the primary key, not a purpose key.</summary>
+    private static readonly string PrimaryKeyPath = PurposeKeyCustodian.CanonicalPath(DerivationPath.CreateBip44(0, 0, 0, 0).Path);
+
+    private static void RefuseDerivationPathOnKmsWallet(string walletAddress, string? derivationPath)
+    {
+        if (string.IsNullOrWhiteSpace(derivationPath))
+            return;
+
+        var requested = SorchaDerivationPaths.IsSystemPath(derivationPath)
+            ? SorchaDerivationPaths.ResolvePath(derivationPath)
+            : derivationPath;
+        if (PurposeKeyCustodian.CanonicalPath(requested) != PrimaryKeyPath)
+            throw new DerivedKeyNotFoundException(walletAddress, derivationPath);
+    }
+
+    /// <summary>
+    /// The canonical name of the algorithm <see cref="SignTransactionWithAlgorithmAsync"/> would sign
+    /// with for this wallet and derivation path, without signing or decrypting anything: the wallet's
+    /// algorithm for the primary key, the stored key's for a purpose key.
+    /// </summary>
+    /// <exception cref="DerivedKeyNotFoundException">The wallet holds no key for the path.</exception>
+    public async Task<string> ResolveSigningAlgorithmAsync(
+        string walletAddress,
+        string? derivationPath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(walletAddress);
+        var wallet = await _repository.GetByAddressAsync(walletAddress, false, false, false, cancellationToken)
+            ?? throw new InvalidOperationException($"Wallet {walletAddress} not found");
+
+        if (string.IsNullOrWhiteSpace(derivationPath))
+            return Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(wallet.Algorithm).CanonicalName;
+
+        if (wallet.SigningMode == SigningMode.KmsResident)
+        {
+            RefuseDerivationPathOnKmsWallet(walletAddress, derivationPath);
+            return Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(wallet.Algorithm).CanonicalName;
+        }
+
+        var key = await _purposeKeys.GetPublicKeyAsync(walletAddress, derivationPath, cancellationToken);
+        return Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(key.Algorithm).CanonicalName;
     }
 
     /// <summary>
