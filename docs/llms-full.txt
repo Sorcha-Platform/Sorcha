@@ -162,7 +162,7 @@ What is core today:
 Honest gaps named explicitly:
 
 - **HAIP 1.0 wire boundary is classical-only.** HAIP mandates ES256/EdDSA at the
-  wallet boundary. Credentials are signed by the organisation's VC-issuance key, which is
+  wallet boundary. Credentials are signed by the organisation's VC-issuance key where one exists,
   currently Ed25519 even for a post-quantum organisation (SEC-016 aligns it with ES256).
 - **Post-quantum is not the default.** Validators sign dockets with ED25519 and service
   tokens use HMAC-SHA256. A register's crypto policy is recorded but not yet enforced

@@ -148,7 +148,7 @@ orchestration with a post-quantum option*.
 
 Known honest gaps (do not overclaim):
 - HAIP 1.0 mandates classical signatures (ES256/EdDSA) at the wallet boundary — Sorcha
-  signs credentials with the organisation's VC-issuance key, which is currently Ed25519
+  signs credentials with the organisation's VC-issuance key where one exists, currently Ed25519
   (EdDSA) even for a post-quantum organisation; an ES256 co-key exists but is not yet used
   for credential signing (SEC-016)
 - Wallets default to ED25519, dockets are signed with ED25519, and service tokens use

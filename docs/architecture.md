@@ -86,7 +86,7 @@ The HAIP Service implements:
 - **OpenID4VP** (verifier) — credential presentation flow, including cross-device QR.
 - **HAIP 1.0** — the High Assurance Interoperability Profile that the EUDI Wallet and the GOV.UK Wallet are converging on.
 
-The HAIP Service signs with classical algorithms only at its wire boundary. This is by HAIP 1.0 specification — the wallet ecosystem standardised on classical signature suites. Credentials are signed by the organisation's VC-issuance key, which is currently Ed25519 even when the organisation's wallet is post-quantum. The ES256 co-key that exists for post-quantum wallets is not yet used for credential signing (SEC-016). See [`docs/security-model.md`](security-model.md) for the full PQC-vs-HAIP discussion.
+The HAIP Service signs with classical algorithms only at its wire boundary. This is by HAIP 1.0 specification — the wallet ecosystem standardised on classical signature suites. Credentials are signed by the organisation's VC-issuance key when it has one, which is currently Ed25519 even when the organisation's wallet is post-quantum, and otherwise by the HAIP Service's configured ES256 key. The ES256 co-key that exists for post-quantum wallets is not yet used for credential signing (SEC-016). See [`docs/security-model.md`](security-model.md) for the full PQC-vs-HAIP discussion.
 
 ## Discovery Surface for AI Agents and Integrators
 
