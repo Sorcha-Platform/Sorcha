@@ -67,6 +67,20 @@ public sealed class AcvpCoverageReportTests(ITestOutputHelper output)
             output.WriteLine($"TOTAL {key.Item1,-26} {key.Item2,-9} {n,3}");
 
         counts.Should().BeEquivalentTo(PinnedCounts);
+
+        // Wrapper VerifyMlDsa65 against NIST known answers, by verdict. The accept side comes from the
+        // sigGen wrapper cases (signature verified under the pk derived from the vector sk, plus a
+        // one-bit-flip reject); the reject side from the sigVer wrapper cases ACVP marks failed.
+        var sigVerWrapper = AcvpVectorSet.Load(AcvpVectorSet.MlDsaSigVer)
+            .Where(c => AcvpClassifier.Classify(AcvpVectorSet.MlDsaSigVer, c).Layer == AcvpLayer.Wrapper)
+            .ToArray();
+        var verifyAccept = AcvpClassifier.TcIds(AcvpVectorSet.MlDsaSigGen, AcvpLayer.Wrapper).Count
+            + sigVerWrapper.Count(c => c.Expected.GetProperty("testPassed").GetBoolean());
+        var verifyReject = sigVerWrapper.Count(c => !c.Expected.GetProperty("testPassed").GetBoolean());
+        output.WriteLine($"WRAPPER VerifyMlDsa65 known-answer: accept {verifyAccept}, reject {verifyReject}");
+
+        verifyAccept.Should().Be(1, "sigGen tcId 45 is the wrapper's positive known-answer verification");
+        verifyReject.Should().Be(1, "sigVer tcId 40 is the wrapper's negative known-answer verification");
     }
 
     private static string Ranges(int[] ids)

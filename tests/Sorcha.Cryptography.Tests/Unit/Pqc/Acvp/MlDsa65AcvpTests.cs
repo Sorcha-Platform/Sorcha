@@ -77,6 +77,27 @@ public sealed class MlDsa65AcvpTests : IDisposable
         result.Value.Should().Equal(c.ExpectedHex("signature"), $"tcId {tcId}");
     }
 
+    /// <summary>
+    /// Positive wrapper verification against a NIST known-answer signature. sigVer offers the wrapper
+    /// only one empty-context case, and it is a reject, so the accept side is proved here: the sigGen
+    /// signature, under the public key BouncyCastle derives from the vector's sk.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(SigGenWrapperCases))]
+    public void SigGen_Wrapper_VerifiesExactAcvpSignatureAndRejectsOneBitFlip(int tcId)
+    {
+        var c = AcvpVectorSet.Get(AcvpVectorSet.MlDsaSigGen, tcId);
+        var message = c.PromptHex("message");
+        var signature = c.ExpectedHex("signature");
+        var pk = MLDsaPrivateKeyParameters.FromEncoding(MLDsaParameters.ml_dsa_65, c.PromptHex("sk")).GetPublicKeyEncoded();
+
+        _provider.VerifyMlDsa65(message, signature, pk).Should().Be(CryptoStatus.Success, $"tcId {tcId}");
+
+        var flipped = (byte[])signature.Clone();
+        flipped[0] ^= 0x01;
+        _provider.VerifyMlDsa65(message, flipped, pk).Should().Be(CryptoStatus.InvalidSignature, $"tcId {tcId} one bit flipped");
+    }
+
     [Theory]
     [MemberData(nameof(SigGenPrimitiveCases))]
     public void SigGen_BouncyCastleWithContext_ProducesExactAcvpSignature(int tcId)

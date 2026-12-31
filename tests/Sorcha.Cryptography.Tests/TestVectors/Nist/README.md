@@ -84,7 +84,7 @@ Why keyGen cannot go through the wrapper: `GenerateMlDsa65KeyPair(byte[])` and
 | Set | tgId | Group | Cases | Disposition |
 |---|---|---|---|---|
 | ML-DSA keyGen | 2 | AFT | 25 (tcId 26–50) | **Primitive**: `FromSeed` → pk, sk exact. Then **wrapper** `SignMlDsa65` / `VerifyMlDsa65` round trip (and a tampered-message reject) on each resulting key pair |
-| ML-DSA sigGen | 3 | deterministic, external, pure | 15 | **Wrapper** 1 (tcId 45, the only empty context): exact signature. **Primitive** 14 (31–44, non-empty context): `MLDsaSigner(deterministic)` + `ParametersWithContext`, exact signature |
+| ML-DSA sigGen | 3 | deterministic, external, pure | 15 | **Wrapper** 1 (tcId 45, the only empty context): exact signature, and `VerifyMlDsa65` accepts that signature under the pk BouncyCastle derives from the vector sk and rejects it with one bit flipped. **Primitive** 14 (31–44, non-empty context): `MLDsaSigner(deterministic)` + `ParametersWithContext`, exact signature |
 | ML-DSA sigGen | 4 | deterministic, external, preHash | 15 | Skipped: wrapper has no HashML-DSA entry point |
 | ML-DSA sigGen | 9, 10 | deterministic, internal (externalMu true / false) | 15 + 15 | Skipped: wrapper exposes only the external interface |
 | ML-DSA sigGen | 15, 16 | hedged, external (pure / preHash) | 15 + 15 | Skipped: wrapper signs deterministically only |
@@ -102,11 +102,14 @@ Totals: **wrapper 32** tcIds (ML-DSA sigGen 1, sigVer 1, ML-KEM 30), plus ML-DSA
 through the wrapper's sign/verify; **primitive 103** (ML-DSA keyGen 25, sigGen 14, sigVer 14;
 ML-KEM keyGen 25, encapsulation 25); **skipped 150** (ML-DSA sigGen 105, sigVer 45).
 
-**What the wrapper's ML-DSA coverage means.** For sigGen and sigVer the wrapper itself meets one ACVP
-vector each, because only one case per file has an empty context. The sigVer one is a reject, so on
-its own it would also pass for a verifier that rejects everything. The positive wrapper evidence for
-verification is the 25 keyGen round trips. The 14 + 14 primitive cases prove the same `MLDsaSigner`
-the wrapper builds, but with a context the wrapper never passes.
+**What the wrapper's ML-DSA coverage means.** For sigGen and sigVer the wrapper meets one ACVP
+vector each, because only one case per file has an empty context. The wrapper's verifier is checked
+against NIST known answers in both directions: it accepts the sigGen tcId 45 signature (under the pk
+derived from its sk) and rejects that signature with one bit flipped, and it rejects sigVer tcId 40
+("modified signature - hint"). `AcvpCoverageReportTests` pins that at accept 1, reject 1. The 25 keyGen
+round trips add further wrapper sign/verify evidence, though they are not known-answer signatures. The
+14 + 14 primitive cases prove the same `MLDsaSigner` the wrapper builds, with a context the wrapper
+never passes.
 
 Run: `dotnet test --project tests/Sorcha.Cryptography.Tests/Sorcha.Cryptography.Tests.csproj --filter-class "*Acvp*"`.
 
