@@ -41,7 +41,8 @@ public interface IWalletServiceClient
     /// </summary>
     /// <param name="validatorId">Validator ID — must match the running Validator Service's <c>Validator__ValidatorId</c> config.</param>
     /// <param name="mnemonic">Space-separated BIP39 mnemonic words from the genesis ceremony's validator key file.</param>
-    /// <param name="algorithm">Signing algorithm. Defaults to ED25519 (matches the docket-signing default).</param>
+    /// <param name="algorithm">Signing algorithm the phrase was created with, or <c>null</c> for the Wallet
+    /// Service's configured <c>Cryptography:DefaultSigningAlgorithm</c> (SEC-016).</param>
     /// <param name="cancellationToken">Cancellation token</param>
     /// <returns>System wallet address.</returns>
     /// <remarks>
@@ -53,7 +54,7 @@ public interface IWalletServiceClient
     Task<string> RecoverSystemWalletAsync(
         string validatorId,
         string mnemonic,
-        string algorithm = "ED25519",
+        string? algorithm = null,
         CancellationToken cancellationToken = default);
 
     // =========================================================================
@@ -407,12 +408,13 @@ public interface IWalletServiceClient
     /// Provisions a new HD master key for an organisation
     /// </summary>
     /// <param name="orgId">Organisation identifier</param>
-    /// <param name="algorithm">Cryptographic algorithm (default ED25519)</param>
+    /// <param name="algorithm">Requested algorithm, or <c>null</c>. The Wallet Service provisions with its
+    /// configured <c>Cryptography:DefaultSigningAlgorithm</c> (SEC-016).</param>
     /// <param name="ct">Cancellation token</param>
     /// <returns>Provisioning result with master public key and mnemonic</returns>
     Task<OrgMasterKeyProvisionResponse?> ProvisionOrgMasterKeyAsync(
         string orgId,
-        string algorithm = "ED25519",
+        string? algorithm = null,
         CancellationToken ct = default);
 
     /// <summary>

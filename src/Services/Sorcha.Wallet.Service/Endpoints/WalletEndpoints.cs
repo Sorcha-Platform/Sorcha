@@ -11,6 +11,8 @@ using System.Security.Cryptography;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Sorcha.Cryptography.Configuration;
 
 using Sorcha.Cryptography.Enums;
 using Sorcha.Cryptography.Interfaces;
@@ -1866,6 +1868,7 @@ public static class WalletEndpoints
     private static async Task<IResult> CreateOrRetrieveSystemWallet(
         [FromBody] SystemWalletRequest request,
         WalletManager walletManager,
+        IOptions<CryptographyDefaultsOptions> cryptoDefaults,
         ILogger<Program> logger,
         CancellationToken cancellationToken = default)
     {
@@ -1897,10 +1900,10 @@ public static class WalletEndpoints
                 return Results.Ok(new SystemWalletResponse { Address = existingWallet.Address });
             }
 
-            // Create new system wallet with ED25519 (fast signing)
+            // SEC-016: the configured signing default (ED25519 until PR 12).
             var (wallet, _) = await walletManager.CreateWalletAsync(
                 systemWalletName,
-                "ED25519",
+                cryptoDefaults.Value.ResolveSigningAlgorithm().CanonicalName,
                 systemOwner,
                 systemTenant,
                 wordCount: 24, // Strong entropy for system wallets
@@ -1942,6 +1945,7 @@ public static class WalletEndpoints
     private static async Task<IResult> RecoverSystemWallet(
         [FromBody] RecoverSystemWalletRequest request,
         WalletManager walletManager,
+        IOptions<CryptographyDefaultsOptions> cryptoDefaults,
         ILogger<Program> logger,
         CancellationToken cancellationToken = default)
     {
@@ -1992,7 +1996,8 @@ public static class WalletEndpoints
             var wallet = await walletManager.RecoverWalletAsync(
                 mnemonic,
                 systemWalletName,
-                request.Algorithm,
+                // SEC-016: an omitted algorithm means the configured signing default.
+                request.Algorithm ?? cryptoDefaults.Value.ResolveSigningAlgorithm().CanonicalName,
                 systemOwner,
                 systemTenant,
                 passphrase: null,

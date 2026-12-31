@@ -32,6 +32,11 @@ builder.WebHost.UseUrls();
 // Add Aspire service defaults (health checks, OpenTelemetry, service discovery)
 builder.AddServiceDefaults();
 
+// SEC-016: the algorithm for NEW keys comes from Cryptography:DefaultSigningAlgorithm (and
+// DefaultEncryptionAlgorithm), validated against the algorithm registry at startup.
+Sorcha.Cryptography.Extensions.CryptographyServiceExtensions.AddCryptographyDefaults(
+    builder.Services, builder.Configuration);
+
 // Add structured logging with Serilog (OPS-001)
 builder.AddSerilogLogging();
 

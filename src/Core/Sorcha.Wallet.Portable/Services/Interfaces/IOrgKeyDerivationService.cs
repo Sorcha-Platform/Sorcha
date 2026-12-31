@@ -16,11 +16,12 @@ public interface IOrgKeyDerivationService
     /// </summary>
     /// <param name="organizationId">Organisation identifier</param>
     /// <param name="createdBy">User ID of the admin provisioning the key</param>
-    /// <param name="algorithm">Cryptographic algorithm (default ED25519)</param>
+    /// <param name="algorithm">Signing algorithm for the master key, or <c>null</c> for the configured
+    /// <c>Cryptography:DefaultSigningAlgorithm</c> (SEC-016).</param>
     /// <param name="ct">Cancellation token</param>
     /// <returns>Provisioning result including the one-time mnemonic</returns>
     Task<OrgMasterKeyProvisionResult> ProvisionMasterKeyAsync(
-        string organizationId, string createdBy, string algorithm = "ED25519", CancellationToken ct = default);
+        string organizationId, string createdBy, string? algorithm = null, CancellationToken ct = default);
 
     /// <summary>
     /// Derive user key at path. Idempotent — returns existing if path already derived.

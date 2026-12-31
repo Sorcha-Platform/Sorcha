@@ -3,6 +3,8 @@
 
 using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Sorcha.Cryptography.Configuration;
 using Sorcha.Blueprint.Service.Services.Interfaces;
 using Sorcha.Register.Models;
 using Sorcha.Register.Models.Enums;
@@ -84,25 +86,28 @@ public sealed class SandboxRegisterProvider : ISandboxRegisterProvider
     /// <summary>Display name carried on every org's sandbox register.</summary>
     private const string SandboxRegisterName = "Rehearsal Sandbox";
 
-    /// <summary>Algorithm used to mint the per-org sandbox-owner wallet.</summary>
-    private const string OwnerWalletAlgorithm = "ED25519";
+    /// <summary>The configured algorithm for new keys; mints the per-org sandbox-owner wallet (SEC-016).</summary>
+    private readonly IOptions<CryptographyDefaultsOptions> _cryptoDefaults;
 
     /// <summary>Initialises a new instance of the <see cref="SandboxRegisterProvider"/> class.</summary>
     /// <param name="scopeFactory">Scope factory for the per-operation scoped clients.</param>
     /// <param name="metrics">Designer metrics.</param>
     /// <param name="logger">Logger.</param>
+    /// <param name="cryptoDefaults">The configured algorithm for new keys (SEC-016).</param>
     /// <param name="genesisSealTimeout">Test seam: how long to wait for a new register's genesis to seal (default 60s).</param>
     /// <param name="genesisSealPollInterval">Test seam: poll interval while waiting (default 1s).</param>
     public SandboxRegisterProvider(
         IServiceScopeFactory scopeFactory,
         BlueprintDesignerMetrics metrics,
         ILogger<SandboxRegisterProvider> logger,
+        IOptions<CryptographyDefaultsOptions> cryptoDefaults,
         TimeSpan? genesisSealTimeout = null,
         TimeSpan? genesisSealPollInterval = null)
     {
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _metrics = metrics ?? throw new ArgumentNullException(nameof(metrics));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _cryptoDefaults = cryptoDefaults ?? throw new ArgumentNullException(nameof(cryptoDefaults));
         _genesisSealTimeout = genesisSealTimeout ?? TimeSpan.FromSeconds(60);
         _genesisSealPollInterval = genesisSealPollInterval ?? TimeSpan.FromSeconds(1);
     }
@@ -241,7 +246,7 @@ public sealed class SandboxRegisterProvider : ISandboxRegisterProvider
 
         var wallet = await walletClient.CreateWalletAsync(
             name: $"sandbox-owner-{organizationId}",
-            algorithm: OwnerWalletAlgorithm,
+            algorithm: _cryptoDefaults.Value.ResolveSigningAlgorithm().CanonicalName,
             owner: $"sandbox-owner:{organizationId}",
             tenant: organizationId,
             cancellationToken);

@@ -84,7 +84,7 @@ public class WalletServiceClient : IWalletServiceClient
     public async Task<string> RecoverSystemWalletAsync(
         string validatorId,
         string mnemonic,
-        string algorithm = "ED25519",
+        string? algorithm = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -737,7 +737,7 @@ public class WalletServiceClient : IWalletServiceClient
 
     public async Task<OrgMasterKeyProvisionResponse?> ProvisionOrgMasterKeyAsync(
         string orgId,
-        string algorithm = "ED25519",
+        string? algorithm = null,
         CancellationToken ct = default)
     {
         try

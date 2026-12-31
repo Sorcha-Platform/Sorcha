@@ -24,6 +24,9 @@
       here: reference Sorcha.Mdoc instead.
     -->
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <!-- SEC-016: Cryptography:Default*Algorithm settings, validated at host startup. -->
+    <PackageReference Include="Microsoft.Extensions.Options" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
     <PackageReference Include="Sodium.Core" />
   </ItemGroup>
 

@@ -43,6 +43,7 @@ public class SandboxRegisterProviderTests
             provider.GetRequiredService<IServiceScopeFactory>(),
             metrics,
             NullLogger<SandboxRegisterProvider>.Instance,
+            Microsoft.Extensions.Options.Options.Create(new Sorcha.Cryptography.Configuration.CryptographyDefaultsOptions()),
             genesisSealTimeout ?? TimeSpan.FromSeconds(5),
             genesisSealPollInterval: TimeSpan.FromMilliseconds(10));
     }

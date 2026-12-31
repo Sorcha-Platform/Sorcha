@@ -38,6 +38,10 @@ public class RecoverSystemWalletRequest
     /// <summary>BIP39 mnemonic words (space-separated).</summary>
     public required string Mnemonic { get; set; }
 
-    /// <summary>Signing algorithm. Defaults to ED25519 (validator docket-signing default).</summary>
-    public string Algorithm { get; set; } = "ED25519";
+    /// <summary>
+    /// Signing algorithm the phrase was ceremonially created with. When omitted, the configured
+    /// <c>Cryptography:DefaultSigningAlgorithm</c> applies (SEC-016; <c>ED25519</c> until PR 12). Pass it
+    /// explicitly when recovering a wallet whose algorithm may differ from the current default.
+    /// </summary>
+    public string? Algorithm { get; set; }
 }
