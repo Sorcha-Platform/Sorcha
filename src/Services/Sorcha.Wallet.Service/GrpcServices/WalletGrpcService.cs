@@ -56,6 +56,7 @@ public class WalletGrpcService : Protos.WalletService.WalletServiceBase
     private readonly IWalletRepository _repository;
     private readonly IKeyManagementService _keyManagement;
     private readonly ICryptoModule _cryptoModule;
+    private readonly IPurposeKeyCustodian _purposeKeys;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="WalletGrpcService"/> class.
@@ -64,12 +65,15 @@ public class WalletGrpcService : Protos.WalletService.WalletServiceBase
     /// <param name="repository">Wallet repository for data access.</param>
     /// <param name="keyManagement">Key management service for decryption and derivation.</param>
     /// <param name="cryptoModule">Cryptographic module for signing and verification.</param>
+    /// <param name="purposeKeys">Stored purpose keys (SEC-016 D5 = A), read when SignData names a derivation path.</param>
     public WalletGrpcService(
         ILogger<WalletGrpcService> logger,
         IWalletRepository repository,
         IKeyManagementService keyManagement,
-        ICryptoModule cryptoModule)
+        ICryptoModule cryptoModule,
+        IPurposeKeyCustodian purposeKeys)
     {
+        _purposeKeys = purposeKeys ?? throw new ArgumentNullException(nameof(purposeKeys));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _keyManagement = keyManagement ?? throw new ArgumentNullException(nameof(keyManagement));
@@ -206,18 +210,23 @@ public class WalletGrpcService : Protos.WalletService.WalletServiceBase
                 $"Wallet has unsupported algorithm: {wallet.Algorithm}"));
         byte[] privateKey;
         byte[] publicKey;
-
-        // Decrypt the wallet's private key
-        var decryptedKey = await _keyManagement.DecryptPrivateKeyAsync(
-            wallet.EncryptedPrivateKey, wallet.EncryptionKeyId);
+        var signingAlgorithm = wallet.Algorithm;
 
         if (!string.IsNullOrWhiteSpace(request.DerivationPath))
         {
-            // Use derived key at specified path
-            DerivationPath path;
+            // SEC-016 D5 = A: the purpose key stored at create / restore, never one derived from the
+            // wallet's primary key (F2, F3). A path the wallet holds no key for is refused.
             try
             {
-                path = new DerivationPath(request.DerivationPath);
+                var purposeKey = await _purposeKeys.GetAsync(
+                    wallet.Address, request.DerivationPath, context.CancellationToken);
+                privateKey = purposeKey.PrivateKey;
+                publicKey = purposeKey.PublicKey;
+                signingAlgorithm = purposeKey.Algorithm;
+            }
+            catch (Sorcha.Wallet.Core.Exceptions.DerivedKeyNotFoundException ex)
+            {
+                throw new RpcException(new Status(StatusCode.FailedPrecondition, ex.Message));
             }
             catch (ArgumentException ex)
             {
@@ -225,15 +234,15 @@ public class WalletGrpcService : Protos.WalletService.WalletServiceBase
                     $"Invalid derivation path: {ex.Message}"));
             }
 
-            var derived = await _keyManagement.DeriveKeyAtPathAsync(
-                decryptedKey, path, wallet.Algorithm);
-            privateKey = derived.PrivateKey;
-            publicKey = derived.PublicKey;
+            if (!AlgorithmMapper.TryParseAlgorithm(signingAlgorithm, out network))
+                throw new RpcException(new Status(StatusCode.Internal,
+                    $"Stored purpose key has unsupported algorithm: {signingAlgorithm}"));
         }
         else
         {
             // Use the root key directly
-            privateKey = decryptedKey;
+            privateKey = await _keyManagement.DecryptPrivateKeyAsync(
+                wallet.EncryptedPrivateKey, wallet.EncryptionKeyId);
             publicKey = !string.IsNullOrEmpty(wallet.PublicKey)
                 ? Convert.FromBase64String(wallet.PublicKey)
                 : Array.Empty<byte>();
@@ -253,7 +262,7 @@ public class WalletGrpcService : Protos.WalletService.WalletServiceBase
         {
             Signature = ByteString.CopyFrom(signResult.Value!),
             PublicKey = ByteString.CopyFrom(publicKey),
-            Algorithm = ConvertAlgorithmToProto(wallet.Algorithm),
+            Algorithm = ConvertAlgorithmToProto(AlgorithmRegistry.Resolve(signingAlgorithm).CanonicalName),
             Version = wallet.Version,
             SignedAt = Timestamp.FromDateTime(DateTime.UtcNow)
         };
@@ -425,6 +434,12 @@ public class WalletGrpcService : Protos.WalletService.WalletServiceBase
             throw new RpcException(new Status(StatusCode.FailedPrecondition,
                 "Wallet does not support key derivation"));
 
+        // SEC-016 KNOWN GAP (left by PR 7, D5 = A): this still derives from the wallet's primary key at
+        // ANY path and returns the private key, so it fails for ML-DSA-65 / SLH-DSA-192s (research F2)
+        // and differs from the stored purpose keys. Its one caller (the Validator's
+        // WalletIntegrationService) asks for m/44'/0'/0'/0/0 and m/44'/0'/0'/1/0, which are not stored
+        // contexts, so routing it through IPurposeKeyCustodian would turn it into a hard error. Replacing
+        // it is tied to D4 (votes sign with slot 102) and local verification (design section 4).
         // Decrypt master key and derive child key
         var masterKey = await _keyManagement.DecryptPrivateKeyAsync(
             wallet.EncryptedPrivateKey, wallet.EncryptionKeyId);

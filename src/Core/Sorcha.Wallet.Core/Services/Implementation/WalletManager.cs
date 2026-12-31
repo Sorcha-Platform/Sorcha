@@ -375,6 +375,12 @@ public class WalletManager : IWalletService
             // If wallet was soft-deleted, reactivate it instead of creating a new one
             if (existing != null && existing.Status == WalletStatus.Deleted)
             {
+                // The phrase is in hand: store any purpose key this wallet does not hold yet (one added
+                // to the plan after it was created). A key it already holds is left untouched. Done
+                // BEFORE reactivating: if it failed afterwards, recover would refuse the now-active
+                // address and the missing keys could never be added.
+                await AddMissingPurposeKeysAsync(existing, mnemonic, passphrase, cancellationToken);
+
                 existing.Status = WalletStatus.Active;
                 existing.Name = name;
                 existing.UpdatedAt = DateTime.UtcNow;
@@ -384,10 +390,6 @@ public class WalletManager : IWalletService
                 existing.Metadata["RecoveredAt"] = DateTime.UtcNow.ToString("O");
 
                 await _repository.UpdateAsync(existing, cancellationToken);
-
-                // The phrase is in hand: store any purpose key this wallet does not hold yet (one added
-                // to the plan after it was created). A key it already holds is left untouched.
-                await AddMissingPurposeKeysAsync(existing, mnemonic, passphrase, cancellationToken);
 
                 // Publish reactivation event
                 await _eventPublisher.PublishAsync(new WalletRecoveredEvent

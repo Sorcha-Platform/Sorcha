@@ -83,6 +83,30 @@ public class PurposeKeyCustodyTests
             purposeKeyCustodian: custodian);
     }
 
+    /// <summary>
+    /// A real WalletManager and the real custodian it uses, sharing one key-management instance (the
+    /// local encryption provider's keys live in that instance), with the Wallet Service plan.
+    /// </summary>
+    internal static (WalletManager Manager, PurposeKeyCustodian Custodian, KeyManagementService KeyManagement)
+        RealWalletServiceStack(InMemoryWalletRepository repository)
+    {
+        var crypto = new CryptoModule();
+        var kms = new KeyManagementService(
+            new LocalEncryptionProvider(Mock.Of<ILogger<LocalEncryptionProvider>>()),
+            crypto, new WalletUtilities(), Mock.Of<ILogger<KeyManagementService>>());
+        var custodian = new PurposeKeyCustodian(kms, repository, new WalletServicePurposeKeyPlan());
+        var manager = new WalletManager(
+            kms,
+            new TransactionService(crypto, new HashProvider(), Mock.Of<ILogger<TransactionService>>()),
+            new DelegationService(repository, Mock.Of<ILogger<DelegationService>>()),
+            repository,
+            new InMemoryEventPublisher(Mock.Of<ILogger<InMemoryEventPublisher>>()),
+            Mock.Of<ILogger<WalletManager>>(),
+            Mock.Of<IRecoveryKeyService>(),
+            purposeKeyCustodian: custodian);
+        return (manager, custodian, kms);
+    }
+
     private static byte[] Digest() => SHA256.HashData("SEC-016 PR 7"u8.ToArray());
 
     [Theory]

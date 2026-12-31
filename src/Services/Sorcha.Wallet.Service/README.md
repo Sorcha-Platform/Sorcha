@@ -371,6 +371,14 @@ it (tests, hosts other than this service) stores slots 100-103 only.
 - **Restore no longer stores the seed.** `EncryptedMasterKeyBlob` is now written only by Feature 060
   recovery (where the service cannot read it). The Ethereum identity (below) therefore derives from the
   primary key for every wallet, restored ones included.
+- **gRPC.** `SignData` with a `derivationPath` reads the stored key too (`FailedPrecondition` when the
+  wallet holds none). `GetDerivedKey` is a **known gap**: it still derives from the primary key at any
+  path and returns the private key (its only caller, the Validator, asks for non-purpose paths); it is
+  replaced with the D4 vote-key / local-verification work.
+- **Known pre-existing defect (not introduced here):** for a P-256 / ES256 key, `HolderBindingKeyService`
+  and `HolderKeyService` read the public key as SPKI and the private key as DER, but the crypto module's
+  P-256 key is a raw point, so their JWK step throws. Ed25519 wallets work; P-256 wallets, and PQC wallets
+  (whose 105 / 108 keys are ES256), do not. Pinned by skipped rows in `PurposeKeyConsumerSeamTests`.
 - **Schema.** Folded into `InitialCreate` (CLAUDE.md #19): an existing database must be recreated.
 
 ### Citizen Wallet — Server-Custody KB-JWT Signing (#1195 Phase 2)
