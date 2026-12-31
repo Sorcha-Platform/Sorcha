@@ -25,12 +25,12 @@ namespace Sorcha.Wallet.Service.Tests.Services;
 /// "ASN1 corrupted data". The unit tests hand them SPKI/DER from <c>ECDsa</c>, which is why they pass.
 /// The key bytes are those <c>DeriveKeyAtPathAsync</c> has always produced, so P-256 wallets hit this
 /// before this change too, and PQC wallets (which get ES256 co-keys) now reach it instead of failing
-/// earlier on derivation (F2). The skipped rows are that defect; un-skip them when it is fixed.
+/// earlier on derivation (F2). The skipped rows are that defect, tracked as #1815; un-skip them when it is fixed.
 /// </remarks>
 public class PurposeKeyConsumerSeamTests
 {
     private const string Es256FormatDefect =
-        "Pre-existing: P-256 co-key consumers expect SPKI/DER but the crypto module's P-256 key is a raw point (see remarks).";
+        "#1815 (pre-existing): P-256 co-key consumers expect SPKI/DER but the crypto module's P-256 key is a raw point (see remarks).";
 
     [Theory]
     [InlineData("ED25519")]

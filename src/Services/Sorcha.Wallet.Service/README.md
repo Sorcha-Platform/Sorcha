@@ -378,8 +378,11 @@ it (tests, hosts other than this service) stores slots 100-103 only.
 - **Known pre-existing defect (not introduced here):** for a P-256 / ES256 key, `HolderBindingKeyService`
   and `HolderKeyService` read the public key as SPKI and the private key as DER, but the crypto module's
   P-256 key is a raw point, so their JWK step throws. Ed25519 wallets work; P-256 wallets, and PQC wallets
-  (whose 105 / 108 keys are ES256), do not. Pinned by skipped rows in `PurposeKeyConsumerSeamTests`.
+  (whose 105 / 108 keys are ES256), do not. Tracked as #1815; pinned by skipped rows in `PurposeKeyConsumerSeamTests`.
 - **Schema.** Folded into `InitialCreate` (CLAUDE.md #19): an existing database must be recreated.
+  `WalletDerivedKeyPostgresTests` (Wallet.Service.IntegrationTests, Testcontainers, needs Docker) runs
+  the real `EfCoreWalletRepository` on a `MigrateAsync`-applied schema: single write, restore,
+  reactivation, uniqueness, cascade and no-seed.
 
 ### Citizen Wallet — Server-Custody KB-JWT Signing (#1195 Phase 2)
 
