@@ -15,7 +15,6 @@
 | Validator Admin | 5 | ❌ → 🔧 049 | ❌ → 🔧 049 | **Feature 049** |
 | Validator Metrics | 6 | ❌ → 🔧 049 | ❌ → 🔧 049 | **Feature 049** |
 | Validator Consent (048) | 4 | ❌ → 🔧 049 | ❌ → 🔧 049 | **Feature 049** |
-| Threshold Signing (BLS) | 3 | ❌ → 🔧 049 | ❌ → 🔧 049 | **Feature 049** |
 | Wallet Delegation | 4 | ❌ | ❌ | **Full gap** |
 | Credential Lifecycle | 4 | ❌ | partial | **UI gap** |
 | Status List Management | 3 | ❌ | ❌ | **Full gap** |
@@ -180,15 +179,8 @@ These features are core to running the platform but have zero admin surface.
 
 ## Tier 3 — Feature Gaps (Features exist but aren't exposed)
 
-### 11. Threshold Signing (BLS)
-**Backend:** Validator Service
-**Endpoints:**
-- `POST /api/validators/threshold/setup` — Initialize BLS threshold
-- `POST /api/validators/threshold/sign` — Submit partial signature
-- `GET /api/validators/threshold/{registerId}/status` — Threshold status
-
-**UI Need:** Threshold signing setup wizard + status on Validator page
-**CLI Need:** `validator threshold setup|sign|status`
+### 11. Threshold Signing (BLS) — REMOVED
+Removed in SEC-016 / D10; no UI or CLI surface is planned.
 
 ---
 

@@ -50,10 +50,12 @@ public class ValidatorCommandsTests
     public void ValidatorCommand_ShouldHaveExpectedSubcommands()
     {
         var command = new ValidatorCommand(_clientFactory, AuthService, ConfigService);
-        command.Subcommands.Should().HaveCount(14);
+        command.Subcommands.Should().HaveCount(13);
         command.Subcommands.Select(c => c.Name).Should().Contain(
-            new[] { "status", "start", "stop", "process", "consent", "metrics", "threshold",
+            new[] { "status", "start", "stop", "process", "consent", "metrics",
                 "register", "count", "audit", "suspend", "reactivate", "revoke", "sequence" });
+        // SEC-016 / D10: BLS threshold signing removed.
+        command.Subcommands.Select(c => c.Name).Should().NotContain("threshold");
     }
 
     #region Roster Governance (Feature 086) Tests

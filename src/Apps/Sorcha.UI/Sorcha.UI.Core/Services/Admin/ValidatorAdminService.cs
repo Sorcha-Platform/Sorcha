@@ -204,27 +204,6 @@ public class ValidatorAdminService : IValidatorAdminService
         catch (Exception ex) { _logger.LogError(ex, "Error fetching cache metrics"); return new CacheSummaryViewModel(); }
     }
 
-    // --- Threshold ---
-
-    public async Task<List<ThresholdConfigViewModel>> GetThresholdStatusAsync(CancellationToken ct = default)
-    {
-        try
-        {
-            var response = await _httpClient.GetAsync("/api/v1/validators/threshold/status", ct);
-            if (!response.IsSuccessStatusCode) return [];
-            return await response.Content.ReadFromJsonAsync<List<ThresholdConfigViewModel>>(JsonDefaults.Api, ct) ?? [];
-        }
-        catch (Exception ex) { _logger.LogError(ex, "Error fetching threshold status"); return []; }
-    }
-
-    public async Task<ThresholdConfigViewModel> SetupThresholdAsync(ThresholdSetupRequest request, CancellationToken ct = default)
-    {
-        var response = await _httpClient.PostAsJsonAsync("/api/v1/validators/threshold/setup", request, ct);
-        response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<ThresholdConfigViewModel>(JsonDefaults.Api, ct)
-            ?? throw new InvalidOperationException("Failed to deserialize threshold setup response");
-    }
-
     // --- Config ---
 
     public async Task<ValidatorConfigViewModel> GetConfigAsync(CancellationToken ct = default)

@@ -197,7 +197,6 @@ None. All 1,211 tests pass (fixed in this session -- PR #53).
 - **Validation** (`/api/v1/transactions`) -- 2 endpoints: validate transaction, mempool stats
 - **Admin** (`/api/admin`) -- 4 endpoints: start/stop validator, status, manual pipeline
 - **Registration** (`/api/validators`) -- 5 endpoints: register, list, get, count, refresh
-- **Threshold** (`/api/v1/validators/threshold`) -- BLS threshold signing
 - **gRPC**: RequestVote, ValidateDocket, GetHealthStatus
 
 ### Key Functionality
@@ -215,7 +214,6 @@ None. All 1,211 tests pass (fixed in this session -- PR #53).
 
 | ID | Task | Effort |
 |----|------|--------|
-| P2P-004 | BLS12-381 threshold coordination | 24h |
 | P2P-005 | Fork detection & chain recovery | 16h |
 | P2P-006 | Decentralized consensus / leader election | 32h |
 | P2P-007 | Enclave support (SGX/SEV) | 24h |
@@ -356,7 +354,7 @@ Root cause: `IdpConfigurationService` was changed to return a default config (20
 ### Key Functionality
 
 1. HD wallet lifecycle (BIP39/BIP32/BIP44)
-2. Multi-algorithm crypto: ED25519, NISTP256, RSA-4096, ML-DSA-65, ML-KEM-768, SLH-DSA-128s, BLS12-381
+2. Multi-algorithm crypto: ED25519, NISTP256, RSA-4096, ML-DSA-65, ML-KEM-768, SLH-DSA-128s
 3. Transaction signing and payload encryption/decryption
 4. Access delegation (Owner/ReadWrite/ReadOnly)
 5. SD-JWT VC issuance, storage, matching, export
@@ -434,7 +432,6 @@ None. All 691 tests pass. 6 skipped integration tests require external infrastru
 | P2P-001 | Transaction processing loop | 12h |
 | P2P-002 | Transaction distribution via gossip | 10h |
 | P2P-003 | gRPC streaming communication | 8h |
-| P2P-004 | BLS12-381 threshold coordination | 24h |
 
 Also deferred: mTLS, certificate rotation, multi-node E2E validation.
 

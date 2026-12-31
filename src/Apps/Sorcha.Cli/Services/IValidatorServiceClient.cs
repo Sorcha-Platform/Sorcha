@@ -99,20 +99,6 @@ public interface IValidatorServiceClient
     [Post("/api/validators/{registerId}/refresh")]
     Task<HttpResponseMessage> RefreshValidatorsAsync(string registerId, [Header("Authorization")] string authorization);
 
-    // --- Threshold ---
-
-    /// <summary>
-    /// Gets the threshold signing status for a register.
-    /// </summary>
-    [Get("/api/v1/validators/threshold/{registerId}/status")]
-    Task<HttpResponseMessage> GetThresholdStatusAsync(string registerId, [Header("Authorization")] string authorization);
-
-    /// <summary>
-    /// Sets up threshold signing for a register.
-    /// </summary>
-    [Post("/api/v1/validators/threshold/setup")]
-    Task<HttpResponseMessage> SetupThresholdAsync([Body] object request, [Header("Authorization")] string authorization);
-
     // --- Roster Governance (Feature 086) ---
 
     /// <summary>
