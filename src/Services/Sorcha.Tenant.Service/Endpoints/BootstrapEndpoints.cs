@@ -3,6 +3,8 @@
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Sorcha.Cryptography.Configuration;
 using Sorcha.ServiceClients.Wallet;
 using Sorcha.Tenant.Service.Data;
 using Sorcha.Tenant.Service.Models;
@@ -85,6 +87,7 @@ public static class BootstrapEndpoints
         TenantDbContext dbContext,
         IWalletServiceClient walletClient,
         IRegisterSubscriptionService subscriptionService,
+        IOptions<CryptographyDefaultsOptions> cryptoDefaults,
         ILogger<Program> logger)
     {
         // Bootstrap secret guard: if BOOTSTRAP_SECRET is configured, require matching X-Bootstrap-Secret header
@@ -155,7 +158,8 @@ public static class BootstrapEndpoints
                 var walletName = $"org-{request.OrganizationSubdomain.ToLowerInvariant()}-signing";
                 var walletInfo = await walletClient.CreateWalletAsync(
                     walletName,
-                    "ED25519",
+                    // SEC-016: the configured signing default (ED25519 until PR 12).
+                    cryptoDefaults.Value.ResolveSigningAlgorithm().CanonicalName,
                     organization.Id.ToString(),
                     organization.Id.ToString());
 

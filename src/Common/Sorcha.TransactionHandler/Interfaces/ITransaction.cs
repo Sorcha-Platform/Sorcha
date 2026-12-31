@@ -58,16 +58,6 @@ public interface ITransaction
     IPayloadManager PayloadManager { get; }
 
     /// <summary>
-    /// Signs the transaction with the sender's private key.
-    /// </summary>
-    /// <param name="wifPrivateKey">The WIF-encoded private key</param>
-    /// <param name="cancellationToken">Cancellation token</param>
-    /// <returns>The status of the signing operation</returns>
-    Task<TransactionStatus> SignAsync(
-        string wifPrivateKey,
-        CancellationToken cancellationToken = default);
-
-    /// <summary>
     /// Verifies the transaction signature and payloads.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token</param>

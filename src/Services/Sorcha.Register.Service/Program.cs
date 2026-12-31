@@ -3539,211 +3539,217 @@ participantsGroup.MapPost("/resolve-public-keys", (
 // Zero-Knowledge Proof API
 // ===========================
 
-var proofsGroup = app.MapGroup("/api/registers/{registerId}/proofs")
-    .WithTags("ZK Proofs")
-    .RequireAuthorization("CanReadTransactions");
-
-// <summary>
-// Generate a ZK inclusion proof for a transaction in a docket
-// </summary>
-proofsGroup.MapPost("/inclusion", async (
-    IRegisterRepository repository,
-    IHashProvider hashProvider,
-    string registerId,
-    InclusionProofRequest request) =>
+// SEC-016 D11: the ZK inclusion-proof endpoints use hand-built Pedersen/Schnorr proofs on secp256k1
+// (not post-quantum, not a reviewed library). They are OFF by default; the plain Merkle inclusion
+// proofs (GET .../transactions/{txId}/inclusion-proof, POST .../inclusion-proofs/verify) are unaffected.
+if (app.Configuration.GetValue<bool>("ZkProofs:Enabled"))
 {
-    // Validate register exists
-    var register = await repository.GetRegisterAsync(registerId);
-    if (register == null)
-        return Results.NotFound(new { error = "Register not found" });
+    var proofsGroup = app.MapGroup("/api/registers/{registerId}/proofs")
+        .WithTags("ZK Proofs")
+        .RequireAuthorization("CanReadTransactions");
 
-    // Validate TxId format (64-char hex SHA-256)
-    if (string.IsNullOrWhiteSpace(request.TxId) || request.TxId.Length != 64)
-        return Results.BadRequest(new { error = "TxId must be a 64-character hex string (SHA-256)" });
-
-    // Validate docket exists
-    if (string.IsNullOrWhiteSpace(request.DocketId))
-        return Results.BadRequest(new { error = "DocketId is required" });
-
-    var dockets = await repository.GetDocketsAsync(registerId);
-    var docket = dockets.FirstOrDefault(d => d.Id.ToString() == request.DocketId);
-    if (docket == null)
-        return Results.NotFound(new { error = $"DocketHeader {request.DocketId} not found" });
-
-    // #1372 — this endpoint used to build its Merkle tree from the RAW TRANSACTION IDS while the
-    // proposing validator seals a tree of per-transaction composite hashes
-    // (DocketHasher.ComputeTransactionHash of id + payload hash + timestamp). So the root it returned
-    // could never equal the root this register sealed — on any docket, on any register. It was
-    // labelled MerkleRoot and read as authoritative, and nothing compared it to the ledger.
-    //
-    // One leaf rule now (DocketMerkleCommitment), shared with the F079 inclusion-proof endpoint and
-    // the F188 provenance Seal check, and the recomputation is compared with the sealed commitment
-    // before any proof is issued.
-    var held = (await repository.GetTransactionsByDocketAsync(registerId, docket.Id)).ToList();
-    var docketHasher = new Sorcha.Cryptography.Utilities.DocketHasher(hashProvider);
-    var leaves = Sorcha.Register.Service.Verification.DocketMerkleCommitment.BuildLeaves(docket, held, docketHasher);
-
-    var merkleTree = new Sorcha.Cryptography.Utilities.MerkleTree(hashProvider);
-    var seal = Sorcha.Register.Service.Verification.DocketMerkleCommitment.Compare(docket, leaves, merkleTree);
-
-    if (seal.Status == Sorcha.Verification.Abstractions.VerificationStatus.Failed)
+    // <summary>
+    // Generate a ZK inclusion proof for a transaction in a docket
+    // </summary>
+    proofsGroup.MapPost("/inclusion", async (
+        IRegisterRepository repository,
+        IHashProvider hashProvider,
+        string registerId,
+        InclusionProofRequest request) =>
     {
-        return Results.Problem(
-            title: "Docket integrity failure",
-            detail: "This docket's stored transactions do not reproduce the Merkle root its proposing "
-                  + $"validator sealed, so no proof can be anchored to it. Sealed: {seal.SealedRoot} - "
-                  + $"recomputed: {seal.RecomputedRoot}",
-            statusCode: StatusCodes.Status409Conflict);
-    }
+        // Validate register exists
+        var register = await repository.GetRegisterAsync(registerId);
+        if (register == null)
+            return Results.NotFound(new { error = "Register not found" });
 
-    if (leaves is null || leaves.Hashes.Count == 0)
-    {
-        return Results.Problem(
-            title: "Data integrity error",
-            detail: "This node does not hold every transaction the docket lists, so its committed leaf "
-                  + "sequence cannot be rebuilt.",
-            statusCode: StatusCodes.Status409Conflict);
-    }
+        // Validate TxId format (64-char hex SHA-256)
+        if (string.IsNullOrWhiteSpace(request.TxId) || request.TxId.Length != 64)
+            return Results.BadRequest(new { error = "TxId must be a 64-character hex string (SHA-256)" });
 
-    var leafIndex = leaves.OrderedTransactions
-        .Select((tx, i) => (tx, i))
-        .Where(e => string.Equals(e.tx.TxId ?? e.tx.Id, request.TxId, StringComparison.OrdinalIgnoreCase))
-        .Select(e => e.i)
-        .DefaultIfEmpty(-1)
-        .First();
-    if (leafIndex < 0)
-        return Results.BadRequest(new { error = "Transaction not found in specified docket" });
+        // Validate docket exists
+        if (string.IsNullOrWhiteSpace(request.DocketId))
+            return Results.BadRequest(new { error = "DocketId is required" });
 
-    var merkleProof = merkleTree.GenerateInclusionProof(leafIndex, leaves.Hashes.ToList().AsReadOnly());
+        var dockets = await repository.GetDocketsAsync(registerId);
+        var docket = dockets.FirstOrDefault(d => d.Id.ToString() == request.DocketId);
+        if (docket == null)
+            return Results.NotFound(new { error = $"DocketHeader {request.DocketId} not found" });
 
-    // The ZK commitment commits to the LEAF, because the leaf is what the tree is built from. It
-    // used to commit to Convert.FromHexString(request.TxId) — a value that is not in the tree.
-    var txHash = Convert.FromHexString(merkleProof.TransactionHash);
-    var rootBytes = Convert.FromHexString(merkleProof.MerkleRoot);
-    var proofPathBytes = merkleProof.ProofPath.Select(step => Convert.FromHexString(step.Hash)).ToArray();
+        // #1372 — this endpoint used to build its Merkle tree from the RAW TRANSACTION IDS while the
+        // proposing validator seals a tree of per-transaction composite hashes
+        // (DocketHasher.ComputeTransactionHash of id + payload hash + timestamp). So the root it returned
+        // could never equal the root this register sealed — on any docket, on any register. It was
+        // labelled MerkleRoot and read as authoritative, and nothing compared it to the ledger.
+        //
+        // One leaf rule now (DocketMerkleCommitment), shared with the F079 inclusion-proof endpoint and
+        // the F188 provenance Seal check, and the recomputation is compared with the sealed commitment
+        // before any proof is issued.
+        var held = (await repository.GetTransactionsByDocketAsync(registerId, docket.Id)).ToList();
+        var docketHasher = new Sorcha.Cryptography.Utilities.DocketHasher(hashProvider);
+        var leaves = Sorcha.Register.Service.Verification.DocketMerkleCommitment.BuildLeaves(docket, held, docketHasher);
 
-    var zkProvider = new Sorcha.Cryptography.Core.ZKInclusionProofProvider();
-    var proof = zkProvider.GenerateInclusionProof(txHash, rootBytes, proofPathBytes, request.DocketId);
+        var merkleTree = new Sorcha.Cryptography.Utilities.MerkleTree(hashProvider);
+        var seal = Sorcha.Register.Service.Verification.DocketMerkleCommitment.Compare(docket, leaves, merkleTree);
 
-    return Results.Ok(new
-    {
-        RegisterId = registerId,
-        DocketId = request.DocketId,
-        TxId = request.TxId,
-        // HEX, like every other Merkle value this API emits (MerkleInclusionProof.MerkleRoot, the
-        // persisted DocketHeader.MerkleRoot). It used to be emitted as hex here and parsed as BASE64
-        // by /verify-inclusion — and a 64-character hex string is valid base64, so it decoded to 48
-        // wrong bytes instead of throwing. The pair never round-tripped, and never said so.
-        MerkleRoot = merkleProof.MerkleRoot,
-        LeafHash = merkleProof.TransactionHash,
-        LeafIndex = merkleProof.LeafIndex,
-        TreeSize = merkleProof.TreeSize,
-        MerkleProofPath = merkleProof.ProofPath
-            .Select(step => new { Hash = step.Hash, Position = step.Position.ToString() })
-            .ToArray(),
-        // Opaque curve material, not hashes — base64 as before.
-        Commitment = Convert.ToBase64String(proof.Commitment),
-        ProofData = Convert.ToBase64String(proof.ProofData),
-        VerificationKey = Convert.ToBase64String(proof.VerificationKey),
-        SealStatus = seal.Wire
-    });
-})
-.WithRequestValidation()
-.WithName("GenerateInclusionProof")
-.WithSummary("Generate ZK inclusion proof")
-.WithDescription("Generates a zero-knowledge proof that a transaction is included in a docket's Merkle tree without revealing the transaction content.")
-.Produces<object>(StatusCodes.Status200OK)
-.Produces(StatusCodes.Status404NotFound)
-.Produces(StatusCodes.Status400BadRequest)
-.ProducesValidationProblem()
-.Produces(StatusCodes.Status401Unauthorized);
-
-// <summary>
-// Verify a ZK inclusion proof
-// </summary>
-proofsGroup.MapPost("/verify-inclusion", async (
-    IRegisterRepository repository,
-    string registerId,
-    VerifyInclusionProofRequest request,
-    CancellationToken cancellationToken) =>
-{
-    try
-    {
-        var proof = new Sorcha.Cryptography.Models.ZKInclusionProof
+        if (seal.Status == Sorcha.Verification.Abstractions.VerificationStatus.Failed)
         {
-            DocketId = request.DocketId,
-            MerkleRoot = Convert.FromHexString(request.MerkleRoot),
-            Commitment = Convert.FromBase64String(request.Commitment),
-            ProofData = Convert.FromBase64String(request.ProofData),
-            MerkleProofPath = (request.MerkleProofPath ?? [])
-                .Select(step => Convert.FromHexString(step.Hash)).ToArray(),
-            VerificationKey = Convert.FromBase64String(request.VerificationKey)
-        };
+            return Results.Problem(
+                title: "Docket integrity failure",
+                detail: "This docket's stored transactions do not reproduce the Merkle root its proposing "
+                      + $"validator sealed, so no proof can be anchored to it. Sealed: {seal.SealedRoot} - "
+                      + $"recomputed: {seal.RecomputedRoot}",
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
+        if (leaves is null || leaves.Hashes.Count == 0)
+        {
+            return Results.Problem(
+                title: "Data integrity error",
+                detail: "This node does not hold every transaction the docket lists, so its committed leaf "
+                      + "sequence cannot be rebuilt.",
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
+        var leafIndex = leaves.OrderedTransactions
+            .Select((tx, i) => (tx, i))
+            .Where(e => string.Equals(e.tx.TxId ?? e.tx.Id, request.TxId, StringComparison.OrdinalIgnoreCase))
+            .Select(e => e.i)
+            .DefaultIfEmpty(-1)
+            .First();
+        if (leafIndex < 0)
+            return Results.BadRequest(new { error = "Transaction not found in specified docket" });
+
+        var merkleProof = merkleTree.GenerateInclusionProof(leafIndex, leaves.Hashes.ToList().AsReadOnly());
+
+        // The ZK commitment commits to the LEAF, because the leaf is what the tree is built from. It
+        // used to commit to Convert.FromHexString(request.TxId) — a value that is not in the tree.
+        var txHash = Convert.FromHexString(merkleProof.TransactionHash);
+        var rootBytes = Convert.FromHexString(merkleProof.MerkleRoot);
+        var proofPathBytes = merkleProof.ProofPath.Select(step => Convert.FromHexString(step.Hash)).ToArray();
 
         var zkProvider = new Sorcha.Cryptography.Core.ZKInclusionProofProvider();
-        var result = zkProvider.VerifyInclusionProof(proof);
-
-        // #1372 — the ZK verification is self-contained: it checks a Schnorr proof of knowledge and
-        // that the carried root is 32 well-formed bytes. It never consults this register, so on its
-        // own it says nothing about whether the root is one we sealed. TRI-STATE, and null means the
-        // question could not be asked — never reported as a pass.
-        string? ledgerAnchored = null;
-        string? ledgerAnchorReason = $"docket {request.DocketId} is not held on register '{registerId}'";
-
-        if (ulong.TryParse(request.DocketId, out var docketNumber))
-        {
-            var docket = await repository.GetDocketAsync(registerId, docketNumber, cancellationToken);
-            if (docket is not null)
-            {
-                if (string.IsNullOrWhiteSpace(docket.MerkleRoot))
-                {
-                    ledgerAnchorReason =
-                        "that docket was sealed before the platform kept the sealed Merkle root, so there is "
-                        + "no commitment to compare against";
-                }
-                else
-                {
-                    var matches = string.Equals(
-                        docket.MerkleRoot, request.MerkleRoot, StringComparison.OrdinalIgnoreCase);
-                    ledgerAnchored = matches ? "verified" : "failed";
-                    ledgerAnchorReason = matches
-                        ? null
-                        : "the root carried by this proof is NOT the root that docket's proposing validator sealed";
-                }
-            }
-        }
-        else
-        {
-            ledgerAnchorReason = "docketId is not a docket number, so it cannot be looked up on this register";
-        }
+        var proof = zkProvider.GenerateInclusionProof(txHash, rootBytes, proofPathBytes, request.DocketId);
 
         return Results.Ok(new
         {
-            // An unverifiable anchor deliberately does not flip this; a contradicted one does.
-            IsValid = result.IsValid && ledgerAnchored != "failed",
-            Message = result.Message,
+            RegisterId = registerId,
             DocketId = request.DocketId,
-            LedgerAnchored = ledgerAnchored,
-            LedgerAnchorReason = ledgerAnchorReason
+            TxId = request.TxId,
+            // HEX, like every other Merkle value this API emits (MerkleInclusionProof.MerkleRoot, the
+            // persisted DocketHeader.MerkleRoot). It used to be emitted as hex here and parsed as BASE64
+            // by /verify-inclusion — and a 64-character hex string is valid base64, so it decoded to 48
+            // wrong bytes instead of throwing. The pair never round-tripped, and never said so.
+            MerkleRoot = merkleProof.MerkleRoot,
+            LeafHash = merkleProof.TransactionHash,
+            LeafIndex = merkleProof.LeafIndex,
+            TreeSize = merkleProof.TreeSize,
+            MerkleProofPath = merkleProof.ProofPath
+                .Select(step => new { Hash = step.Hash, Position = step.Position.ToString() })
+                .ToArray(),
+            // Opaque curve material, not hashes — base64 as before.
+            Commitment = Convert.ToBase64String(proof.Commitment),
+            ProofData = Convert.ToBase64String(proof.ProofData),
+            VerificationKey = Convert.ToBase64String(proof.VerificationKey),
+            SealStatus = seal.Wire
         });
-    }
-    catch (FormatException)
+    })
+    .WithRequestValidation()
+    .WithName("GenerateInclusionProof")
+    .WithSummary("Generate ZK inclusion proof")
+    .WithDescription("Generates a zero-knowledge proof that a transaction is included in a docket's Merkle tree without revealing the transaction content.")
+    .Produces<object>(StatusCodes.Status200OK)
+    .Produces(StatusCodes.Status404NotFound)
+    .Produces(StatusCodes.Status400BadRequest)
+    .ProducesValidationProblem()
+    .Produces(StatusCodes.Status401Unauthorized);
+
+    // <summary>
+    // Verify a ZK inclusion proof
+    // </summary>
+    proofsGroup.MapPost("/verify-inclusion", async (
+        IRegisterRepository repository,
+        string registerId,
+        VerifyInclusionProofRequest request,
+        CancellationToken cancellationToken) =>
     {
-        return Results.BadRequest(new
+        try
         {
-            error = "Invalid encoding in proof fields — merkleRoot and merkleProofPath[].hash are hex; "
-                  + "commitment, proofData and verificationKey are base64"
-        });
-    }
-})
-.WithRequestValidation()
-.WithName("VerifyInclusionProof")
-.WithSummary("Verify ZK inclusion proof")
-.WithDescription("Verifies a zero-knowledge proof of transaction inclusion without access to the original transaction data.")
-.Produces<object>(StatusCodes.Status200OK)
-.Produces(StatusCodes.Status400BadRequest)
-.ProducesValidationProblem()
-.Produces(StatusCodes.Status401Unauthorized);
+            var proof = new Sorcha.Cryptography.Models.ZKInclusionProof
+            {
+                DocketId = request.DocketId,
+                MerkleRoot = Convert.FromHexString(request.MerkleRoot),
+                Commitment = Convert.FromBase64String(request.Commitment),
+                ProofData = Convert.FromBase64String(request.ProofData),
+                MerkleProofPath = (request.MerkleProofPath ?? [])
+                    .Select(step => Convert.FromHexString(step.Hash)).ToArray(),
+                VerificationKey = Convert.FromBase64String(request.VerificationKey)
+            };
+
+            var zkProvider = new Sorcha.Cryptography.Core.ZKInclusionProofProvider();
+            var result = zkProvider.VerifyInclusionProof(proof);
+
+            // #1372 — the ZK verification is self-contained: it checks a Schnorr proof of knowledge and
+            // that the carried root is 32 well-formed bytes. It never consults this register, so on its
+            // own it says nothing about whether the root is one we sealed. TRI-STATE, and null means the
+            // question could not be asked — never reported as a pass.
+            string? ledgerAnchored = null;
+            string? ledgerAnchorReason = $"docket {request.DocketId} is not held on register '{registerId}'";
+
+            if (ulong.TryParse(request.DocketId, out var docketNumber))
+            {
+                var docket = await repository.GetDocketAsync(registerId, docketNumber, cancellationToken);
+                if (docket is not null)
+                {
+                    if (string.IsNullOrWhiteSpace(docket.MerkleRoot))
+                    {
+                        ledgerAnchorReason =
+                            "that docket was sealed before the platform kept the sealed Merkle root, so there is "
+                            + "no commitment to compare against";
+                    }
+                    else
+                    {
+                        var matches = string.Equals(
+                            docket.MerkleRoot, request.MerkleRoot, StringComparison.OrdinalIgnoreCase);
+                        ledgerAnchored = matches ? "verified" : "failed";
+                        ledgerAnchorReason = matches
+                            ? null
+                            : "the root carried by this proof is NOT the root that docket's proposing validator sealed";
+                    }
+                }
+            }
+            else
+            {
+                ledgerAnchorReason = "docketId is not a docket number, so it cannot be looked up on this register";
+            }
+
+            return Results.Ok(new
+            {
+                // An unverifiable anchor deliberately does not flip this; a contradicted one does.
+                IsValid = result.IsValid && ledgerAnchored != "failed",
+                Message = result.Message,
+                DocketId = request.DocketId,
+                LedgerAnchored = ledgerAnchored,
+                LedgerAnchorReason = ledgerAnchorReason
+            });
+        }
+        catch (FormatException)
+        {
+            return Results.BadRequest(new
+            {
+                error = "Invalid encoding in proof fields — merkleRoot and merkleProofPath[].hash are hex; "
+                      + "commitment, proofData and verificationKey are base64"
+            });
+        }
+    })
+    .WithRequestValidation()
+    .WithName("VerifyInclusionProof")
+    .WithSummary("Verify ZK inclusion proof")
+    .WithDescription("Verifies a zero-knowledge proof of transaction inclusion without access to the original transaction data.")
+    .Produces<object>(StatusCodes.Status200OK)
+    .Produces(StatusCodes.Status400BadRequest)
+    .ProducesValidationProblem()
+    .Produces(StatusCodes.Status401Unauthorized);
+}
 
 // ===========================
 // Transaction Receipt API

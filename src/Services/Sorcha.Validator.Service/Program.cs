@@ -316,12 +316,6 @@ app.MapGroup("/api/validators")
     .RequireAuthorization("RequireAuthenticated")
     .MapValidatorRegistrationEndpoints();
 
-// Map BLS threshold signing endpoints (protected — requires service token)
-app.MapGroup("/api/v1/validators/threshold")
-    .WithTags("Threshold")
-    .RequireAuthorization("RequireService")
-    .MapThresholdEndpoints();
-
 // Map metrics endpoints (protected — requires authentication)
 app.MapMetricsEndpoints();
 

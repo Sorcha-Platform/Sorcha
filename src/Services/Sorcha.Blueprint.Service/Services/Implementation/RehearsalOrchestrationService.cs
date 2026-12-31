@@ -5,6 +5,8 @@ using System.Collections.Concurrent;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Sorcha.Cryptography.Configuration;
 using Sorcha.Blueprint.Engine.Implementation;
 using Sorcha.Blueprint.Service.Models;
 using Sorcha.Blueprint.Service.Models.Requests;
@@ -37,8 +39,8 @@ public sealed class RehearsalOrchestrationService : IRehearsalOrchestrationServi
     /// <summary>Transient rehearsal sessions keyed by id (singleton-scoped, in-memory).</summary>
     private readonly ConcurrentDictionary<Guid, RehearsalSession> _sessions = new();
 
-    /// <summary>Algorithm used to mint ephemeral per-role sandbox wallets.</summary>
-    private const string EphemeralWalletAlgorithm = "ED25519";
+    /// <summary>The configured algorithm for new keys; mints ephemeral per-role sandbox wallets (SEC-016).</summary>
+    private readonly IOptions<CryptographyDefaultsOptions> _cryptoDefaults;
 
     /// <summary>Server-orchestrated rehearsals run against the devMode sandbox with a synthetic token.</summary>
     private const string RehearsalDelegationToken = "rehearsal-sandbox";
@@ -59,6 +61,7 @@ public sealed class RehearsalOrchestrationService : IRehearsalOrchestrationServi
         ISandboxRegisterProvider sandboxProvider,
         BlueprintDesignerMetrics metrics,
         ILogger<RehearsalOrchestrationService> logger,
+        IOptions<CryptographyDefaultsOptions> cryptoDefaults,
         ExecutableDefinitionHasher? hasher = null,
         TimeSpan? projectionTimeout = null,
         TimeSpan? projectionPollInterval = null)
@@ -67,6 +70,7 @@ public sealed class RehearsalOrchestrationService : IRehearsalOrchestrationServi
         _sandboxProvider = sandboxProvider ?? throw new ArgumentNullException(nameof(sandboxProvider));
         _metrics = metrics ?? throw new ArgumentNullException(nameof(metrics));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _cryptoDefaults = cryptoDefaults ?? throw new ArgumentNullException(nameof(cryptoDefaults));
         _hasher = hasher ?? new ExecutableDefinitionHasher();
         _projectionTimeout = projectionTimeout ?? TimeSpan.FromSeconds(90);
         _projectionPollInterval = projectionPollInterval ?? TimeSpan.FromSeconds(1);
@@ -139,7 +143,7 @@ public sealed class RehearsalOrchestrationService : IRehearsalOrchestrationServi
         {
             var wallet = await walletClient.CreateWalletAsync(
                 name: $"sandbox-{rehearsalId}-{participant.Id}",
-                algorithm: EphemeralWalletAlgorithm,
+                algorithm: _cryptoDefaults.Value.ResolveSigningAlgorithm().CanonicalName,
                 owner: $"sandbox:{rehearsalId}:{participant.Id}",
                 tenant: organizationId,
                 cancellationToken);

@@ -38,7 +38,6 @@ The existing `/admin/validator` page has a `ValidatorPanel` with mempool monitor
 New components:
 - `ValidatorConsentPanel` — pending validators grouped by register, approve/reject actions
 - `ValidatorMetricsPanel` — KPI cards + expandable subsystem detail panels, auto-refresh
-- `ValidatorThresholdPanel` — per-register BLS status, setup action
 - `ValidatorConfigPanel` — read-only config viewer from `/api/metrics/config`
 
 ### Register Policy — Two Locations

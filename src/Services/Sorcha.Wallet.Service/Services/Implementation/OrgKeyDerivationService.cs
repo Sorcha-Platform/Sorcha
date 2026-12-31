@@ -3,9 +3,12 @@
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using NBitcoin;
+using Sorcha.Cryptography.Configuration;
 using Sorcha.Cryptography.Enums;
 using Sorcha.Cryptography.Interfaces;
+using Sorcha.Cryptography.Utilities;
 using Sorcha.Wallet.Core.Data;
 using Sorcha.Wallet.Core.Domain;
 using Sorcha.Wallet.Core.Domain.Entities;
@@ -27,6 +30,7 @@ public class OrgKeyDerivationService : IOrgKeyDerivationService
     private readonly ICryptoModule _cryptoModule;
     private readonly IWalletUtilities _walletUtilities;
     private readonly IAddressRegistrationService _addressRegistration;
+    private readonly IOptions<CryptographyDefaultsOptions> _cryptoDefaults;
     private readonly ILogger<OrgKeyDerivationService> _logger;
 
     /// <summary>
@@ -37,6 +41,7 @@ public class OrgKeyDerivationService : IOrgKeyDerivationService
     /// <param name="cryptoModule">Cryptographic module for key generation.</param>
     /// <param name="walletUtilities">Wallet address utilities.</param>
     /// <param name="addressRegistration">Bloom filter fan-out for newly created local addresses (Feature 106 hook C).</param>
+    /// <param name="cryptoDefaults">The configured algorithm for new keys (SEC-016).</param>
     /// <param name="logger">Logger instance.</param>
     public OrgKeyDerivationService(
         WalletDbContext db,
@@ -44,6 +49,7 @@ public class OrgKeyDerivationService : IOrgKeyDerivationService
         ICryptoModule cryptoModule,
         IWalletUtilities walletUtilities,
         IAddressRegistrationService addressRegistration,
+        IOptions<CryptographyDefaultsOptions> cryptoDefaults,
         ILogger<OrgKeyDerivationService> logger)
     {
         _db = db ?? throw new ArgumentNullException(nameof(db));
@@ -51,15 +57,23 @@ public class OrgKeyDerivationService : IOrgKeyDerivationService
         _cryptoModule = cryptoModule ?? throw new ArgumentNullException(nameof(cryptoModule));
         _walletUtilities = walletUtilities ?? throw new ArgumentNullException(nameof(walletUtilities));
         _addressRegistration = addressRegistration ?? throw new ArgumentNullException(nameof(addressRegistration));
+        _cryptoDefaults = cryptoDefaults ?? throw new ArgumentNullException(nameof(cryptoDefaults));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
     /// <inheritdoc />
     public async Task<OrgMasterKeyProvisionResult> ProvisionMasterKeyAsync(
-        string organizationId, string createdBy, string algorithm = "ED25519", CancellationToken ct = default)
+        string organizationId, string createdBy, string? algorithm = null, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(organizationId);
         ArgumentException.ThrowIfNullOrWhiteSpace(createdBy);
+
+        // SEC-016: no hard-coded default. An explicit algorithm must still be a usable signing one.
+        algorithm = AlgorithmRegistry.RequirePurpose(
+            algorithm is null
+                ? _cryptoDefaults.Value.ResolveSigningAlgorithm()
+                : AlgorithmRegistry.Resolve(algorithm),
+            AlgorithmPurpose.Sign).CanonicalName;
 
         var exists = await _db.OrgMasterKeys.AnyAsync(m => m.OrganizationId == organizationId, ct);
         if (exists)
@@ -153,17 +167,19 @@ public class OrgKeyDerivationService : IOrgKeyDerivationService
             var keyPath = new KeyPath(path.Replace("m/", ""));
             var childExtKey = masterExtKey.Derive(keyPath);
 
-            // Extract the 32-byte private key seed from the derived key for ED25519 generation
+            // Extract the 32-byte private key seed from the derived key for key generation
             childPrivateKeyBytes = childExtKey.PrivateKey.ToBytes();
 
-            // Generate ED25519 key pair from the derived seed using Sorcha crypto module
+            // Generate the key pair from the derived seed using Sorcha crypto module
+            // SEC-016: a new derived key uses the configured signing default (Ed25519 in Phase 1).
+            var keyAlgorithm = _cryptoDefaults.Value.ResolveSigningAlgorithm();
             var keySetResult = await _cryptoModule.GenerateKeySetAsync(
-                WalletNetworks.ED25519, childPrivateKeyBytes, ct);
+                keyAlgorithm.Network, childPrivateKeyBytes, ct);
 
             if (!keySetResult.IsSuccess)
             {
                 throw new InvalidOperationException(
-                    $"Failed to generate ED25519 key from derived seed: {keySetResult.ErrorMessage}");
+                    $"Failed to generate {keyAlgorithm.CanonicalName} key from derived seed: {keySetResult.ErrorMessage}");
             }
 
             var keySet = keySetResult.Value;
@@ -172,7 +188,7 @@ public class OrgKeyDerivationService : IOrgKeyDerivationService
 
             // Generate wallet address from public key
             var walletAddress = _walletUtilities.PublicKeyToWallet(
-                publicKeyBytes, (byte)WalletNetworks.ED25519);
+                publicKeyBytes, (byte)keyAlgorithm.Network);
 
             if (string.IsNullOrEmpty(walletAddress))
             {
@@ -190,7 +206,7 @@ public class OrgKeyDerivationService : IOrgKeyDerivationService
                 Address = walletAddress,
                 EncryptedPrivateKey = Convert.ToBase64String(encryptedPrivateKey),
                 EncryptionKeyId = encKeyId,
-                Algorithm = "ED25519",
+                Algorithm = keyAlgorithm.CanonicalName,
                 Owner = userId,
                 Tenant = organizationId,
                 Name = $"Org-derived {usage} key",
@@ -329,17 +345,19 @@ public class OrgKeyDerivationService : IOrgKeyDerivationService
             var keyPath = new KeyPath(newPath.Replace("m/", ""));
             var childExtKey = masterExtKey.Derive(keyPath);
 
-            // Extract private key bytes for ED25519 generation
+            // Extract private key bytes for key generation
             childPrivateKeyBytes = childExtKey.PrivateKey.ToBytes();
 
-            // Generate ED25519 key pair from the derived seed
+            // Generate the key pair from the derived seed
+            // SEC-016: a new derived key uses the configured signing default (Ed25519 in Phase 1).
+            var keyAlgorithm = _cryptoDefaults.Value.ResolveSigningAlgorithm();
             var keySetResult = await _cryptoModule.GenerateKeySetAsync(
-                WalletNetworks.ED25519, childPrivateKeyBytes, ct);
+                keyAlgorithm.Network, childPrivateKeyBytes, ct);
 
             if (!keySetResult.IsSuccess)
             {
                 throw new InvalidOperationException(
-                    $"Failed to generate ED25519 key from derived seed: {keySetResult.ErrorMessage}");
+                    $"Failed to generate {keyAlgorithm.CanonicalName} key from derived seed: {keySetResult.ErrorMessage}");
             }
 
             var keySet = keySetResult.Value;
@@ -348,7 +366,7 @@ public class OrgKeyDerivationService : IOrgKeyDerivationService
 
             // Generate wallet address from public key
             var walletAddress = _walletUtilities.PublicKeyToWallet(
-                publicKeyBytes, (byte)WalletNetworks.ED25519);
+                publicKeyBytes, (byte)keyAlgorithm.Network);
 
             if (string.IsNullOrEmpty(walletAddress))
             {
@@ -369,7 +387,7 @@ public class OrgKeyDerivationService : IOrgKeyDerivationService
                 Address = walletAddress,
                 EncryptedPrivateKey = Convert.ToBase64String(encryptedPrivateKey),
                 EncryptionKeyId = encKeyId,
-                Algorithm = "ED25519",
+                Algorithm = keyAlgorithm.CanonicalName,
                 Owner = oldRecord.UserId,
                 Tenant = oldRecord.OrganizationId,
                 Name = $"Org-derived {oldRecord.KeyUsage} key (rotated)",

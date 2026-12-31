@@ -34,7 +34,7 @@ The Sorcha platform has reached **100% MVD (Minimum Viable Deliverable) completi
 | **P2P Networking** | gRPC discovery, heartbeat streaming, circuit breaking, PostgreSQL queue, PeerRouter app | 77 tests |
 | **Register Governance** | Quorum voting, admin rosters, policy updates via control TX, system register | 56 tests |
 | **Verifiable Credentials** | SD-JWT VC, selective disclosure, revocation (bitstring status list), OID4VP presentations | 53+ tests |
-| **Quantum-Safe Crypto** | ML-DSA-65, ML-KEM-768, SLH-DSA-128s, BLS12-381 threshold, ZK proofs (Pedersen/Schnorr) | 270+ tests |
+| **Quantum-Safe Crypto** | ML-DSA-65, ML-KEM-768, SLH-DSA-128s, ZK proofs (Pedersen/Schnorr) | 270+ tests |
 | **Admin Tooling** | 29 Blazor components, 17 CLI subcommands, dashboard auto-refresh, operations monitoring | Full coverage |
 | **UI** | Blazor WASM, blueprint designer, wallet management, register explorer, dark mode, i18n | 618 bUnit tests |
 | **CI/CD** | NuGet packaging (CPM), Docker CI matrix, Playwright E2E pipeline, CodeQL | Automated |
@@ -133,7 +133,6 @@ The Sorcha platform has reached **100% MVD (Minimum Viable Deliverable) completi
 
 **Key Deliverables:**
 - Transaction distribution via P2P gossip
-- BLS12-381 threshold docket signing
 - Fork detection and resolution
 - Decentralized leader election
 - Multi-validator synchronization

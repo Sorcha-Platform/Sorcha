@@ -25,7 +25,7 @@ This document provides an accurate, evidence-based assessment of the Sorcha plat
 - **Validator Service 100% MVD**: Memory pool, docket building, consensus, gRPC, duplicate detection cross-check (620+ tests)
 - **Tenant Service 97%**: Auth, orgs, OIDC integration, identity management, role consolidation, admin console, platform org topology
 - **AUTH-002 complete**: All services now have JWT Bearer authentication with authorization policies
-- **Quantum-Safe Cryptography 100% complete**: ML-DSA-65, ML-KEM-768, SLH-DSA-128s, BLS12-381 threshold signatures, ZK proofs (Pedersen commitments, range proofs), per-register crypto policy, ws2 Bech32m addresses (270+ new tests)
+- **Quantum-Safe Cryptography 100% complete**: ML-DSA-65, ML-KEM-768, SLH-DSA-128s, ZK proofs (Pedersen commitments, range proofs), per-register crypto policy, ws2 Bech32m addresses (270+ new tests)
 - **System Admin Tooling (Feature 049)**: Service principal CRUD, register policy management, validator consent/metrics/threshold, system register page, 17 CLI subcommands (29 new components)
 - **UI Modernization 100% complete**: Comprehensive overhaul — admin panels, workflow management, cloud persistence, dashboard stats, wallet/transaction integration, template library, explorer enhancements, consistent ID truncation
 - **UI Register Management 100% complete**: Wallet selection wizard, search/filter, transaction query
@@ -73,7 +73,7 @@ The former per-service `docs/reference/status/*` snapshots have been removed —
 | **Blueprint.Service** | 100% | Complete | None |
 | **Wallet.Service** | 98% | Nearly Complete | AWS/GCP KMS (deferred), threshold signing (deferred) |
 | **Register.Service** | 100% | Complete | None |
-| **Peer.Service** | 95% | Complete | None (deferred: BLS threshold) |
+| **Peer.Service** | 95% | Complete | None (deferred: none) |
 | **Sorcha.PeerRouter** | Retired (F143) | Removed | Folded into Sorcha.Peer.Service |
 | **Validator.Service** | 100% MVD | Complete | None (deferred: enclave, fork detection) |
 | **Tenant.Service** | 97% | Complete | None (deferred: Phase 10 polish) |
@@ -281,13 +281,11 @@ The former per-service `docs/reference/status/*` snapshots have been removed —
     | ML-DSA-65 | Lattice signature | NIST Level 3 | 1,952 bytes | 3,309 bytes |
     | ML-KEM-768 | Lattice KEM | NIST Level 3 | 1,184 bytes | 1,088 bytes |
     | SLH-DSA-128s | Hash-based sig | NIST Level 1 | 32 bytes | 7,856 bytes |
-    | BLS12-381 | Pairing signature | 128-bit | 48 bytes | 96 bytes |
   - Hybrid signing: classical (ED25519/P-256) + PQC (ML-DSA-65) dual signatures for quantum resistance
   - Per-register crypto policy: governance-controlled record of accepted and required algorithms (stored, not yet enforced per transaction)
   - SLH-DSA-128s: stateless hash-based signatures as conservative fallback for lattice cryptanalysis concerns
   - ws2-prefixed Bech32m addresses: quantum-safe wallet addresses with error-correcting encoding
   - ML-KEM-768 payload encryption: quantum-safe KEM + AES-256-GCM hybrid for confidential payloads
-  - BLS12-381 threshold signatures: t-of-n distributed docket validation with Shamir secret sharing
   - Zero-knowledge proofs: Pedersen commitments on secp256k1 with Schnorr proofs (inclusion), OR proofs (range)
   - Register Service ZK proof API: generate/verify inclusion proofs, YARP gateway routes
   - Test results: 270+ new tests across Cryptography, Wallet, Validator, Register test projects
@@ -438,8 +436,7 @@ These items are explicitly **out of scope for MVD** and deferred to production r
 2. **Azure Key Vault** — ~~Production key management for Wallet Service~~ **Complete (Feature 082)**. AWS/GCP KMS deferred.
 3. **Fork Detection** — Validator Service chain fork handling
 4. **Enclave Support** — Trusted execution environment for Validator
-5. **BLS Threshold Coordination** — Peer Service distributed docket signing
-6. **Decentralized Consensus** — Leader election, multi-validator coordination
+5. **Decentralized Consensus** — Leader election, multi-validator coordination
 
 ---
 

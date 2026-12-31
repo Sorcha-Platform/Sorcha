@@ -38,6 +38,10 @@ public class RecoverSystemWalletRequest
     /// <summary>BIP39 mnemonic words (space-separated).</summary>
     public required string Mnemonic { get; set; }
 
-    /// <summary>Signing algorithm. Defaults to ED25519 (validator docket-signing default).</summary>
-    public string Algorithm { get; set; } = "ED25519";
+    /// <summary>
+    /// Signing algorithm the phrase was created with. Required, and never defaulted (SEC-016):
+    /// recovering a phrase under the wrong algorithm derives a different, perfectly valid key, so a
+    /// guessed default would silently seat the wrong validator key.
+    /// </summary>
+    public required string Algorithm { get; set; }
 }

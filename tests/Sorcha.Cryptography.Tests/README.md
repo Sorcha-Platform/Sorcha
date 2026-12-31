@@ -60,8 +60,22 @@ tests/Sorcha.Cryptography.Tests/
 │   ├── KeyManagerTests.cs          # Key management
 │   ├── HashProviderTests.cs        # Hashing functions
 │   ├── SymmetricCryptoTests.cs     # Encryption/decryption
-│   └── EncodingUtilitiesTests.cs   # Encoding utilities
+│   ├── EncodingUtilitiesTests.cs   # Encoding utilities
+│   └── Pqc/Acvp/                   # ML-DSA-65 / ML-KEM-768 against NIST ACVP vectors (SEC-016 T019)
+├── TestVectors/Nist/               # Vendored NIST ACVP JSON (filtered) + provenance README
 └── README.md                       # This file
+```
+
+### NIST ACVP conformance (SEC-016 T019)
+
+`Unit/Pqc/Acvp/` runs ML-DSA-65 and ML-KEM-768 against NIST's published ACVP vectors, vendored in
+`TestVectors/Nist/` (source commit, hashes, filtering and licence are in the README there). Each case is
+run at the wrapper (`PqcSignatureProvider` / `PqcEncapsulationProvider`), run at the BouncyCastle
+primitive the wrapper calls when the wrapper cannot express it, or skipped with a stated reason;
+`AcvpCoverageReportTests` prints that table and pins the counts.
+
+```bash
+dotnet test --project tests/Sorcha.Cryptography.Tests/Sorcha.Cryptography.Tests.csproj --filter-class "*Acvp*"
 ```
 
 ## Performance Testing

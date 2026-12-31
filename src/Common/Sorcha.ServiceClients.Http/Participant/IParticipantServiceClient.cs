@@ -71,7 +71,8 @@ public interface IParticipantServiceClient
     /// <param name="userId">Authenticated user ID</param>
     /// <param name="organizationId">User's current organisation</param>
     /// <param name="publicKeyBase64">Wallet public key bytes (Base64)</param>
-    /// <param name="algorithm">Wallet signing algorithm</param>
+    /// <param name="algorithm">Wallet signing algorithm. Required: <c>null</c> or blank throws
+    /// <see cref="ArgumentException"/> (SEC-016) rather than being labelled ED25519.</param>
     /// <param name="cancellationToken">Cancellation token</param>
     /// <returns>Auto-link result</returns>
     Task<AutoLinkResultInfo> AutoLinkWalletAsync(

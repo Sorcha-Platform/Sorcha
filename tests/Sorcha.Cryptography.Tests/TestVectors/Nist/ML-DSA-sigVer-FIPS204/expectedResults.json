@@ -1,0 +1,269 @@
+{
+  "vsId": 42,
+  "algorithm": "ML-DSA",
+  "mode": "sigVer",
+  "revision": "FIPS204",
+  "isSample": false,
+  "testGroups": [
+    {
+      "tgId": 3,
+      "tests": [
+        {
+          "tcId": 31,
+          "testPassed": false
+        },
+        {
+          "tcId": 32,
+          "testPassed": true
+        },
+        {
+          "tcId": 33,
+          "testPassed": false
+        },
+        {
+          "tcId": 34,
+          "testPassed": false
+        },
+        {
+          "tcId": 35,
+          "testPassed": false
+        },
+        {
+          "tcId": 36,
+          "testPassed": false
+        },
+        {
+          "tcId": 37,
+          "testPassed": false
+        },
+        {
+          "tcId": 38,
+          "testPassed": false
+        },
+        {
+          "tcId": 39,
+          "testPassed": false
+        },
+        {
+          "tcId": 40,
+          "testPassed": false
+        },
+        {
+          "tcId": 41,
+          "testPassed": false
+        },
+        {
+          "tcId": 42,
+          "testPassed": false
+        },
+        {
+          "tcId": 43,
+          "testPassed": true
+        },
+        {
+          "tcId": 44,
+          "testPassed": true
+        },
+        {
+          "tcId": 45,
+          "testPassed": false
+        }
+      ]
+    },
+    {
+      "tgId": 4,
+      "tests": [
+        {
+          "tcId": 46,
+          "testPassed": false
+        },
+        {
+          "tcId": 47,
+          "testPassed": false
+        },
+        {
+          "tcId": 48,
+          "testPassed": false
+        },
+        {
+          "tcId": 49,
+          "testPassed": false
+        },
+        {
+          "tcId": 50,
+          "testPassed": false
+        },
+        {
+          "tcId": 51,
+          "testPassed": false
+        },
+        {
+          "tcId": 52,
+          "testPassed": true
+        },
+        {
+          "tcId": 53,
+          "testPassed": false
+        },
+        {
+          "tcId": 54,
+          "testPassed": false
+        },
+        {
+          "tcId": 55,
+          "testPassed": true
+        },
+        {
+          "tcId": 56,
+          "testPassed": false
+        },
+        {
+          "tcId": 57,
+          "testPassed": false
+        },
+        {
+          "tcId": 58,
+          "testPassed": true
+        },
+        {
+          "tcId": 59,
+          "testPassed": false
+        },
+        {
+          "tcId": 60,
+          "testPassed": false
+        }
+      ]
+    },
+    {
+      "tgId": 9,
+      "tests": [
+        {
+          "tcId": 121,
+          "testPassed": false
+        },
+        {
+          "tcId": 122,
+          "testPassed": true
+        },
+        {
+          "tcId": 123,
+          "testPassed": false
+        },
+        {
+          "tcId": 124,
+          "testPassed": false
+        },
+        {
+          "tcId": 125,
+          "testPassed": false
+        },
+        {
+          "tcId": 126,
+          "testPassed": false
+        },
+        {
+          "tcId": 127,
+          "testPassed": true
+        },
+        {
+          "tcId": 128,
+          "testPassed": false
+        },
+        {
+          "tcId": 129,
+          "testPassed": false
+        },
+        {
+          "tcId": 130,
+          "testPassed": false
+        },
+        {
+          "tcId": 131,
+          "testPassed": false
+        },
+        {
+          "tcId": 132,
+          "testPassed": false
+        },
+        {
+          "tcId": 133,
+          "testPassed": true
+        },
+        {
+          "tcId": 134,
+          "testPassed": false
+        },
+        {
+          "tcId": 135,
+          "testPassed": false
+        }
+      ]
+    },
+    {
+      "tgId": 10,
+      "tests": [
+        {
+          "tcId": 136,
+          "testPassed": true
+        },
+        {
+          "tcId": 137,
+          "testPassed": true
+        },
+        {
+          "tcId": 138,
+          "testPassed": false
+        },
+        {
+          "tcId": 139,
+          "testPassed": false
+        },
+        {
+          "tcId": 140,
+          "testPassed": false
+        },
+        {
+          "tcId": 141,
+          "testPassed": false
+        },
+        {
+          "tcId": 142,
+          "testPassed": false
+        },
+        {
+          "tcId": 143,
+          "testPassed": false
+        },
+        {
+          "tcId": 144,
+          "testPassed": true
+        },
+        {
+          "tcId": 145,
+          "testPassed": false
+        },
+        {
+          "tcId": 146,
+          "testPassed": false
+        },
+        {
+          "tcId": 147,
+          "testPassed": false
+        },
+        {
+          "tcId": 148,
+          "testPassed": false
+        },
+        {
+          "tcId": 149,
+          "testPassed": false
+        },
+        {
+          "tcId": 150,
+          "testPassed": false
+        }
+      ]
+    }
+  ]
+}

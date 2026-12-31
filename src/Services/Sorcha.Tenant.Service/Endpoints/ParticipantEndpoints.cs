@@ -782,6 +782,10 @@ public static class ParticipantEndpoints
             return Results.BadRequest(new { error = "User ID is required" });
         if (request.OrganizationId == Guid.Empty)
             return Results.BadRequest(new { error = "Organization ID is required" });
+        // SEC-016: this records an EXISTING wallet's algorithm, so a missing one is refused rather
+        // than guessed as ED25519 (which would mislabel any other key on the participant record).
+        if (string.IsNullOrWhiteSpace(request.Algorithm))
+            return Results.BadRequest(new { error = "Wallet algorithm is required" });
 
         try
         {
@@ -790,7 +794,7 @@ public static class ParticipantEndpoints
                 request.OrganizationId,
                 request.WalletAddress,
                 request.PublicKey ?? [],
-                request.Algorithm ?? "ED25519",
+                request.Algorithm,
                 default);
 
             return Results.Ok(result);
