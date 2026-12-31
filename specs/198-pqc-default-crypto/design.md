@@ -65,7 +65,11 @@ AlgorithmDescriptor {
   - `Cryptography:DefaultSigningAlgorithm`, default `ML-DSA-65`;
   - `Cryptography:DefaultEncryptionAlgorithm`, default `ML-KEM-768`.
 
-  Startup fails if either is unknown, has the wrong purpose, or is not `Preferred`/`Acceptable`. Clients
+  Startup fails if either is unknown, has the wrong purpose, or is not `Preferred`/`Acceptable`.
+  Phase 1 registers today's statuses (classical algorithms `Acceptable`) with today's default values.
+  Phase 3 (PR 12) flips the defaults to ML-DSA-65 / ML-KEM-768 and marks Ed25519 and P-256
+  `Deprecated` in the same change, so startup validation never forces a default the wallets can't yet
+  use (F2, no KEM key, participant schema v1). Clients
   (UI, CLI, MCP, walkthroughs) send **no** algorithm and the server applies the default. Wallet create
   becomes optional-algorithm, which reverses today's `[Required]`, deliberately.
 
@@ -81,30 +85,30 @@ A wallet holds **one signing key** (as today) **plus one encryption key**:
 | Key | Derivation | Algorithm | Stored |
 |---|---|---|---|
 | Signing (primary) | `m/44'/0'/0'/0/0` (unchanged) | Wallet algorithm (default ML-DSA-65) | `Wallet.PublicKey`, `EncryptedPrivateKey` (as today) |
-| Purpose signing keys (slots 100–103, 105–109) | `m/44'/0'/0'/0/{slot}` from the **BIP39 seed** | Wallet algorithm, or ES256 for boundary co-keys | Derived on demand |
-| **Encryption** | New context **`sorcha:envelope-encryption`**, slot **110**, `m/44'/0'/0'/0/110`, from the BIP39 seed; HKDF info `"Sorcha PQC key generation v1\|ML-KEM-768"` (existing, versioned) | Default ML-KEM-768 | New `WalletEncryptionKey` row: wallet, algorithm, public key, encrypted private key, key version, status (Active / DecryptOnly / Revoked), created-at |
+| Purpose signing keys (slots 100–103, 105–109) | `m/44'/0'/0'/0/{slot}` from the **BIP39 seed**, derived **while the phrase is in hand** (create or restore) | Wallet algorithm, or ES256 for boundary co-keys | Each stored encrypted, as the primary key is (D5 = A; **no seed kept**) |
+| **Encryption** | New context **`sorcha:envelope-encryption`**, slot **110**, `m/44'/0'/0'/0/110`, from the BIP39 seed at create or restore; HKDF info `"Sorcha PQC key generation v1\|ML-KEM-768"` (existing, versioned) | Default ML-KEM-768 | New `WalletEncryptionKey` row: wallet, algorithm, public key, encrypted private key, key version, status (Active / DecryptOnly / Revoked), created-at |
 
 - **Different slot, different algorithm and different HKDF info**, so the keys are separate by
   construction. The signing key is never used to encrypt, and the KEM key never signs (the registry's
   purpose check enforces this).
 - The new context follows CLAUDE.md §15: `EnvelopeEncryption` + `EnvelopeEncryptionPath` + a
   `ResolvePath` arm. The reflection tests and `check-derivation-contexts.ps1` cover it automatically.
-- **Fix for F2 and F3 (prerequisite, custody decision D5).** Purpose and encryption keys must derive
-  from the phrase, never from the leaf. Two options:
-  - **(A) Derive at creation, keep no seed.** This is recommended. While the phrase is in hand (create
-    or restore), derive the primary key, every purpose key the wallet needs (the slots for its role)
-    and the slot-110 encryption key. Store each encrypted, as the primary key is stored today.
-    - This honours "never store mnemonics" (constitution, CLAUDE.md) and Feature 060's intent that the
-      service cannot read the master secret.
-    - Cost: a purpose context added later needs the phrase re-entered for existing wallets.
-  - **(B) Store a service-encrypted BIP39 seed** (`EncryptedSeedBlob`, a new column separate from the
-    Feature 060 blob) and derive on demand.
-    - Simpler, and it is what restored wallets already do (`PersistMnemonicWalletAsync`), an existing
-      inconsistency.
-    - But a service-readable seed **is** mnemonic-equivalent custody. It reverses Feature 060's design
-      and the "never store mnemonics" rule.
-  - Either way: pre-release, so it folds into Wallet `InitialCreate` (CLAUDE.md §19). Existing wallets
-    keep the legacy-leaf branch, and their purpose keys do not change.
+- **Fix for F2 and F3: decision D5 = A, derive at creation and keep no seed.** Purpose and encryption
+  keys must derive from the phrase, never from the leaf.
+  - While the phrase is in hand (create or restore), derive the primary key, every purpose key the
+    wallet's role needs, and the slot-110 encryption key. Store each encrypted, as the primary key is
+    stored today, in a `WalletDerivedKey` table (context, algorithm, public key, encrypted private
+    key).
+  - Sign-with-derivation-path reads the stored key. It never re-derives from the leaf.
+  - This honours "never store mnemonics" and Feature 060's intent that the service cannot read the
+    master secret.
+  - Cost: a purpose context added later needs the phrase re-entered for wallets created before it. A
+    missing derived key is a typed error that names the context, never a fallback to the leaf.
+  - Restored wallets currently store the BIP39 seed (`PersistMnemonicWalletAsync`). That changes to
+    the same derive-and-store behaviour, and the stored seed is no longer written.
+  - Pre-release, so the schema folds into Wallet `InitialCreate` (CLAUDE.md §19). Existing wallets
+    keep the legacy-leaf branch for their history, and their purpose keys do not change.
+  - Option B (store a service-encrypted seed) was rejected: it is mnemonic-equivalent custody.
 
 ### 3.2 Publication and discovery
 
@@ -276,22 +280,25 @@ ES256 co-key signs only X.509 certificates (#1699, `CERT_KEY_MISMATCH`).
 
 | # | PR | Phase | Consensus? |
 |---|---|---|---|
-| 1 | Algorithm registry + fail-closed resolution; route every list through it (no behaviour change except unknown → error) | 1 | yes (shared with SEC-018) |
-| 2 | Default-algorithm settings, startup validation; clients stop sending algorithms | 1 | no |
-| 3 | Remove BLS (endpoints, provider, MCL package, CLI, UI panel, tests) and the dead `KeyManager` and `Transaction.SignAsync` | 1 | no |
-| 4 | CI gate `check-classical-defaults.ps1` + `.classical-crypto-boundary-allowlist` (research §7), with a test that plants a violation | 1 | no |
-| 5 | #1581 empty-batch fail-closed (test first) | 1 | no |
-| 6 | NIST ACVP vectors for ML-DSA-65 (keyGen/sigGen/sigVer) and ML-KEM-768 (keyGen/encap/decap) against `PqcSignatureProvider` / `PqcEncapsulationProvider` | 1 | no |
-| 7 | Seed-based purpose derivation (`EncryptedSeedBlob`), fixing F2/F3, with a restore test | 2 | no (custody) |
+| 1 | Algorithm registry, **addition only**: descriptors, aliases (including legacy underscore spellings), purpose, status, sizes, fail-closed `Resolve`. Characterisation tests pin what every existing list accepts today. No caller changes. | 1 | no |
+| 1b | Route the validator lists (`ValidationEngine`, `TransactionValidator`, `CryptoPolicy.KnownAlgorithms`, `SignatureAlgorithmConverter`) through the registry. Each acceptance delta is listed in the PR (SLH-DSA-192s, `NISTP256`, `ES256` / `P-256` aliases). | 1 | **yes** |
+| 2 | Default-algorithm settings (`Cryptography:DefaultSigningAlgorithm` / `DefaultEncryptionAlgorithm`) with startup validation. **Values stay ED25519 / today's behaviour in Phase 1; they flip in PR 12.** The wallet sign response returns `Algorithm` (additive). Clients then drop `?? "ED25519"` and fail when it is absent. | 1 | no |
+| 3 | Remove BLS: endpoints, provider, MCL package, CLI command and Refit methods, UI panel, gateway route, docs. A 404 test; each deleted test named. | 1 | no |
+| 3b | Remove dead `KeyManager` and `Transaction.SignAsync`, and `RangeProofProvider` (D11). Disable the ZK inclusion endpoints by default (D11) and open an issue. | 1 | no |
+| 4 | CI gate `check-classical-defaults.ps1` + `.classical-crypto-boundary-allowlist`: a ratchet seeded from Appendix A, with a test that plants a violation | 1 | no |
+| 5 | #1581 empty-batch fail-closed: failing test first, against the real service | 1 | no |
+| 6 | NIST ACVP vectors for ML-DSA-65 and ML-KEM-768. Files fetched from NIST with the commit pinned and provenance recorded. Report which groups the wrappers can express and which are skipped (keygen runs HKDF before `FromSeed`; there is no context parameter). | 1 | no |
+| 7 | Derive-at-creation purpose and encryption keys (`WalletDerivedKey`, D5 = A), fixing F2/F3, with a restore test | 2 | no (custody) |
 | 8 | Encryption key (slot 110), storage, participant-record v2, resolver, holder-keys | 2 | yes (schema) |
 | 9 | Wrap v2, decrypt dispatch on recorded algorithm, `LegacyEnvelopeDecryptor`, refusal policy | 2 | yes |
 | 10 | Persist signer identity (`Signatures[]`, `proposerSignature`); sign API returns algorithm; proto values | 3 | yes |
 | 11 | Consensus verification off wallet `/verify`; votes on slot 102 | 3 | yes |
 | 12 | ML-DSA-65 default for system, validator, org and genesis wallets; CLI ceremony; registry statuses | 3 | yes |
-| 13 | HAIP issuance on the slot-106 co-key; DID documents | 3 | no |
+| 13 | HAIP issuance key aligned with ES256 (D6: decided after reading `IssuanceKeyService` rotation and the #1759 signer); DID documents (D8) | 3 | no |
 | 14 | UI create-wallet screen; `CreateDefault()` for new registers | 3 | no |
-| 15 | Docs, size and timing figures, cold start, walkthroughs | 5 | no |
+| 16 | **ML-DSA-87 and ML-KEM-1024** as selectable options (D16): appended `WalletNetworks` values, registry entries, ws2 address set, policy names, ACVP vectors, the UI's advanced group | 4 | yes |
+| 15 | Docs, size and timing figures, cold start, walkthroughs. **Ask before touching n1 or tiny.** | 5 | no |
 
-## 9. Decisions needed from Stuart
+## 9. Decisions
 
-See `spec.md` → "Decisions required". They are repeated in full in the Phase 0 report.
+Recorded in `spec.md` → "Decision outcomes" (2026-12-31).
