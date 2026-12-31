@@ -36,6 +36,31 @@ public class CryptographyDefaultsOptionsTests
         await host.StopAsync();
     }
 
+    [Fact]
+    public async Task HostStart_ReadmeJsonSnippet_StartsWithNoEncryptionDefault()
+    {
+        // The exact appsettings shape the Wallet Service README documents, through the JSON
+        // provider (which hands a JSON null over as an empty string).
+        const string json = """
+            {
+              "Cryptography": {
+                "DefaultSigningAlgorithm": "ED25519",
+                "DefaultEncryptionAlgorithm": null
+              }
+            }
+            """;
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+        builder.Configuration.AddJsonStream(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json)));
+        builder.Services.AddCryptographyDefaults(builder.Configuration);
+        using var host = builder.Build();
+
+        await host.StartAsync();
+
+        host.Services.GetRequiredService<IOptions<CryptographyDefaultsOptions>>().Value
+            .ResolveEncryptionAlgorithm().Should().BeNull();
+        await host.StopAsync();
+    }
+
     [Theory]
     [InlineData("ML-DSA-65", null)]
     [InlineData("nistp256", "ML-KEM-768")]

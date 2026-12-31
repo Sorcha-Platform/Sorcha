@@ -39,7 +39,8 @@ public sealed class CryptographyDefaultsOptions
     /// The key-encapsulation algorithm for new encryption keys, or <c>null</c>.
     /// </summary>
     /// <remarks>
-    /// <c>null</c> is today's behaviour: there is no single encryption default, because every payload
+    /// <c>null</c> (or empty, which is how a JSON <c>null</c> or an empty environment variable arrives)
+    /// is today's behaviour: there is no single encryption default, because every payload
     /// key is wrapped to each recipient's own wallet algorithm (<c>EncryptionPipelineService</c> wraps
     /// with <c>recipient.Algorithm</c>). Nothing reads this value yet. Phase 2 (SEC-016 PR 8) adds the
     /// dedicated encryption key and sets this to <c>ML-KEM-768</c>.
@@ -61,7 +62,7 @@ public sealed class CryptographyDefaultsOptions
     /// </summary>
     /// <returns>The registry descriptor, or <c>null</c>.</returns>
     public AlgorithmDescriptor? ResolveEncryptionAlgorithm() =>
-        DefaultEncryptionAlgorithm is null
+        string.IsNullOrWhiteSpace(DefaultEncryptionAlgorithm)
             ? null
             : AlgorithmRegistry.RequirePurpose(
                 AlgorithmRegistry.Resolve(DefaultEncryptionAlgorithm), AlgorithmPurpose.KeyEncapsulation);

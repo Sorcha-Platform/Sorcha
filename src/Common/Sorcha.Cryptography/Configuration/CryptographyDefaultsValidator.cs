@@ -26,8 +26,9 @@ public sealed class CryptographyDefaultsValidator : IValidateOptions<Cryptograph
             options.DefaultSigningAlgorithm,
             AlgorithmPurpose.Sign);
 
-        // null is valid: today's behaviour (wrap to the recipient's own algorithm).
-        if (options.DefaultEncryptionAlgorithm is not null)
+        // Unset is valid: today's behaviour (wrap to the recipient's own algorithm). A JSON null and an
+        // empty environment variable both arrive as an empty string, so empty means unset too.
+        if (!string.IsNullOrWhiteSpace(options.DefaultEncryptionAlgorithm))
         {
             Check(
                 failures,

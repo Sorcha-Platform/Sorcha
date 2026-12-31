@@ -278,6 +278,9 @@ public class WalletServiceApiTests
     [InlineData("ED25519", "sorcha:docket-signing", "ED25519")]
     [InlineData("NISTP256", null, "NISTP256")]
     [InlineData("NISTP256", "sorcha:register-attestation", "NISTP256")]
+    [InlineData("ML-DSA-65", null, "ML-DSA-65")]
+    [InlineData("ML-DSA-65", "sorcha:docket-signing", "ML-DSA-65")]
+    [InlineData("P-256", null, "NISTP256")] // an alias stored at create comes back canonical
     public async Task SignTransaction_ReturnsTheSigningAlgorithm(
         string walletAlgorithm, string? derivationPath, string expectedAlgorithm)
     {
