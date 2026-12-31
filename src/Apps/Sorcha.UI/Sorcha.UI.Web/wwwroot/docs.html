@@ -163,9 +163,9 @@
                     <span class="chip mono">did:sorcha</span>
                 </div>
                 <p style="margin-top:var(--sp-5)">
-                    Signing defaults to <strong>ML-DSA (FIPS 204)</strong>, a post-quantum signature scheme,
-                    with <strong>ML-KEM (FIPS 203)</strong> for key encapsulation and SLH-DSA (FIPS 205)
-                    primitives also present. Wallets derive keys with BIP-32/39/44; registers chain their
+                    Signing defaults to ED25519. A wallet can opt in to post-quantum signatures with
+                    <strong>ML-DSA (FIPS 204)</strong> or SLH-DSA (FIPS 205), or to
+                    <strong>ML-KEM (FIPS 203)</strong> for key encapsulation. Wallets derive keys with BIP-32/39/44; registers chain their
                     entries with Merkle dockets and SHA-256. At the wallet boundary the HAIP service speaks
                     OpenID4VCI, OpenID4VP and SD-JWT VC, issuing W3C Verifiable Credentials 2.0 named with
                     the <code class="mono">did:sorcha</code> method. The Developers page carries the full
@@ -180,7 +180,7 @@
                 <ul>
                     <li><strong>Trust from evidence, not operators.</strong> Verification rests on signatures and the chain, not on trusting whoever runs the system.</li>
                     <li><strong>Open standards over proprietary lock-in.</strong> Every protocol and primitive is a published standard you can implement against.</li>
-                    <li><strong>Post-quantum by default.</strong> The default signing path is ML-DSA, so records stay verifiable as cryptography moves on.</li>
+                    <li><strong>Post-quantum when you choose it.</strong> A wallet can sign with ML-DSA instead of the ED25519 default, for records that must outlast today's cryptography.</li>
                     <li><strong>Participant-held keys.</strong> Each party holds their own keys and signs their own actions; the platform never signs on their behalf.</li>
                     <li><strong>Rehearse before go-live.</strong> A workflow is rehearsed and validated before it can be published and run for real.</li>
                 </ul>

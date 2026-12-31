@@ -11,7 +11,7 @@ last_updated: 2026-09-22
 
 # Sorcha Security Model
 
-Sorcha's security posture is best described as: *evidence over assertion, post-quantum where it matters, classical where the standard demands, and honest about the gaps.* This document is the reviewer-facing companion to [`STANDARDS.md`](../STANDARDS.md). The standards file says **what** Sorcha implements. This file says **why** the architecture takes the shape it does and **where** it stops.
+Sorcha's security posture is best described as: *evidence over assertion, post-quantum where you choose it, classical by default today, and honest about the gaps.* This document is the reviewer-facing companion to [`STANDARDS.md`](../STANDARDS.md). The standards file says **what** Sorcha implements. This file says **why** the architecture takes the shape it does and **where** it stops.
 
 ## The Core Claim
 
@@ -49,26 +49,43 @@ For workflows where the aggregate inference threat is unacceptable (statistical 
 
 ## Post-Quantum Posture
 
-Sorcha is one of the few production-grade platforms with post-quantum cryptography (PQC) as core, not a branch feature. The two NIST-standardised primary algorithms are implemented:
+Post-quantum cryptography (PQC) is implemented and available per wallet. **It is not the default.** A deployment that changes nothing signs with classical algorithms.
 
-- **ML-DSA** (NIST FIPS 204, the Module-Lattice Digital Signature Algorithm) — internal signing path. Used for action signatures, docket signatures, and inter-service authentication tokens. Implemented in `src/Common/Sorcha.Cryptography/Core/PqcSignatureProvider.cs`.
-- **ML-KEM** (NIST FIPS 203, the Module-Lattice Key Encapsulation Mechanism) — internal key-encapsulation path. Used for symmetric-key agreement on the per-recipient disclosure path. Implemented in `src/Common/Sorcha.Cryptography/Core/CryptoModule.cs`.
+Three NIST-standardised algorithms are implemented:
 
-The reason the post-quantum posture matters here is the *long product lifetime* of the records Sorcha produces. A Digital Product Passport for a steel beam needs to remain verifiable in 2056. A municipal benefits decision needs to remain auditable in 2050. Today's classical signatures may not be safe over those horizons; the PQC signatures should be.
+- **ML-DSA-65** (NIST FIPS 204, the Module-Lattice Digital Signature Algorithm) — signs actions when the participant's wallet uses it, alone or as the post-quantum half of a hybrid wallet. Implemented in `src/Common/Sorcha.Cryptography/Core/PqcSignatureProvider.cs`.
+- **SLH-DSA-128s / 192s** (NIST FIPS 205, stateless hash-based signatures) — an alternative that does not rest on lattice assumptions. Same file.
+- **ML-KEM-768** (NIST FIPS 203, the Module-Lattice Key Encapsulation Mechanism) — wraps a disclosure group's symmetric key when the recipient's wallet is ML-KEM-768. Implemented in `src/Common/Sorcha.Cryptography/Core/PqcEncapsulationProvider.cs`.
+
+What each path uses today:
+
+| Path | Default | Post-quantum option |
+|------|---------|---------------------|
+| Action signatures | ED25519 | ML-DSA-65 or SLH-DSA, chosen per wallet |
+| Disclosure key wrapping | The recipient wallet's algorithm (ED25519 by default) | ML-KEM-768 recipient wallet |
+| Docket signatures | ED25519; the validator's system wallet is always created with it | Not offered at creation. System-wallet recovery accepts an algorithm, but post-quantum docket signing has not been verified |
+| Service and user access tokens | HMAC-SHA256 (symmetric) | Not applicable |
+| HAIP wire boundary | ES256 / EdDSA | None; HAIP 1.0 requires classical |
+
+ML-DSA-87 and ML-KEM-1024 are not implemented. CNSA 2.0 requires those parameter sets, so Sorcha is **not** CNSA 2.0 compliant.
+
+The reason the post-quantum posture matters here is the *long product lifetime* of the records Sorcha produces. A Digital Product Passport for a steel beam needs to remain verifiable in 2056. A municipal benefits decision needs to remain auditable in 2050. Today's classical signatures may not be safe over those horizons. For records like these, choose post-quantum or hybrid wallets, and note that the dockets that seal them are still signed with ED25519.
 
 ## The Classical Boundary at HAIP
 
-There is one place Sorcha's signatures are *not* post-quantum: the HAIP wire boundary. HAIP 1.0 (OpenID Foundation, December 2025) standardises classical signature suites at the wallet ecosystem boundary — ES256 and EdDSA. The EU Digital Identity Wallet, the GOV.UK Wallet, and every other HAIP-conformant holder wallet expects classical signatures. Sorcha cannot ship post-quantum at this boundary because the consumers cannot verify it.
+At the HAIP wire boundary, signatures are always classical, even for a post-quantum wallet. HAIP 1.0 (OpenID Foundation, December 2025) standardises classical signature suites at the wallet ecosystem boundary — ES256 and EdDSA. The EU Digital Identity Wallet, the GOV.UK Wallet, and every other HAIP-conformant holder wallet expects classical signatures. Sorcha cannot ship post-quantum at this boundary because the consumers cannot verify it.
 
-The bridge: the HAIP Service derives a *classical co-key* alongside its post-quantum primary key for every issuer identity. The classical co-key signs the wire-format JOSE/COSE envelope; the post-quantum primary signs the internal record. Both keys are tied to the same logical issuer through the BIP44 derivation chain.
+Which key signs today: when the organisation has a **VC-issuance key**, OpenID4VCI credentials are signed with it (`kid` `did:sorcha:org:…#vc-issuance-n`). That key is derived from the organisation's master key (Feature 083) and is created as **Ed25519 whatever the organisation wallet's own algorithm is**, so those credentials are EdDSA-signed. If the organisation has no issuance key, the HAIP Service falls back to its configured key (`Haip:IssuerSigningKey`, ES256 by default), or to an ephemeral P-256 key with a logged warning. The HAIP issuer metadata advertises only ES256. A classical ES256 co-key (`sorcha:haip-issuer-signing`) exists in the Wallet Service for post-quantum wallets, but nothing in the credential-signing path uses it yet; today it backs only the organisation's X.509 certificate. Aligning the issuance key, the certificate key and the advertised algorithm is part of SEC-016 (`specs/198-pqc-default-crypto/`).
 
-**The honest framing:** the Sorcha post-quantum posture is real and meaningful for *internal* records — long-lived registers, internal credential issuance, inter-service auth. At the HAIP wire boundary the cryptography is classical and that is what the standard demands. When HAIP profiles a post-quantum suite the platform will adopt it.
+**The honest framing:** post-quantum signatures protect the actions of participants who choose a post-quantum wallet. They do not yet cover dockets. At the HAIP wire boundary the cryptography is classical and that is what the standard demands. When HAIP profiles a post-quantum suite the platform will adopt it.
 
 ## Honest Gaps
 
 Naming what is *not* implemented, with the same precision as what is:
 
-- **SLH-DSA (FIPS 205)** — the stateless hash-based signature, NIST's PQC algorithm-diversity primitive. Not implemented. The case for adding it is CNSA 2.0 alignment and crypto-agility insurance against a future ML-DSA break. `STANDARDS.md` rows it as `planned`.
+- **Post-quantum is opt-in, and dockets are signed with ED25519** — see the table under [Post-Quantum Posture](#post-quantum-posture).
+- **A register's crypto policy is not enforced per transaction.** The policy's accepted algorithms, required algorithms and enforcement mode are stored on the register and checked for consistency, but the Validator tests each signature against a fixed list of recognised algorithms (`ValidationEngine.ValidateCryptoPolicy`). Setting `requiredSignatureAlgorithms` to ML-DSA-65 does not currently cause an ED25519-only transaction to be refused.
+- **SLH-DSA-192s is not on that fixed list.** Wallets can be created with it, but the Validator does not recognise the algorithm on a transaction. SLH-DSA-128s is recognised.
 - **BBS+ Signatures** — IETF draft, the zero-knowledge predicate-proof mechanism for selective disclosure. Not implemented. Today's selective disclosure is *show or hide* (a recipient sees the field or doesn't), not *prove a predicate over a hidden field* (a recipient sees that age > 18 without seeing the age). The case for adding it is HAIP-aligned ZK proofs once the standards land.
 - **mTLS at internal service hops** — the constitutional principle is in place. Wire enforcement is on the roadmap. Today, internal hops are JWT-authenticated but not mutually-TLS-authenticated. This is a defence-in-depth gap, not a cryptographic-evidence gap — the wallet signatures and docket signatures remain verifiable regardless of transport.
 - **Register governance approvals prove custody, not organisational intent** — this is the sharpest gap on this list, and it is **not solved**. An organisation's governance key is its slot-100 (`sorcha:register-attestation`) key, derived from a wallet held in the platform's own custody. Any principal authorised to call the Wallet Service's signing endpoint for that wallet can therefore produce that organisation's approval signature. A sealed approval proves *the node was asked to use the organisation's key* — it does not prove the organisation decided anything. The exposure is worst under a `Unanimous` quorum, where a single sufficiently-privileged principal can satisfy an entire consortium. Feature 189 narrowed the surface without closing it: approvals are now produced outside the server's automatic path rather than manufactured by it (R-014), every counted approval must carry an accountability block naming a responsible individual (FR-029), and both signatures are re-verified independently on every node (FR-032). But the named individual's key is custodied the same way, so the accountability block records *who was named*, not who consented. Closing this needs the organisation's governance key held outside the platform — the open key-custody question in `specs/189-org-signed-governance/` (T083), tracked as issue #1380. Until then, treat a register's governance trail as an audit record of key use, not as non-repudiable organisational consent.

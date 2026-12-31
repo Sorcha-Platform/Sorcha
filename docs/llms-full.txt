@@ -36,7 +36,7 @@ Seven services, each with a single responsibility:
   for programmatic generation.
 - **Wallet** — holds cryptographic keys and signs every action. The identity and
   accountability layer. HD wallets per BIP32/39/44 with Sorcha-specific derivation slots.
-  Multi-algorithm: ED25519, NIST P-256, RSA-4096, ML-DSA (FIPS 204).
+  Multi-algorithm: ED25519 (default), NIST P-256, RSA-4096, ML-DSA (FIPS 204).
 - **Register** — append-only ledger with Merkle-chained dockets. The tamper-evident
   record. OData v4 query surface for compliance reporting; SignalR notifications for
   real-time consumers.
@@ -147,9 +147,8 @@ this is architectural, not policy.
 
 What is core today:
 
-- **ML-DSA (NIST FIPS 204)** post-quantum signatures and **ML-KEM (FIPS 203)** key
-  encapsulation on the internal signing path. Not branch-feature — every internal
-  signature uses the PQC primary key.
+- **ML-DSA (NIST FIPS 204)** and **SLH-DSA (FIPS 205)** post-quantum signatures and
+  **ML-KEM (FIPS 203)** key encapsulation, opt-in per wallet. The default is ED25519.
 - **BIP32/39/44** hierarchical-deterministic wallets with Sorcha-specific purpose
   namespaces per derivation slot. Portable, self-sovereign, recoverable from a mnemonic.
 - **JSON Pointer selective disclosure** inside SD-JWT VC envelopes; per-recipient
@@ -163,11 +162,12 @@ What is core today:
 Honest gaps named explicitly:
 
 - **HAIP 1.0 wire boundary is classical-only.** HAIP mandates ES256/EdDSA at the
-  wallet boundary. Sorcha bridges this with a classical co-key derived alongside the
-  PQC primary key. Internal-only paths use PQC; external HAIP-facing paths use
-  classical signatures by spec.
-- **SLH-DSA (FIPS 205)** is not yet implemented. It is on the roadmap for the
-  hash-based PQC diversity primitive that complements ML-DSA.
+  wallet boundary. Credentials are signed by the organisation's VC-issuance key where one exists,
+  currently Ed25519 even for a post-quantum organisation (SEC-016 aligns it with ES256).
+- **Post-quantum is not the default.** Validators sign dockets with ED25519 and service
+  tokens use HMAC-SHA256. A register's crypto policy is recorded but not yet enforced
+  per transaction. ML-DSA-87 and ML-KEM-1024 are not implemented, so Sorcha is not
+  CNSA 2.0 compliant.
 - **BBS+ Signatures** are not yet implemented. Selective disclosure today is
   show/hide via JSON Pointer + per-recipient encryption, not zero-knowledge predicate
   proofs.
