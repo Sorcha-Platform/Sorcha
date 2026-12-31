@@ -11,7 +11,7 @@ using Xunit;
 namespace Sorcha.Cryptography.Tests.Utilities;
 
 /// <summary>
-/// SEC-016 T012 CHARACTERISATION TESTS. These pin current behaviour; SEC-016 PR 1b changes this.
+/// SEC-016 CHARACTERISATION TESTS (T012), updated by PR 1b with before/after columns where a list changed.
 /// <para>
 /// Each existing algorithm-name list is called for real (not copied) with the full probe set, and its
 /// accept/reject outcome is pinned literally. They are deliberately not "correct" — several lists
@@ -26,47 +26,49 @@ public class AlgorithmListCharacterisationTests
 {
     /// <summary>
     /// The probe set: every registry name and alias, plus hazard inputs. Row order is the PR table.
-    /// Columns: probe, AlgorithmMapper.TryParseAlgorithm, SignatureAlgorithmConverter,
-    /// AlgorithmRegistry.TryResolve, AlgorithmRegistry.TryResolveForSignature (the rule the Validator's
-    /// ValidationEngine and TransactionValidator now share, SEC-016 PR 1b).
+    /// Columns: probe, AlgorithmMapper.TryParseAlgorithm, SignatureAlgorithmConverter before and after
+    /// SEC-016 PR 1b, AlgorithmRegistry.TryResolve, AlgorithmRegistry.TryResolveForSignature (the
+    /// rule the Validator's ValidationEngine and TransactionValidator now share, SEC-016 PR 1b).
     /// <para>
     /// The CryptoPolicy.KnownAlgorithms column was dropped in PR 1b, with the member itself: it had
     /// no consumer, and it held symmetric and hash names the registry cannot produce.
     /// </para>
     /// </summary>
-    private static readonly (string Probe, bool Mapper, bool Converter, bool Registry, bool Signature)[] Table =
+    private static readonly (string Probe, bool Mapper, bool ConverterBefore, bool ConverterAfter, bool Registry, bool Signature)[] Table =
     [
-        ("ED25519",      true,  true,  true,  true),
-        ("ed25519",      true,  true,  true,  true),
-        ("NISTP256",     true,  true,  true,  true),
-        ("NIST-P256",    true,  false, true,  true),
-        ("P-256",        true,  false, true,  true),
-        ("P256",         true,  false, true,  true),
-        ("ECDSA-P256",   true,  false, true,  true),
-        ("ES256",        true,  false, true,  true),
-        ("RSA4096",      true,  true,  true,  true),
-        ("RSA-4096",     true,  false, true,  true),
-        ("RSA",          true,  false, true,  true),
-        ("ML-DSA-65",    true,  true,  true,  true),
-        ("MLDSA65",      true,  false, true,  true),
-        ("ML_DSA_65",    false, true,  true,  true),
-        ("SLH-DSA-128s", true,  true,  true,  true),
-        ("SLHDSA128S",   true,  false, true,  true),
-        ("SLH_DSA_128s", false, true,  true,  true),
-        ("SLH-DSA-192s", true,  false, true,  true),
-        ("SLHDSA192S",   true,  false, true,  true),
-        ("SLH_DSA_192s", false, false, true,  true),
-        ("ML-KEM-768",   true,  false, true,  false),
-        ("MLKEM768",     true,  false, true,  false),
-        ("ML_KEM_768",   false, false, true,  false),
-        ("0",            false, true,  false, false),
-        ("16",           false, true,  false, false),
-        (" ED25519 ",    false, true,  false, false),
-        ("BOGUS",        false, false, false, false),
+        ("ED25519",          true,  true,  true,  true,  true),
+        ("ed25519",          true,  true,  true,  true,  true),
+        ("NISTP256",         true,  true,  true,  true,  true),
+        ("NIST-P256",        true,  false, false, true,  true),
+        ("P-256",            true,  false, false, true,  true),
+        ("P256",             true,  false, false, true,  true),
+        ("ECDSA-P256",       true,  false, false, true,  true),
+        ("ES256",            true,  false, false, true,  true),
+        ("RSA4096",          true,  true,  true,  true,  true),
+        ("RSA-4096",         true,  false, false, true,  true),
+        ("RSA",              true,  false, false, true,  true),
+        ("ML-DSA-65",        true,  true,  true,  true,  true),
+        ("MLDSA65",          true,  false, false, true,  true),
+        ("ML_DSA_65",        false, true,  true,  true,  true),
+        ("SLH-DSA-128s",     true,  true,  true,  true,  true),
+        ("SLHDSA128S",       true,  false, false, true,  true),
+        ("SLH_DSA_128s",     false, true,  true,  true,  true),
+        ("SLH-DSA-192s",     true,  false, false, true,  true),
+        ("SLHDSA192S",       true,  false, false, true,  true),
+        ("SLH_DSA_192s",     false, false, false, true,  true),
+        ("ML-KEM-768",       true,  false, false, true,  false),
+        ("MLKEM768",         true,  false, false, true,  false),
+        ("ML_KEM_768",       false, false, false, true,  false),
+        ("0",                false, true,  false, false, false),  // converter changed
+        ("16",               false, true,  false, false, false),  // converter changed
+        (" ED25519 ",        false, true,  false, false, false),  // converter changed
+        ("BOGUS",            false, false, false, false, false),
+        ("ML-DSA_65",        false, true,  false, false, false),  // converter changed
+        ("ED25519,NISTP256", false, true,  false, false, false),  // converter changed
     ];
 
     public static TheoryData<string, bool> MapperRows() => Column(r => r.Mapper);
-    public static TheoryData<string, bool> ConverterRows() => Column(r => r.Converter);
+    public static TheoryData<string, bool> ConverterRows() => Column(r => r.ConverterAfter);
     public static TheoryData<string, bool> RegistryRows() => Column(r => r.Registry);
     public static TheoryData<string, bool> SignatureRows() => Column(r => r.Signature);
 
@@ -89,19 +91,21 @@ public class AlgorithmListCharacterisationTests
     [MemberData(nameof(MapperRows))]
     public void Characterisation_AlgorithmMapperTryParseAlgorithm_PinsCurrentBehaviour(string probe, bool acceptedToday)
     {
-        // Pins current behaviour; SEC-016 PR 1b changes this.
+        // Pins current behaviour. Unchanged by SEC-016 PR 1b: AlgorithmMapper still has its own list
+        // (it rejects underscore spellings), and ValidationEngine's signature rule still uses it.
         AlgorithmMapper.TryParseAlgorithm(probe, out _).Should().Be(acceptedToday);
     }
 
     [Theory]
     [MemberData(nameof(ConverterRows))]
-    public void Characterisation_SignatureAlgorithmConverter_PinsCurrentBehaviour(string probe, bool acceptedToday)
+    public void SignatureAlgorithmConverter_FailsClosedOnRead(string probe, bool accepted)
     {
-        // Pins current behaviour; SEC-016 PR 1b changes this.
+        // SEC-016 PR 1b: was Characterisation_SignatureAlgorithmConverter_PinsCurrentBehaviour, which
+        // pinned the Enum.TryParse reader (the ConverterBefore column).
         var json = JsonSerializer.Serialize(probe);
         var act = () => JsonSerializer.Deserialize<SignatureAlgorithm>(json);
 
-        if (acceptedToday)
+        if (accepted)
         {
             act.Should().NotThrow();
         }
@@ -111,16 +115,70 @@ public class AlgorithmListCharacterisationTests
         }
     }
 
-    [Fact]
-    public void Characterisation_SignatureAlgorithmConverter_NumericStringsBecomeEnumValues_IncludingUndefined()
+    [Theory]
+    [InlineData("\"0\"")]
+    [InlineData("\"16\"")]
+    [InlineData("0")]
+    [InlineData("16")]
+    [InlineData("true")]
+    [InlineData("null")]
+    public void SignatureAlgorithmConverter_NumericOrNonStringInput_ThrowsJsonException(string json)
     {
-        // Pins current behaviour; SEC-016 PR 1b changes this. Enum.TryParse accepts numeric strings,
-        // so "0" silently reads as ED25519 and "16" reads as an UNDEFINED SignatureAlgorithm value.
-        JsonSerializer.Deserialize<SignatureAlgorithm>("\"0\"").Should().Be(SignatureAlgorithm.ED25519);
+        // SEC-016 PR 1b: was Characterisation_SignatureAlgorithmConverter_NumericStringsBecomeEnumValues_IncludingUndefined,
+        // which pinned "0" reading as ED25519 and "16" as an UNDEFINED SignatureAlgorithm value.
+        var act = () => JsonSerializer.Deserialize<SignatureAlgorithm>(json);
 
-        var sixteen = JsonSerializer.Deserialize<SignatureAlgorithm>("\"16\"");
-        ((int)sixteen).Should().Be(16);
-        Enum.IsDefined(sixteen).Should().BeFalse();
+        act.Should().Throw<JsonException>();
+    }
+
+    [Theory]
+    [InlineData(SignatureAlgorithm.ED25519, "ED25519")]
+    [InlineData(SignatureAlgorithm.NISTP256, "NISTP256")]
+    [InlineData(SignatureAlgorithm.RSA4096, "RSA4096")]
+    [InlineData(SignatureAlgorithm.ML_DSA_65, "ML_DSA_65")]
+    [InlineData(SignatureAlgorithm.SLH_DSA_128s, "SLH_DSA_128s")]
+    public void SignatureAlgorithmConverter_Write_EmitsTheEnumNameUnchanged(SignatureAlgorithm value, string expected)
+    {
+        // Canonical bytes of sealed payloads must not move: these are exactly the strings the
+        // converter wrote before SEC-016 PR 1b.
+        JsonSerializer.Serialize(value).Should().Be($"\"{expected}\"");
+        JsonSerializer.Deserialize<SignatureAlgorithm>($"\"{expected}\"").Should().Be(value);
+    }
+
+    [Fact]
+    public void SignatureAlgorithm_OrdinalsAreAppendOnly()
+    {
+        // Persisted as an ordinal in places; members are appended, never renumbered.
+        ((int)SignatureAlgorithm.ED25519).Should().Be(0);
+        ((int)SignatureAlgorithm.NISTP256).Should().Be(1);
+        ((int)SignatureAlgorithm.RSA4096).Should().Be(2);
+        ((int)SignatureAlgorithm.ML_DSA_65).Should().Be(3);
+        ((int)SignatureAlgorithm.SLH_DSA_128s).Should().Be(4);
+        Enum.GetValues<SignatureAlgorithm>().Should().HaveCount(5);
+    }
+
+    [Fact]
+    public void SignatureAlgorithmConverter_EveryAcceptedSpelling_ResolvesInRegistryToTheMatchingNetwork()
+    {
+        // The join Register.Models cannot check itself (it does not reference Sorcha.Cryptography):
+        // every spelling the converter reads must name the same algorithm in the registry, and that
+        // algorithm must be an enabled signing algorithm.
+        var accepted = Table.Where(r => r.ConverterAfter).Select(r => r.Probe).ToList();
+        accepted.Should().NotBeEmpty();
+
+        foreach (var probe in accepted)
+        {
+            var member = JsonSerializer.Deserialize<SignatureAlgorithm>(JsonSerializer.Serialize(probe));
+
+            AlgorithmRegistry.TryResolveForSignature(probe, out var descriptor).Should().BeTrue(probe);
+            descriptor!.Network.ToString().Should().Be(member.ToString(), probe);
+        }
+
+        foreach (var member in Enum.GetValues<SignatureAlgorithm>())
+        {
+            AlgorithmRegistry.TryResolveForSignature(member.ToString(), out var descriptor).Should().BeTrue();
+            descriptor!.Network.ToString().Should().Be(member.ToString());
+        }
     }
 
     [Theory]
@@ -171,7 +229,7 @@ public class AlgorithmListCharacterisationTests
     }
 
     private static TheoryData<string, bool> Column(
-        Func<(string Probe, bool Mapper, bool Converter, bool Registry, bool Signature), bool> select)
+        Func<(string Probe, bool Mapper, bool ConverterBefore, bool ConverterAfter, bool Registry, bool Signature), bool> select)
     {
         var data = new TheoryData<string, bool>();
         foreach (var row in Table)

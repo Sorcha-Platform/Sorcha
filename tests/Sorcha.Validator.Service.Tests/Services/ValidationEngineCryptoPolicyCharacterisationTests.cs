@@ -33,8 +33,8 @@ public class ValidationEngineCryptoPolicyCharacterisationTests
 {
     private const string EmptyPayloadHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
-    // Same probe rows as AlgorithmListCharacterisationTests (Sorcha.Cryptography.Tests), plus two
-    // hazard rows the old Enum.TryParse-based converter accepted (mixed separators, comma lists).
+    // Same probe rows as AlgorithmListCharacterisationTests (Sorcha.Cryptography.Tests), including
+    // the two hazard rows the old Enum.TryParse-based converter accepted (mixed separators, comma lists).
     private static readonly (string Probe, bool AcceptedBefore, bool AcceptedAfter)[] Table =
     [
         ("ED25519",          true,  true),

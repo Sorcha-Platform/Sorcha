@@ -299,25 +299,47 @@ public enum SignatureAlgorithm
     /// SLH-DSA-128s (FIPS 205) — hash-based post-quantum signature
     /// </summary>
     SLH_DSA_128s
+
+    // SLH-DSA-192s is deliberately NOT a member yet (SEC-016 PR 1b). The member set is mirrored as
+    // an enum in the register-governance-v1 system blueprint's approval schema, so appending one
+    // changes that blueprint's canonical bytes and needs an operator publish (Feature 197). When it
+    // is added, APPEND it: the ordinal is persisted.
 }
 
 /// <summary>
-/// JSON converter for SignatureAlgorithm that accepts both underscore (ML_DSA_65) and
-/// hyphenated (ML-DSA-65) formats, matching the wallet service's algorithm naming.
+/// JSON converter for <see cref="SignatureAlgorithm"/>. Fails closed on read (SEC-016 PR 1b).
 /// </summary>
+/// <remarks>
+/// <para>
+/// Read accepts exactly two spellings per member, case-insensitively: the member name
+/// (<c>ML_DSA_65</c>, what <see cref="Write"/> emits and what ledgers hold) and the same name with
+/// underscores as hyphens (<c>ML-DSA-65</c>, the wallet service's naming). Anything else is a
+/// <see cref="JsonException"/>: numeric strings (<c>"0"</c> used to read as ED25519, and <c>"16"</c>
+/// as an undefined value), padded input, mixed separators (<c>ML-DSA_65</c>), comma lists, unknown
+/// names and non-string tokens. Both spellings resolve in <c>AlgorithmRegistry</c> to the matching
+/// network; <c>Sorcha.Cryptography.Tests</c> pins that join, since this leaf project cannot
+/// reference the registry without pulling native crypto packages into the wallet PWA.
+/// </para>
+/// <para>
+/// Write is unchanged: <c>value.ToString()</c>, so the canonical bytes of every existing payload stay
+/// the same.
+/// </para>
+/// </remarks>
 public class SignatureAlgorithmConverter : JsonConverter<SignatureAlgorithm>
 {
+    private static readonly Dictionary<string, SignatureAlgorithm> ByName = BuildNameIndex();
+
     /// <inheritdoc />
     public override SignatureAlgorithm Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
+        if (reader.TokenType != JsonTokenType.String)
+            throw new JsonException($"SignatureAlgorithm must be a JSON string, not {reader.TokenType}.");
+
         var value = reader.GetString();
         if (string.IsNullOrEmpty(value))
             throw new JsonException("SignatureAlgorithm value cannot be null or empty.");
 
-        // Normalize: replace hyphens with underscores for enum matching
-        var normalized = value.Replace("-", "_");
-
-        if (Enum.TryParse<SignatureAlgorithm>(normalized, ignoreCase: true, out var result))
+        if (ByName.TryGetValue(value, out var result))
             return result;
 
         throw new JsonException($"Unable to convert \"{value}\" to SignatureAlgorithm.");
@@ -327,5 +349,18 @@ public class SignatureAlgorithmConverter : JsonConverter<SignatureAlgorithm>
     public override void Write(Utf8JsonWriter writer, SignatureAlgorithm value, JsonSerializerOptions options)
     {
         writer.WriteStringValue(value.ToString());
+    }
+
+    private static Dictionary<string, SignatureAlgorithm> BuildNameIndex()
+    {
+        var index = new Dictionary<string, SignatureAlgorithm>(StringComparer.OrdinalIgnoreCase);
+        foreach (var member in Enum.GetValues<SignatureAlgorithm>())
+        {
+            var name = member.ToString();
+            index.Add(name, member);
+            index.TryAdd(name.Replace('_', '-'), member);
+        }
+
+        return index;
     }
 }

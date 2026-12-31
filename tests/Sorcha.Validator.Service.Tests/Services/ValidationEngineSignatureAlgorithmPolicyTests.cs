@@ -78,6 +78,22 @@ public class ValidationEngineSignatureAlgorithmPolicyTests
         policy.Message.Should().Contain("is not a signature algorithm");
     }
 
+    [Fact]
+    public async Task ValidateTransactionAsync_UnderscoreLabel_PassesPolicyButFailsVerification()
+    {
+        // Pins a known gap rather than endorsing it: the policy rule now accepts the enum-name spelling
+        // ML_DSA_65 (a registry alias), but VerifySignaturesAsync still maps the label through
+        // AlgorithmMapper, which has no underscore spellings. The transaction is refused (fail closed)
+        // on VAL_SIG_001, so the policy widening for underscore labels is not a net consensus widening.
+        var tx = await SignedTransactionAsync(WalletNetworks.ML_DSA_65, "ML_DSA_65");
+
+        var result = await CreateEngine().ValidateTransactionAsync(tx);
+
+        result.IsValid.Should().BeFalse();
+        result.Errors.Should().Contain(e => e.Code == "VAL_SIG_001");
+        result.Errors.Should().NotContain(e => e.Code == "VAL_POLICY_001");
+    }
+
     private async Task<Transaction> SignedTransactionAsync(WalletNetworks network, string label)
     {
         var payload = JsonSerializer.Deserialize<JsonElement>("""{"note":"sec-016 pr 1b"}""");
