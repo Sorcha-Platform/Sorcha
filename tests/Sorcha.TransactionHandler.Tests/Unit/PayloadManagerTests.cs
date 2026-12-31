@@ -36,11 +36,11 @@ public class PayloadManagerTests
         var wallet = await TestHelpers.GenerateTestWalletAsync(network);
         var recipient = new RecipientKeyInfo(
             wallet.Address,
-            wallet.KeyRing.MasterKeySet.PublicKey.Key!,
+            wallet.KeySet.PublicKey.Key!,
             network);
         var decryption = new DecryptionKeyInfo(
             wallet.Address,
-            wallet.KeyRing.MasterKeySet.PrivateKey.Key!,
+            wallet.KeySet.PrivateKey.Key!,
             network);
         return (recipient, decryption, wallet);
     }

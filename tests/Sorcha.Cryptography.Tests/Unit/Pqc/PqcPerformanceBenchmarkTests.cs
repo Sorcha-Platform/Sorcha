@@ -186,7 +186,6 @@ public class PqcPerformanceBenchmarkTests : IDisposable
     public void SC008_ZKProofVerification_UnderOneSecond()
     {
         var zkProvider = new ZKInclusionProofProvider();
-        var rangeProvider = new RangeProofProvider();
 
         // ZK Inclusion proof
         var txHash = SHA256.HashData("zk-benchmark-tx"u8.ToArray());
@@ -199,15 +198,6 @@ public class PqcPerformanceBenchmarkTests : IDisposable
         Console.WriteLine($"ZK inclusion proof verification: {sw.ElapsedMilliseconds}ms");
         result.IsValid.Should().BeTrue();
         sw.ElapsedMilliseconds.Should().BeLessThan(3000, "SC-008: ZK verification under 3s (allows for parallel test contention)");
-
-        // Range proof (16-bit)
-        var rangeProof = rangeProvider.GenerateRangeProof(50000, 16);
-        sw.Restart();
-        var rangeResult = rangeProvider.VerifyRangeProof(rangeProof);
-        sw.Stop();
-        Console.WriteLine($"Range proof verification (16-bit): {sw.ElapsedMilliseconds}ms");
-        rangeResult.IsValid.Should().BeTrue();
-        sw.ElapsedMilliseconds.Should().BeLessThan(3000, "SC-008: range proof verification under 3s (allows for parallel test contention)");
     }
 
     [Fact]

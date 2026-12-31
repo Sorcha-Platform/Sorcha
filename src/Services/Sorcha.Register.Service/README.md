@@ -470,6 +470,15 @@ Registers are classified by a `RegisterPurpose` enum:
 | GET | `/api/registers/{registerId}/transactions/{txId}/inclusion-proof` | Generate inclusion proof on-demand |
 | POST | `/api/registers/{registerId}/inclusion-proofs/verify` | Verify proof (public); optional `docketNumber` cross-checks against the sealed root |
 
+#### ZK inclusion proofs are OFF by default (SEC-016 D11)
+
+`POST …/proofs/inclusion` and `POST …/proofs/verify-inclusion` (a Pedersen/Schnorr construction
+hand-built on secp256k1 — neither post-quantum nor a reviewed library) are **not mapped** unless
+`ZkProofs:Enabled` is `true` (default `false`, set in `appsettings.json`; env `ZkProofs__Enabled`).
+Disabled, both routes return a bare 404. The plain Merkle endpoints above are unaffected. The
+provider code is retained pending the replace-or-remove decision (see the SEC-016 D11 issue). The
+bit-decomposition range proof (`RangeProofProvider`) was deleted — it had no caller.
+
 #### Anchoring to the sealed commitment (Feature 187 US3 / #1372)
 
 `DocketHeader.MerkleRoot` records what the proposing validator sealed. Before it was persisted, the

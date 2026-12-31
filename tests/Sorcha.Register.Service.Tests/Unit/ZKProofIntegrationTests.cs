@@ -18,7 +18,6 @@ namespace Sorcha.Register.Service.Tests.Unit;
 public class ZKProofIntegrationTests
 {
     private readonly ZKInclusionProofProvider _zkProvider = new();
-    private readonly RangeProofProvider _rangeProvider = new();
     private readonly Sorcha.Cryptography.Core.HashProvider _hashProvider = new();
 
     [Fact]
@@ -158,60 +157,6 @@ public class ZKProofIntegrationTests
         // Assert — tampered proof is rejected
         var result = _zkProvider.VerifyInclusionProof(proof);
         result.IsValid.Should().BeFalse("tampered proof should be rejected");
-    }
-
-    [Fact]
-    public void FullFlow_RangeProof_AuditorVerifiesAmountInRange()
-    {
-        // Scenario: auditor needs to verify a transaction amount is within policy limits
-        // (e.g., payout between 0 and 65535) without seeing the actual amount
-        long secretAmount = 1500;
-        int bitLength = 16; // Range: [0, 65535]
-
-        // Act — generate range proof for the secret amount
-        var proof = _rangeProvider.GenerateRangeProof(secretAmount, bitLength);
-
-        // Auditor receives the proof and verifies range compliance
-        var result = _rangeProvider.VerifyRangeProof(proof);
-
-        // Assert — valid proof, auditor knows amount is in range without seeing it
-        result.IsValid.Should().BeTrue(result.Message);
-        proof.BitLength.Should().Be(16);
-        proof.Commitment.Should().HaveCount(33, "compressed EC point");
-    }
-
-    [Fact]
-    public void FullFlow_CombinedProofs_InclusionAndRange()
-    {
-        // Full auditor scenario: verify both transaction inclusion AND amount compliance
-
-        // Step 1: Set up docket with transactions
-        var txIds = Enumerable.Range(0, 5)
-            .Select(i => Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"tx-{i}"))).ToLowerInvariant())
-            .ToList();
-
-        var merkleTree = new MerkleTree(_hashProvider);
-        var merkleRoot = merkleTree.ComputeMerkleRoot(txIds.AsReadOnly());
-
-        // Step 2: Generate inclusion proof for target transaction
-        var targetIdx = 2;
-        var inclusionProof = _zkProvider.GenerateInclusionProof(
-            Convert.FromHexString(txIds[targetIdx]),
-            Convert.FromHexString(merkleRoot),
-            BuildMerkleProofPath(txIds, txIds[targetIdx]).Select(Convert.FromHexString).ToArray(),
-            "docket-combined");
-
-        // Step 3: Generate range proof for the transaction amount
-        long txAmount = 2500;
-        var rangeProof = _rangeProvider.GenerateRangeProof(txAmount, 16);
-
-        // Step 4: Auditor verifies both proofs
-        var inclusionResult = _zkProvider.VerifyInclusionProof(inclusionProof);
-        var rangeResult = _rangeProvider.VerifyRangeProof(rangeProof);
-
-        // Assert — both proofs verify successfully
-        inclusionResult.IsValid.Should().BeTrue("transaction is in the docket");
-        rangeResult.IsValid.Should().BeTrue("amount is within policy range");
     }
 
     [Fact]
