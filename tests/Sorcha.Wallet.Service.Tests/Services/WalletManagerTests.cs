@@ -77,6 +77,14 @@ public class WalletManagerTests : IDisposable
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync((WalletNetworks network, byte[] seed, CancellationToken ct) =>
             {
+                // SEC-016 PR 8: a PQC wallet's creation signs its encryption-key binding under an
+                // ML-DSA / SLH-DSA context, which needs a REAL key of that algorithm. The fake 32-byte
+                // key below is only good for algorithms whose stand-in the test never signs with.
+                if (network is WalletNetworks.ML_DSA_65 or WalletNetworks.SLH_DSA_128s or WalletNetworks.SLH_DSA_192s)
+                {
+                    return new Sorcha.Cryptography.Core.CryptoModule().GenerateKeySetAsync(network, seed, ct).GetAwaiter().GetResult();
+                }
+
                 // Generate deterministic keys from seed
                 // Use seed hash to create consistent but unique keys
                 var privateKey = new byte[32];
@@ -103,12 +111,6 @@ public class WalletManagerTests : IDisposable
         _mockWalletUtilities
             .Setup(x => x.PublicKeyToWallet(It.IsAny<byte[]>(), It.IsAny<byte>()))
             .Returns((byte[] pk, byte network) => $"ws1{Convert.ToBase64String(pk)[..20]}");
-
-        // SEC-016 PR 8: creation now signs the envelope-encryption key's binding statement with the
-        // primary key, so the mocked crypto module must answer SignAsync (it returned null before).
-        _mockCryptoModule
-            .Setup(x => x.SignAsync(It.IsAny<byte[]>(), It.IsAny<byte>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(CryptoResult<byte[]>.Success(new byte[64]));
     }
 
     [Fact]

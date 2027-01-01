@@ -29,10 +29,10 @@ namespace Sorcha.Wallet.Service.Tests.Services;
 /// </summary>
 public class EnvelopeEncryptionKeyTests
 {
+    /// <summary>The signing algorithms that can make a binding (context-signature schemes).</summary>
     public static TheoryData<WalletNetworks> PhraseBackedSigningAlgorithms() => new()
     {
         WalletNetworks.ED25519,
-        WalletNetworks.NISTP256,
         WalletNetworks.ML_DSA_65,
         WalletNetworks.SLH_DSA_128s,
         WalletNetworks.SLH_DSA_192s,
@@ -78,12 +78,23 @@ public class EnvelopeEncryptionKeyTests
         var (wallet, _) = await Node(repository).CreateWalletAsync("w", algorithm, "owner-1", "tenant-1", wordCount: 12);
         var key = (await repository.GetEncryptionKeysAsync(wallet.Address)).Single();
 
-        var result = await EncryptionKeyBinding.VerifyAsync(
-            new CryptoModule(), wallet.Address, key.BindingSigningAlgorithm, Convert.FromBase64String(wallet.PublicKey!),
+        var result = EncryptionKeyBinding.Verify(
+            wallet.Address, key.BindingSigningAlgorithm, Convert.FromBase64String(wallet.PublicKey!),
             key.Algorithm, key.KeyVersion, Convert.FromBase64String(key.PublicKey), Convert.FromBase64String(key.BindingSignature));
 
         result.Should().Be(EncryptionKeyBindingResult.Valid, $"{algorithm}: the binding is signed by the primary key at creation");
         AlgorithmRegistry.Resolve(key.BindingSigningAlgorithm).Network.Should().Be(network);
+    }
+
+    [Fact]
+    public async Task ANistP256Wallet_HoldsNoEnvelopeKey_BecauseItCannotMakeAnUnforgeableBinding()
+    {
+        // Review finding A: ECDSA has no context mode, and prehashed primary-key signing is open to
+        // services, so a P-256 binding would be forgeable. Such a wallet gets no encryption key.
+        var repository = new InMemoryWalletRepository();
+        var (wallet, _) = await Node(repository).CreateWalletAsync("p256", "NISTP256", "owner-1", "tenant-1", wordCount: 12);
+
+        (await repository.GetEncryptionKeysAsync(wallet.Address)).Should().BeEmpty();
     }
 
     [Fact]
@@ -101,9 +112,9 @@ public class EnvelopeEncryptionKeyTests
 
         // And the registry's purpose check refuses a KEM key as a signer.
         AlgorithmRegistry.TryResolveForSignature("ML-KEM-768", out _).Should().BeFalse();
-        var kemAsSigner = () => EncryptionKeyBinding.SignAsync(
-            new CryptoModule(), wallet.Address, "ML-KEM-768", new byte[2400], "ML-KEM-768", 1, new byte[1184]);
-        await kemAsSigner.Should().ThrowAsync<AlgorithmPurposeMismatchException>();
+        var kemAsSigner = () => EncryptionKeyBinding.Sign(
+            wallet.Address, "ML-KEM-768", new byte[2400], "ML-KEM-768", 1, new byte[1184]);
+        kemAsSigner.Should().Throw<ArgumentException>();
     }
 
     [Theory]
@@ -214,6 +225,33 @@ public class EnvelopeEncryptionKeyTests
         var (wallet, _) = await node.CreateWalletAsync("w", "ED25519", "owner-1", "tenant-1", wordCount: 12);
 
         var act = () => node.DecryptPayloadAsync(wallet.Address, new byte[80], "NISTP256", keyVersion: null);
+
+        (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("wrapAlgorithm");
+    }
+
+    [Theory]
+    [InlineData("ED25519", "ED25519")]
+    [InlineData("ED25519", null)]
+    public async Task Decrypt_AKeyVersionOnANonKemWrap_IsRefused_NotIgnored(string walletAlgorithm, string? recorded)
+    {
+        var node = Node(new InMemoryWalletRepository());
+        var (wallet, _) = await node.CreateWalletAsync("w", walletAlgorithm, "owner-1", "tenant-1", wordCount: 12);
+
+        var act = () => node.DecryptPayloadAsync(wallet.Address, new byte[80], recorded, keyVersion: 1);
+
+        (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("keyVersion");
+    }
+
+    [Theory]
+    [InlineData("ML-DSA-65")]
+    [InlineData("SLH-DSA-128s")]
+    public async Task Decrypt_RecordedAsTheWalletsOwnSignatureAlgorithm_IsRefused(string algorithm)
+    {
+        // A signature-only algorithm cannot have wrapped anything: a typed refusal (400), not a 500.
+        var node = Node(new InMemoryWalletRepository());
+        var (wallet, _) = await node.CreateWalletAsync("w", algorithm, "owner-1", "tenant-1", wordCount: 12);
+
+        var act = () => node.DecryptPayloadAsync(wallet.Address, new byte[80], algorithm, keyVersion: null);
 
         (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("wrapAlgorithm");
     }

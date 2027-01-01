@@ -1410,12 +1410,14 @@ public static class WalletEndpoints
                 Status = StatusCodes.Status400BadRequest
             });
         }
-        catch (ArgumentException ex) when (ex.ParamName == "wrapAlgorithm")
+        catch (ArgumentException ex) when (ex.ParamName is "wrapAlgorithm" or "keyVersion")
         {
             return Results.BadRequest(new ProblemDetails
             {
-                Title = "Algorithm Mismatch",
-                Detail = "The recorded wrap algorithm does not match a key this wallet holds",
+                Title = ex.ParamName == "keyVersion" ? "Key Version Not Applicable" : "Algorithm Mismatch",
+                Detail = ex.ParamName == "keyVersion"
+                    ? "A key version applies only to a key-encapsulation (ML-KEM) wrap"
+                    : "The recorded wrap algorithm does not name a key this wallet can decrypt with",
                 Status = StatusCodes.Status400BadRequest
             });
         }

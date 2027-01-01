@@ -22,9 +22,17 @@ namespace Sorcha.Wallet.Core.Domain.Entities;
 /// <para>
 /// <b>The binding statement is produced here, once.</b> At create / restore the primary signing key
 /// is in hand, so it signs <c>EncryptionKeyBinding.ComputeDigest(address, algorithm, keyVersion,
-/// publicKey)</c> and the signature is stored. Publishing reads the stored statement; no endpoint signs
-/// an arbitrary binding on request, so there is no oracle that could bind somebody else's KEM key to
-/// this wallet.
+/// publicKey)</c> under the binding's signing context (Ed25519ctx, or a FIPS 204 / 205 context) and
+/// the signature is stored. Publishing reads the stored statement.
+/// </para>
+/// <para>
+/// <b>Why the context matters.</b> The Wallet Service's general signing path signs ARBITRARY bytes with
+/// a wallet's primary key for trusted service callers (service tokens bypass ownership), prehashed or
+/// not. A binding signed as an ordinary signature over this digest would therefore be forgeable through
+/// <c>POST /{address}/sign</c>: a service computes the digest for a KEM key of its choosing and asks for
+/// it to be signed (SEC-016 PR 8 review, finding A; kept as a regression test). That path signs pure
+/// Ed25519 and empty-context ML-DSA / SLH-DSA, so it can never produce a context signature. NIST P-256
+/// has no context mode, so a P-256 wallet holds no envelope key at all.
 /// </para>
 /// </remarks>
 public class WalletEncryptionKey

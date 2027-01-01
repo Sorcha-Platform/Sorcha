@@ -38,28 +38,25 @@ public sealed class EnvelopeKeyCustodian : IEnvelopeKeyCustodian
 
     private readonly IKeyManagementService _keyManagement;
     private readonly IWalletRepository _repository;
-    private readonly ITransactionService _signer;
+
     private readonly ILogger<EnvelopeKeyCustodian> _logger;
 
     /// <summary>Creates the custodian.</summary>
     /// <param name="keyManagement">Derivation and private-key encryption.</param>
     /// <param name="repository">Where the keys are stored.</param>
-    /// <param name="signer">
-    /// Signs the binding digest with the wallet's primary key, pre-hashed: exactly
-    /// <c>ICryptoModule.SignAsync(digest, network, key)</c>, which <c>EncryptionKeyBinding.VerifyAsync</c>
-    /// verifies. The wallet's own transaction service, so the binding is signed the way the wallet
-    /// signs everything else.
-    /// </param>
     /// <param name="logger">Logger. Never given key material.</param>
+    /// <remarks>
+    /// The binding is signed by <see cref="EncryptionKeyBinding.Sign"/>, under its signing context, and
+    /// deliberately NOT through the wallet's general signing path: that path signs arbitrary bytes for
+    /// trusted services, so anything it can sign is not a statement only this wallet could have made.
+    /// </remarks>
     public EnvelopeKeyCustodian(
         IKeyManagementService keyManagement,
         IWalletRepository repository,
-        ITransactionService signer,
         ILogger<EnvelopeKeyCustodian>? logger = null)
     {
         _keyManagement = keyManagement ?? throw new ArgumentNullException(nameof(keyManagement));
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
-        _signer = signer ?? throw new ArgumentNullException(nameof(signer));
         _logger = logger ?? NullLogger<EnvelopeKeyCustodian>.Instance;
     }
 
@@ -81,13 +78,15 @@ public sealed class EnvelopeKeyCustodian : IEnvelopeKeyCustodian
         ArgumentException.ThrowIfNullOrWhiteSpace(encryptionKeyId);
         ArgumentOutOfRangeException.ThrowIfLessThan(keyVersion, 1);
 
-        // A wallet whose own key cannot sign (a standalone ML-KEM-768 wallet) cannot sign a binding,
-        // and its primary key already is an encryption key. It gets no slot-110 key.
+        // A wallet that cannot make a binding statement gets no slot-110 key: an unbound key could never
+        // be published or used. That is a standalone ML-KEM-768 wallet (it cannot sign; its own key
+        // already is a KEM key) and a NIST P-256 wallet (ECDSA has no context mode, so a P-256 binding
+        // would be forgeable through the prehashed signing path; see EncryptionKeyBinding.CanBind).
         var signer = AlgorithmRegistry.Resolve(walletAlgorithm);
-        if ((signer.Purpose & AlgorithmPurpose.Sign) == 0)
+        if (!EncryptionKeyBinding.CanBind(signer))
         {
             _logger.LogInformation(
-                "Wallet {Address} ({Algorithm}) cannot sign, so it holds no separate envelope-encryption key",
+                "Wallet {Address} ({Algorithm}) cannot make an encryption-key binding, so it holds no envelope-encryption key",
                 walletAddress, signer.CanonicalName);
             return null;
         }
@@ -103,12 +102,9 @@ public sealed class EnvelopeKeyCustodian : IEnvelopeKeyCustodian
             if (kemPrivateKey is not { Length: > 0 } || kemPublicKey is not { Length: > 0 })
                 throw new InvalidOperationException("Deriving the envelope-encryption key returned no key");
 
-            // The statement, signed pre-hashed by the wallet's primary key: what EncryptionKeyBinding.VerifyAsync checks.
-            var digest = EncryptionKeyBinding.ComputeDigest(walletAddress, EnvelopeAlgorithm, keyVersion, kemPublicKey);
-            var binding = await _signer.SignTransactionAsync(
-                digest, walletPrivateKey, signer.CanonicalName, isPreHashed: true);
-            if (binding is not { Length: > 0 })
-                throw new InvalidOperationException("Signing the encryption-key binding returned no signature");
+            // The statement, signed by the primary key under the binding's signing context.
+            var binding = EncryptionKeyBinding.Sign(
+                walletAddress, signer.CanonicalName, walletPrivateKey, EnvelopeAlgorithm, keyVersion, kemPublicKey);
 
             var (encrypted, keyId) = await _keyManagement.EncryptPrivateKeyAsync(kemPrivateKey, encryptionKeyId);
 

@@ -144,6 +144,39 @@ public sealed class MlDsa65AcvpTests : IDisposable
         verifier.VerifySignature(c.PromptHex("signature")).Should().Be(expectedPass, $"tcId {tcId}");
     }
 
+    // ---- ContextSignatures (SEC-016 PR 8: the binding's signing context) --------------------
+    // The wrapper CAN now pass a context, so the NIST context cases run through it too. Empty-context
+    // cases are not a context signature (ContextSignatures refuses them), so they are skipped here.
+
+    [Theory]
+    [MemberData(nameof(SigGenPrimitiveCases))]
+    public void SigGen_ContextSignatures_ProducesExactAcvpSignature(int tcId)
+    {
+        var c = AcvpVectorSet.Get(AcvpVectorSet.MlDsaSigGen, tcId);
+        var context = c.PromptHex("context");
+        if (context.Length == 0) return;
+
+        var result = Sorcha.Cryptography.Core.ContextSignatures.Sign(
+            Sorcha.Cryptography.Enums.WalletNetworks.ML_DSA_65, c.PromptHex("message"), c.PromptHex("sk"), context);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value.Should().Equal(c.ExpectedHex("signature"), $"tcId {tcId}");
+    }
+
+    [Theory]
+    [MemberData(nameof(SigVerPrimitiveCases))]
+    public void SigVer_ContextSignatures_ReturnsAcvpVerdict(int tcId)
+    {
+        var c = AcvpVectorSet.Get(AcvpVectorSet.MlDsaSigVer, tcId);
+        var context = c.PromptHex("context");
+        if (context.Length == 0) return;
+
+        Sorcha.Cryptography.Core.ContextSignatures.Verify(
+                Sorcha.Cryptography.Enums.WalletNetworks.ML_DSA_65, c.PromptHex("message"), c.PromptHex("signature"),
+                c.PromptHex("pk"), context)
+            .Should().Be(c.Expected.GetProperty("testPassed").GetBoolean(), $"tcId {tcId}");
+    }
+
     private static ICipherParameters WithContext(ICipherParameters key, byte[] context) =>
         new ParametersWithContext(key, context);
 }

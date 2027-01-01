@@ -1186,10 +1186,8 @@ namespace Sorcha.Wallet.Core.Migrations
 
                     b.Property<string>("Status")
                         .IsRequired()
-                        .ValueGeneratedOnAdd()
                         .HasMaxLength(50)
-                        .HasColumnType("character varying(50)")
-                        .HasDefaultValue("Active");
+                        .HasColumnType("character varying(50)");
 
                     b.Property<string>("WalletAddress")
                         .IsRequired()

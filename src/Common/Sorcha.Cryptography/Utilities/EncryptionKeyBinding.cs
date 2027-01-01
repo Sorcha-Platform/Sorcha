@@ -5,10 +5,7 @@ using System;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
-using Sorcha.Cryptography.Enums;
-using Sorcha.Cryptography.Interfaces;
+using Sorcha.Cryptography.Core;
 
 namespace Sorcha.Cryptography.Utilities;
 
@@ -23,7 +20,7 @@ public enum EncryptionKeyBindingResult
     /// <summary>A field is missing or malformed (empty, a separator byte, key version below 1).</summary>
     Malformed,
 
-    /// <summary>The signing algorithm is unknown, cannot sign, or is disabled.</summary>
+    /// <summary>The signing algorithm is unknown, cannot sign, is disabled, or has no context-signature mode (NIST P-256).</summary>
     SigningAlgorithmNotAccepted,
 
     /// <summary>The encryption algorithm is unknown or is not a key-encapsulation-only algorithm.</summary>
@@ -63,6 +60,14 @@ public enum EncryptionKeyBindingResult
 /// publishes both under the victim's address.
 /// </para>
 /// <para>
+/// <b>The signature is domain-separated by the signature scheme, not only by the preimage.</b> A tag
+/// in the preimage alone does not help: the Wallet Service signs arbitrary bytes for trusted services,
+/// prehashed or not, with a wallet's primary key, so it would sign this digest (or its preimage) on
+/// request. The binding is therefore signed under <see cref="SignatureContext"/> — Ed25519ctx, or a
+/// FIPS 204 / 205 context — which that generic path can never produce. NIST P-256 has no such mode and
+/// cannot bind (<see cref="CanBind"/>).
+/// </para>
+/// <para>
 /// <b>One producer and one verifier.</b> The Wallet Service produces the statement from the stored
 /// slot-110 key at create / restore; the Validator, the Register's participant index and the Blueprint
 /// sender verify it. All of them call this type. The <c>v1</c> in the tag is deliberate: a change to
@@ -87,6 +92,13 @@ public static class EncryptionKeyBinding
     /// <exception cref="UnknownAlgorithmException">The algorithm is not registered.</exception>
     public static byte[] ComputeDigest(
         string walletAddress, string encryptionAlgorithm, int keyVersion, byte[] kemPublicKey)
+        => SHA256.HashData(ComputePreimage(walletAddress, encryptionAlgorithm, keyVersion, kemPublicKey));
+
+    /// <summary>The bytes <see cref="ComputeDigest"/> hashes (tag ␟ address ␟ algorithm ␟ version ␟ key).</summary>
+    /// <exception cref="ArgumentException">A field is empty, contains the separator byte, or the version is below 1.</exception>
+    /// <exception cref="UnknownAlgorithmException">The algorithm is not registered.</exception>
+    public static byte[] ComputePreimage(
+        string walletAddress, string encryptionAlgorithm, int keyVersion, byte[] kemPublicKey)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(walletAddress);
         ArgumentException.ThrowIfNullOrWhiteSpace(encryptionAlgorithm);
@@ -110,61 +122,97 @@ public static class EncryptionKeyBinding
         buffer.WriteByte(FieldSeparator);
         buffer.Write(kemPublicKey, 0, kemPublicKey.Length);
 
-        return SHA256.HashData(buffer.ToArray());
+        return buffer.ToArray();
     }
 
     /// <summary>
-    /// Signs the binding statement with the wallet's signing private key. The caller owns and zeroes
-    /// <paramref name="signingPrivateKey"/>.
+    /// The signing context every binding signature is made under: the UTF-8 bytes of
+    /// <see cref="DomainTag"/>. Ed25519 signs as Ed25519ctx, ML-DSA / SLH-DSA with this FIPS 204 / 205
+    /// context (<see cref="ContextSignatures"/>). The platform's generic signing path signs pure
+    /// Ed25519 and empty-context ML-DSA / SLH-DSA, so no sign endpoint — prehashed or not, whatever
+    /// bytes it is given — can produce a signature that verifies here.
+    /// </summary>
+    public static ReadOnlySpan<byte> SignatureContext => "sorcha:encryption-key-binding:v1"u8;
+
+    /// <summary>
+    /// True when a wallet of this signing algorithm can make a binding statement. NIST P-256 cannot:
+    /// ECDSA has no context mode and signs a digest, and a prehashed primary-key signing path exists
+    /// for trusted services, so any P-256 "binding" would be forgeable through it. Such a wallet holds
+    /// no envelope-encryption key (SEC-016 PR 8 review, finding A).
+    /// </summary>
+    public static bool CanBind(AlgorithmDescriptor signingAlgorithm)
+    {
+        ArgumentNullException.ThrowIfNull(signingAlgorithm);
+        return (signingAlgorithm.Purpose & AlgorithmPurpose.Sign) != 0
+            && ContextSignatures.Supports(signingAlgorithm.Network);
+    }
+
+    /// <summary>
+    /// Signs the binding statement with the wallet's signing private key, under
+    /// <see cref="SignatureContext"/>. The caller owns and zeroes <paramref name="signingPrivateKey"/>.
     /// </summary>
     /// <returns>The signature over <see cref="ComputeDigest"/>.</returns>
-    /// <exception cref="AlgorithmPurposeMismatchException">The signing algorithm cannot sign.</exception>
-    /// <exception cref="ArgumentException">The encryption algorithm is not key-encapsulation-only.</exception>
+    /// <exception cref="ArgumentException">The signing algorithm cannot bind, or the encryption algorithm is not key-encapsulation-only.</exception>
     /// <exception cref="CryptographicException">Signing failed.</exception>
-    public static async Task<byte[]> SignAsync(
-        ICryptoModule cryptoModule,
+    public static byte[] Sign(
         string walletAddress,
         string signingAlgorithm,
         byte[] signingPrivateKey,
         string encryptionAlgorithm,
         int keyVersion,
-        byte[] kemPublicKey,
-        CancellationToken cancellationToken = default)
+        byte[] kemPublicKey)
     {
-        ArgumentNullException.ThrowIfNull(cryptoModule);
         ArgumentNullException.ThrowIfNull(signingPrivateKey);
 
-        var signer = AlgorithmRegistry.RequirePurpose(AlgorithmRegistry.Resolve(signingAlgorithm), AlgorithmPurpose.Sign);
+        var signer = AlgorithmRegistry.Resolve(signingAlgorithm);
+        if (!CanBind(signer))
+            throw new ArgumentException(
+                $"'{signer.CanonicalName}' cannot make a binding statement (no context-signature mode).",
+                nameof(signingAlgorithm));
         if (!IsKemOnly(AlgorithmRegistry.Resolve(encryptionAlgorithm)))
             throw new ArgumentException(
                 $"'{encryptionAlgorithm}' is not a key-encapsulation algorithm; a binding names an encryption key.",
                 nameof(encryptionAlgorithm));
 
         var digest = ComputeDigest(walletAddress, encryptionAlgorithm, keyVersion, kemPublicKey);
-        var result = await cryptoModule.SignAsync(digest, (byte)signer.Network, signingPrivateKey, cancellationToken);
+        var result = ContextSignatures.Sign(signer.Network, digest, signingPrivateKey, SignatureContext.ToArray());
         if (!result.IsSuccess || result.Value is null)
             throw new CryptographicException($"Signing the encryption-key binding failed: {result.Status}");
         return result.Value;
     }
 
     /// <summary>
-    /// Verifies a binding statement: every field is well-formed, the encryption key is a KEM key of the
-    /// right length, the signing public key encodes or hashes to <paramref name="walletAddress"/>, and
-    /// the signature verifies with that key. Never throws for a bad statement; returns why.
+    /// True when <paramref name="signingPublicKey"/> under <paramref name="signingAlgorithm"/> encodes
+    /// (ws1) or hashes (ws2) to <paramref name="walletAddress"/>. The anchor for any key a published
+    /// record claims for an address; used for signing keys returned to senders, too.
     /// </summary>
-    public static async Task<EncryptionKeyBindingResult> VerifyAsync(
-        ICryptoModule cryptoModule,
+    public static bool SigningKeyMatchesAddress(string? walletAddress, string? signingAlgorithm, byte[]? signingPublicKey)
+    {
+        if (string.IsNullOrWhiteSpace(walletAddress) || signingPublicKey is not { Length: > 0 }
+            || !AlgorithmRegistry.TryResolveForSignature(signingAlgorithm, out var signer))
+        {
+            return false;
+        }
+
+        var derived = new WalletUtilities().PublicKeyToWallet(signingPublicKey, (byte)signer.Network);
+        return string.Equals(derived, walletAddress, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Verifies a binding statement: every field is well-formed, the signing algorithm can bind, the
+    /// encryption key is a KEM key of the right length, the signing public key encodes or hashes to
+    /// <paramref name="walletAddress"/>, and the signature verifies under <see cref="SignatureContext"/>.
+    /// Never throws for a bad statement; returns why.
+    /// </summary>
+    public static EncryptionKeyBindingResult Verify(
         string? walletAddress,
         string? signingAlgorithm,
         byte[]? signingPublicKey,
         string? encryptionAlgorithm,
         int keyVersion,
         byte[]? kemPublicKey,
-        byte[]? signature,
-        CancellationToken cancellationToken = default)
+        byte[]? signature)
     {
-        ArgumentNullException.ThrowIfNull(cryptoModule);
-
         if (string.IsNullOrWhiteSpace(walletAddress)
             || walletAddress.Contains((char)FieldSeparator, StringComparison.Ordinal)
             || signingPublicKey is not { Length: > 0 }
@@ -175,7 +223,7 @@ public static class EncryptionKeyBinding
             return EncryptionKeyBindingResult.Malformed;
         }
 
-        if (!AlgorithmRegistry.TryResolveForSignature(signingAlgorithm, out var signer))
+        if (!AlgorithmRegistry.TryResolveForSignature(signingAlgorithm, out var signer) || !CanBind(signer))
             return EncryptionKeyBindingResult.SigningAlgorithmNotAccepted;
 
         if (!AlgorithmRegistry.TryResolve(encryptionAlgorithm, out var kem)
@@ -189,15 +237,11 @@ public static class EncryptionKeyBinding
             return EncryptionKeyBindingResult.EncryptionKeyWrongLength;
 
         // The anchor: the record supplies the signing key, so it must be THE wallet's key.
-        var derivedAddress = new WalletUtilities().PublicKeyToWallet(signingPublicKey, (byte)signer.Network);
-        if (!string.Equals(derivedAddress, walletAddress, StringComparison.Ordinal))
+        if (!SigningKeyMatchesAddress(walletAddress, signer.CanonicalName, signingPublicKey))
             return EncryptionKeyBindingResult.SigningKeyDoesNotMatchAddress;
 
         var digest = ComputeDigest(walletAddress, kem.CanonicalName, keyVersion, kemPublicKey);
-        var status = await cryptoModule.VerifyAsync(
-            signature, digest, (byte)signer.Network, signingPublicKey, cancellationToken);
-
-        return status == CryptoStatus.Success
+        return ContextSignatures.Verify(signer.Network, digest, signature, signingPublicKey, SignatureContext.ToArray())
             ? EncryptionKeyBindingResult.Valid
             : EncryptionKeyBindingResult.SignatureInvalid;
     }
