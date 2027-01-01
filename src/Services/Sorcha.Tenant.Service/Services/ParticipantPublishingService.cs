@@ -106,7 +106,7 @@ public class ParticipantPublishingService : IParticipantPublishingService
             ParticipantName = request.ParticipantName,
             Status = ParticipantRecordStatus.Active,
             Version = 1,
-            Addresses = await BuildAddressesAsync(request.Addresses, cancellationToken),
+            Addresses = await BuildAddressesAsync(request.Addresses, previous: null, cancellationToken),
             Metadata = request.Metadata,
             SchemaVersion = 2
         };
@@ -163,7 +163,7 @@ public class ParticipantPublishingService : IParticipantPublishingService
             ParticipantName = request.ParticipantName,
             Status = status,
             Version = newVersion,
-            Addresses = await BuildAddressesAsync(request.Addresses, cancellationToken),
+            Addresses = await BuildAddressesAsync(request.Addresses, previous: current, cancellationToken),
             Metadata = request.Metadata,
             SchemaVersion = 2
         };
@@ -254,8 +254,17 @@ public class ParticipantPublishingService : IParticipantPublishingService
     /// is not on this node, or holds no envelope key, is published without one.
     /// </para>
     /// </remarks>
+    /// <param name="addresses">The addresses to publish.</param>
+    /// <param name="previous">
+    /// For an update, the currently published record. An address whose published entry carried an
+    /// encryption key must carry one again: publishing it without one would silently withdraw the
+    /// wallet's PQC key from every sender (review finding E), so that is refused instead.
+    /// </param>
+    /// <param name="cancellationToken">Cancellation token.</param>
     private async Task<List<ParticipantAddress>> BuildAddressesAsync(
-        IReadOnlyList<ParticipantAddressRequest> addresses, CancellationToken cancellationToken)
+        IReadOnlyList<ParticipantAddressRequest> addresses,
+        Sorcha.ServiceClients.Register.Models.PublishedParticipantRecord? previous,
+        CancellationToken cancellationToken)
     {
         var built = new List<ParticipantAddress>(addresses.Count);
         foreach (var address in addresses)
@@ -264,16 +273,14 @@ public class ParticipantPublishingService : IParticipantPublishingService
             var key = await _walletClient.GetEncryptionKeyAsync(address.WalletAddress, cancellationToken);
             if (key is not null)
             {
-                var result = await Sorcha.Cryptography.Utilities.EncryptionKeyBinding.VerifyAsync(
-                    BindingVerifier,
+                var result = Sorcha.Cryptography.Utilities.EncryptionKeyBinding.Verify(
                     address.WalletAddress,
                     address.Algorithm,
                     DecodeBase64OrNull(address.PublicKey),
                     key.Algorithm,
                     key.KeyVersion,
                     DecodeBase64OrNull(key.PublicKey),
-                    DecodeBase64OrNull(key.Binding),
-                    cancellationToken);
+                    DecodeBase64OrNull(key.Binding));
 
                 if (result != Sorcha.Cryptography.Utilities.EncryptionKeyBindingResult.Valid)
                 {
@@ -289,6 +296,15 @@ public class ParticipantPublishingService : IParticipantPublishingService
                     KeyVersion = key.KeyVersion,
                     Binding = key.Binding
                 };
+            }
+            else if (previous?.Addresses.Any(a =>
+                         string.Equals(a.WalletAddress, address.WalletAddress, StringComparison.Ordinal)
+                         && a.Encryption is not null) == true)
+            {
+                throw new InvalidOperationException(
+                    $"Wallet '{address.WalletAddress}' is published with an encryption key, but no encryption key for it "
+                    + "can be read now (the wallet is not on this node, or holds none). Refusing to publish an update "
+                    + "that would silently withdraw its encryption key.");
             }
             else
             {
@@ -309,8 +325,6 @@ public class ParticipantPublishingService : IParticipantPublishingService
 
         return built;
     }
-
-    private static readonly Sorcha.Cryptography.Core.CryptoModule BindingVerifier = new();
 
     private static byte[]? DecodeBase64OrNull(string? value)
     {

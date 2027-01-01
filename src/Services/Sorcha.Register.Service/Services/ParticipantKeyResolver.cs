@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sorcha Contributors
 
-using Sorcha.Cryptography.Interfaces;
 using Sorcha.Cryptography.Utilities;
 using Sorcha.ServiceClients.Register.Models;
 
@@ -22,30 +21,30 @@ namespace Sorcha.Register.Service.Services;
 ///   on admission; this re-check means a record that reached the index any other way (an older node,
 ///   an index rebuilt from storage) can still never hand out an unbound key. A binding that fails is
 ///   "no key" (fail closed), never a fall-back to the signing key.</item>
-///   <item>An entry without one (every v1 record) answers with the signing key, as before. Whether a
-///   register may still wrap to it is PR 9's refusal policy.</item>
+///   <item>An entry without one (every v1 record) answers with the signing key — but only if that key
+///   encodes or hashes to the wallet address, for v1 and v2 alike. Whether a register may still wrap
+///   to a signing key is PR 9's refusal policy.</item>
 /// </list>
 /// </remarks>
 public static class ParticipantKeyResolver
 {
     /// <summary>
     /// The key to wrap to for <paramref name="walletAddress"/>, or <c>null</c> when the record has no
-    /// entry for it, the entry does not match <paramref name="algorithm"/>, or its encryption key is
-    /// not bound.
+    /// entry for it, the entry's signing key is not the wallet's, the entry matches neither key under
+    /// <paramref name="algorithm"/>, or the encryption key asked for is not bound.
     /// </summary>
-    /// <param name="cryptoModule">Verifies the binding statement.</param>
     /// <param name="record">The participant's latest published record.</param>
     /// <param name="walletAddress">The requested wallet.</param>
-    /// <param name="algorithm">Optional filter; any registry spelling.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    public static async Task<PublicKeyResolution?> ResolveAsync(
-        ICryptoModule cryptoModule,
+    /// <param name="algorithm">
+    /// Optional filter, any registry spelling. It matches the entry's encryption key OR its signing key,
+    /// deliberately: a caller naming the signing algorithm asked for the signing key. With no filter, a
+    /// v2 entry answers with its encryption key.
+    /// </param>
+    public static PublicKeyResolution? Resolve(
         PublishedParticipantRecord record,
         string walletAddress,
-        string? algorithm,
-        CancellationToken cancellationToken = default)
+        string? algorithm)
     {
-        ArgumentNullException.ThrowIfNull(cryptoModule);
         ArgumentNullException.ThrowIfNull(record);
 
         var entry = record.Addresses.FirstOrDefault(a =>
@@ -53,12 +52,17 @@ public static class ParticipantKeyResolver
         if (entry is null)
             return null;
 
-        if (entry.Encryption is { } encryption)
-        {
-            if (!Matches(algorithm, encryption.Algorithm))
-                return null;
+        // Every answer rests on the entry's signing key being THE wallet's (review finding B). A v1
+        // record has no other check: without this, a record naming the victim's address with the
+        // publisher's own key is last-writer-wins in the index and would be handed to senders.
+        if (!EncryptionKeyBinding.SigningKeyMatchesAddress(entry.WalletAddress, entry.Algorithm, DecodeOrNull(entry.PublicKey)))
+            return null;
 
-            if (!await IsBoundAsync(cryptoModule, entry, encryption, cancellationToken))
+        var wantsEncryption = entry.Encryption is { } enc && Matches(algorithm, enc.Algorithm);
+        if (wantsEncryption)
+        {
+            var encryption = entry.Encryption!;
+            if (!IsBound(entry, encryption))
                 return null;
 
             return new PublicKeyResolution
@@ -76,7 +80,10 @@ public static class ParticipantKeyResolver
             };
         }
 
-        if (!Matches(algorithm, entry.Algorithm))
+        // The signing key: asked for by its algorithm, or the only key a v1 entry has.
+        var signingAsked = !string.IsNullOrEmpty(algorithm) && Matches(algorithm, entry.Algorithm);
+        var v1Default = string.IsNullOrEmpty(algorithm) && entry.Encryption is null;
+        if (!signingAsked && !v1Default)
             return null;
 
         return new PublicKeyResolution
@@ -90,30 +97,21 @@ public static class ParticipantKeyResolver
         };
     }
 
-    private static async Task<bool> IsBoundAsync(
-        ICryptoModule cryptoModule,
-        ParticipantAddressInfo entry,
-        ParticipantEncryptionInfo encryption,
-        CancellationToken cancellationToken)
+    private static bool IsBound(ParticipantAddressInfo entry, ParticipantEncryptionInfo encryption) =>
+        EncryptionKeyBinding.Verify(
+            entry.WalletAddress,
+            entry.Algorithm,
+            DecodeOrNull(entry.PublicKey),
+            encryption.Algorithm,
+            encryption.KeyVersion,
+            DecodeOrNull(encryption.PublicKey),
+            DecodeOrNull(encryption.Binding)) == EncryptionKeyBindingResult.Valid;
+
+    private static byte[]? DecodeOrNull(string? value)
     {
-        try
-        {
-            var result = await EncryptionKeyBinding.VerifyAsync(
-                cryptoModule,
-                entry.WalletAddress,
-                entry.Algorithm,
-                Convert.FromBase64String(entry.PublicKey),
-                encryption.Algorithm,
-                encryption.KeyVersion,
-                Convert.FromBase64String(encryption.PublicKey),
-                Convert.FromBase64String(encryption.Binding),
-                cancellationToken);
-            return result == EncryptionKeyBindingResult.Valid;
-        }
-        catch (FormatException)
-        {
-            return false;
-        }
+        if (string.IsNullOrEmpty(value)) return null;
+        try { return Convert.FromBase64String(value); }
+        catch (FormatException) { return null; }
     }
 
     private static bool Matches(string? filter, string algorithm)

@@ -475,11 +475,12 @@ and the record's `schemaVersion` to `PublishedParticipantRecord.SchemaVersion`, 
 updates a record under the schema it was published under (a v2 NISTP256 or ML-DSA participant would be
 unrevokable as v1, whose algorithm list lacks both).
 
-**Still open until SEC-016 PR 9:** a **v1** record's signing key is returned as published, and v1 has no
-key-to-address check, so a v1 record naming another wallet's address with the publisher's own Ed25519 key
-would be wrapped to. PR 9's default PQC-only wrap policy refuses classical wrap keys, which closes it
-except on a register that opts into `AllowClassicalKeyWrap`; a key-to-address check on the legacy branch
-(here and in the sender) is the remaining fix for that case.
+**Every answer is address-anchored (review finding B).** A signing key is returned only if it encodes
+(ws1) or hashes (ws2) to the wallet address — for v1 records too — so a record naming another wallet's
+address with the publisher's own key (last-writer-wins in the index) is never handed to a sender. The
+Validator refuses such a record (`VAL_PARTICIPANT_003`, v1 and v2) and the Blueprint sender re-checks.
+The optional `algorithm` filter matches the entry's encryption key **or** its signing key, deliberately;
+with no filter a v2 entry answers with its encryption key.
 
 ### Transaction Receipts (Feature 079)
 

@@ -168,6 +168,20 @@ public class EnvelopeEncryptionEndToEndTests
     }
 
     [Fact]
+    public async Task ASigningKeyThatIsNotTheRecipientsOwn_IsNeverWrappedTo()
+    {
+        // Review finding B at the sender: the resolver answers the victim's wallet with the ATTACKER's
+        // Ed25519 key (a v1 answer). It does not encode to the victim's address, so it is unresolved.
+        var (victim, _) = await _walletManager.CreateWalletAsync("victim", "ED25519", "owner-1", "tenant-1", wordCount: 12);
+        var (attacker, _) = await _walletManager.CreateWalletAsync("attacker", "ED25519", "owner-2", "tenant-1", wordCount: 12);
+
+        var act = () => SubmitAsync(victim.Address, attacker.PublicKey!, "ED25519");
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*no encryption key could be resolved*");
+        _validatorClient.Verify(x => x.SubmitTransactionAsync(It.IsAny<TransactionSubmission>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task AKemKeyWithNoBinding_IsNeverWrappedTo()
     {
         var (wallet, _) = await _walletManager.CreateWalletAsync("unbound", "ED25519", "owner-1", "tenant-1", wordCount: 12);

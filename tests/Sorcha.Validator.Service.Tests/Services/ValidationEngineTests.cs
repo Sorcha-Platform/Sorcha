@@ -2282,14 +2282,52 @@ public class ValidationEngineTests
         result.IsValid.Should().BeTrue();
     }
 
-    private static Transaction CreateParticipantTransaction(string payloadJson)
+    // SEC-016 PR 8 review (B): a participant record's signing key must encode or hash to its address,
+    // v1 included, so the placeholder address/key pairs these fixtures were written with are replaced
+    // with REAL pairs. A fixture that only passes on a key that is not its address's is not a guard.
+    private static readonly (string Address, string Key) RealEd25519 = RealPair(Sorcha.Cryptography.Enums.WalletNetworks.ED25519);
+    private static readonly (string Address, string Key) RealP256 = RealPair(Sorcha.Cryptography.Enums.WalletNetworks.NISTP256);
+
+    private static (string Address, string Key) RealPair(Sorcha.Cryptography.Enums.WalletNetworks network)
     {
+        var keys = new Sorcha.Cryptography.Core.CryptoModule().GenerateKeySetAsync(network).GetAwaiter().GetResult().Value;
+        var address = new Sorcha.Cryptography.Utilities.WalletUtilities().PublicKeyToWallet(keys.PublicKey.Key!, (byte)network)!;
+        return (address, Convert.ToBase64String(keys.PublicKey.Key!));
+    }
+
+    private static Transaction CreateParticipantTransaction(string payloadJson, bool useRealKeys = true)
+    {
+        if (useRealKeys)
+        {
+            payloadJson = payloadJson
+                .Replace("\"1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2\"", $"\"{RealEd25519.Address}\"")
+                .Replace("\"addr1\"", $"\"{RealEd25519.Address}\"")
+                .Replace("\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"", $"\"{RealEd25519.Key}\"")
+                .Replace("\"addr2\"", $"\"{RealP256.Address}\"")
+                .Replace("\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=\"", $"\"{RealP256.Key}\"");
+        }
+
         var tx = CreateValidTransaction(
             blueprintId: null,
             actionId: null,
             payloadJson: payloadJson);
         tx.Metadata["Type"] = "Participant";
         return tx;
+    }
+
+    [Fact]
+    public async Task ValidateSchemaAsync_V1ParticipantWhoseKeyIsNotItsAddresses_IsRefused()
+    {
+        // Review finding B: v1 records are key-checked too. The placeholder key does not encode to the
+        // real address, exactly as an attacker's key would not encode to the victim's.
+        var payload = CreateValidParticipantPayloadJson().Replace(
+            "\"1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2\"", $"\"{RealEd25519.Address}\"");
+        var tx = CreateParticipantTransaction(payload, useRealKeys: false);
+
+        var result = await _engine.ValidateSchemaAsync(tx);
+
+        result.IsValid.Should().BeFalse();
+        result.Errors.Should().Contain(e => e.Code == "VAL_PARTICIPANT_003");
     }
 
     private static string CreateValidParticipantPayloadJson(string status = "active")

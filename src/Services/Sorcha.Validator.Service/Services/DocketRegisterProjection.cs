@@ -138,12 +138,12 @@ internal static class DocketRegisterProjection
     /// <remarks>
     /// "Genesis" is written by <c>RegisterCreationOrchestrator</c> but is not an enum member — it maps
     /// to <c>Control</c>, because genesis is the control record that bootstraps the register. Every
-    /// other member is parsed by name, which is what keeps presentation-lifecycle types
+    /// other member is matched by exact name (ordinal, case-insensitive: the classifier's comparison), which is what keeps presentation-lifecycle types
     /// (<c>PresentationInitiated</c>/<c>Outcome</c>/<c>Abandoned</c>), <c>Revocation</c> and
     /// <c>CredentialStatusChange</c> intact through the seal. The retired second projection used a
     /// hardcoded three-way switch here and silently collapsed all of those onto <c>Action</c>.
     /// </remarks>
-    private static Sorcha.Register.Models.Enums.TransactionType ResolveTransactionType(Transaction t)
+    internal static Sorcha.Register.Models.Enums.TransactionType ResolveTransactionType(Transaction t)
     {
         if (!t.Metadata.TryGetValue("Type", out var typeStr))
         {
@@ -155,10 +155,18 @@ internal static class DocketRegisterProjection
             return Sorcha.Register.Models.Enums.TransactionType.Control;
         }
 
-        return Enum.TryParse<Sorcha.Register.Models.Enums.TransactionType>(
-            typeStr, ignoreCase: true, out var parsed)
-            ? parsed
-            : Sorcha.Register.Models.Enums.TransactionType.Action;
+        // A member NAME, compared exactly as TransactionTypeClassifier compares the label (ordinal,
+        // case-insensitive) — never Enum.TryParse, which also accepts numerics ("3") and padded or
+        // comma-joined names (" Participant"). With TryParse a relabelled record could be classified
+        // as NOT a participant transaction by the validator (so skip participant validation) yet be
+        // persisted as Participant and indexed by the Register (SEC-016 PR 8 review, finding G; #1777).
+        foreach (var name in Enum.GetNames<Sorcha.Register.Models.Enums.TransactionType>())
+        {
+            if (string.Equals(name, typeStr, StringComparison.OrdinalIgnoreCase))
+                return Enum.Parse<Sorcha.Register.Models.Enums.TransactionType>(name);
+        }
+
+        return Sorcha.Register.Models.Enums.TransactionType.Action;
     }
 
     /// <summary>

@@ -1852,7 +1852,8 @@ public class ValidationEngine : IValidationEngine
     /// refused.
     /// </para>
     /// <para>
-    /// A v2 record is then checked in code, for every address entry:
+    /// Every record (v1 and v2) is then checked in code, for every address entry (the encryption check
+    /// can only apply to v2, the only schema that admits an <c>encryption</c> block):
     /// </para>
     /// <list type="bullet">
     ///   <item>its signing algorithm resolves in the registry as an enabled signing algorithm
@@ -1916,12 +1917,12 @@ public class ValidationEngine : IValidationEngine
                 return CreateFailureResult(transaction, sw.Elapsed, errors);
             }
 
-            if (schemaVersion == 2)
-            {
-                await ValidateParticipantKeyMaterialAsync(transaction.Payload, errors, ct);
-                if (errors.Count > 0)
-                    return CreateFailureResult(transaction, sw.Elapsed, errors);
-            }
+            // Key material is checked for v1 AND v2 (review finding B): a v1 record naming another
+            // wallet's address with the publisher's own key was admitted, indexed last-writer-wins and
+            // handed to senders. v1 records are not refused; a v1 record whose key is not its address's is.
+            ValidateParticipantKeyMaterial(transaction.Payload, errors);
+            if (errors.Count > 0)
+                return CreateFailureResult(transaction, sw.Elapsed, errors);
 
             _logger.LogDebug("Participant record (v{SchemaVersion}) validation passed for {TransactionId}",
                 schemaVersion ?? 1, transaction.TransactionId);
@@ -1943,11 +1944,10 @@ public class ValidationEngine : IValidationEngine
     }
 
     /// <summary>
-    /// The v2 key-material checks (see <see cref="ValidateParticipantRecordAsync"/>). Appends one error
+    /// The key-material checks (see <see cref="ValidateParticipantRecordAsync"/>). Appends one error
     /// per failing address entry; never throws for a bad record.
     /// </summary>
-    private async Task ValidateParticipantKeyMaterialAsync(
-        JsonElement payload, List<ValidationEngineError> errors, CancellationToken ct)
+    private static void ValidateParticipantKeyMaterial(JsonElement payload, List<ValidationEngineError> errors)
     {
         var index = 0;
         foreach (var address in payload.GetProperty("addresses").EnumerateArray())
@@ -1976,9 +1976,8 @@ public class ValidationEngine : IValidationEngine
                 continue;
             }
 
-            var derived = new Sorcha.Cryptography.Utilities.WalletUtilities()
-                .PublicKeyToWallet(signingPublicKey, (byte)signer.Network);
-            if (!string.Equals(derived, walletAddress, StringComparison.Ordinal))
+            if (!Sorcha.Cryptography.Utilities.EncryptionKeyBinding.SigningKeyMatchesAddress(
+                    walletAddress, signer.CanonicalName, signingPublicKey))
             {
                 errors.Add(CreateError("VAL_PARTICIPANT_003",
                     $"{field}: publicKey does not encode or hash to walletAddress {walletAddress}",
@@ -2004,16 +2003,14 @@ public class ValidationEngine : IValidationEngine
                 continue;
             }
 
-            var bindingResult = await Sorcha.Cryptography.Utilities.EncryptionKeyBinding.VerifyAsync(
-                _cryptoModule,
+            var bindingResult = Sorcha.Cryptography.Utilities.EncryptionKeyBinding.Verify(
                 walletAddress,
                 signer.CanonicalName,
                 signingPublicKey,
                 encryption.GetProperty("algorithm").GetString(),
                 encryption.GetProperty("keyVersion").GetInt32(),
                 kemPublicKey,
-                binding,
-                ct);
+                binding);
 
             if (bindingResult != Sorcha.Cryptography.Utilities.EncryptionKeyBindingResult.Valid)
             {

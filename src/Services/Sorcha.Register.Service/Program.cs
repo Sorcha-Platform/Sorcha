@@ -3419,12 +3419,10 @@ participantsGroup.MapGet("/resolve", (
 // <summary>
 // Resolve a participant's public key by wallet address
 // </summary>
-participantsGroup.MapGet("/by-address/{walletAddress}/public-key", async (
+participantsGroup.MapGet("/by-address/{walletAddress}/public-key", (
     ParticipantIndexService index,
-    Sorcha.Cryptography.Interfaces.ICryptoModule cryptoModule,
     string registerId,
     string walletAddress,
-    CancellationToken cancellationToken,
     string? algorithm = null) =>
 {
     var record = index.GetByAddress(registerId, walletAddress);
@@ -3441,8 +3439,7 @@ participantsGroup.MapGet("/by-address/{walletAddress}/public-key", async (
     }
 
     // SEC-016: the REQUESTED wallet's entry; its bound encryption key when the record is v2.
-    var resolution = await Sorcha.Register.Service.Services.ParticipantKeyResolver.ResolveAsync(
-        cryptoModule, record, walletAddress, algorithm, cancellationToken);
+    var resolution = Sorcha.Register.Service.Services.ParticipantKeyResolver.Resolve(record, walletAddress, algorithm);
 
     if (resolution == null)
         return Results.NotFound(new { error = $"No usable key found for this wallet address{(string.IsNullOrEmpty(algorithm) ? "" : $" with algorithm '{algorithm}'")}" });
@@ -3454,7 +3451,9 @@ participantsGroup.MapGet("/by-address/{walletAddress}/public-key", async (
 .WithDescription("Returns the key to wrap a disclosure to for this wallet: its bound envelope-encryption (ML-KEM) key "
     + "when its participant record is v2 (with keyVersion, binding, signingPublicKey and signingAlgorithm so the "
     + "sender can verify the binding), otherwise its signing key (v1). Answers for the requested wallet's own address "
-    + "entry. An encryption key whose binding does not verify is never returned (404). Returns 410 Gone if participant is revoked.")
+    + "entry, and only if that entry's signing key encodes or hashes to the wallet address. An encryption key whose binding does "
+    + "not verify is never returned (404). The optional algorithm filter matches the entry's encryption OR signing key. "
+    + "Returns 410 Gone if participant is revoked.")
 .Produces<Sorcha.ServiceClients.Register.Models.PublicKeyResolution>(StatusCodes.Status200OK)
 .Produces(StatusCodes.Status404NotFound)
 .Produces(StatusCodes.Status410Gone)
@@ -3463,12 +3462,10 @@ participantsGroup.MapGet("/by-address/{walletAddress}/public-key", async (
 // <summary>
 // Batch resolve public keys for multiple wallet addresses
 // </summary>
-participantsGroup.MapPost("/resolve-public-keys", async (
+participantsGroup.MapPost("/resolve-public-keys", (
     ParticipantIndexService index,
-    Sorcha.Cryptography.Interfaces.ICryptoModule cryptoModule,
     string registerId,
-    Sorcha.ServiceClients.Register.Models.BatchPublicKeyRequest request,
-    CancellationToken cancellationToken) =>
+    Sorcha.ServiceClients.Register.Models.BatchPublicKeyRequest request) =>
 {
     // Validate request
     if (request.WalletAddresses == null || request.WalletAddresses.Length == 0)
@@ -3498,8 +3495,8 @@ participantsGroup.MapPost("/resolve-public-keys", async (
 
         // SEC-016: same rule as the single resolve — the requested wallet's entry, and its BOUND
         // encryption key when the record is v2. An unbound key is not-found, never the signing key.
-        var resolution = await Sorcha.Register.Service.Services.ParticipantKeyResolver.ResolveAsync(
-            cryptoModule, record, walletAddress, request.Algorithm, cancellationToken);
+        var resolution = Sorcha.Register.Service.Services.ParticipantKeyResolver.Resolve(
+            record, walletAddress, request.Algorithm);
 
         if (resolution == null)
         {

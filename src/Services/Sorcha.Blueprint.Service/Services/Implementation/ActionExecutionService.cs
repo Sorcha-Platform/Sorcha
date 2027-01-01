@@ -3166,13 +3166,15 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
                     continue;
                 }
 
-                // SEC-016 design 3.2: a KEM (encryption) key is used only if it is BOUND to the wallet —
-                // the wallet's signing key, which must encode or hash to the wallet address, signed it.
-                // The Register Service already refuses to return an unbound key; this re-check means a
-                // wrong or compromised resolver still cannot get a disclosure wrapped to a substituted key.
-                if (Sorcha.Cryptography.Utilities.EncryptionKeyBinding.IsKemOnly(
-                        Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(algorithm))
-                    && !await IsBoundEncryptionKeyAsync(wallet, resolution, cancellationToken))
+                // SEC-016 design 3.2: the key must belong to THIS wallet. A KEM (encryption) key is used
+                // only if it is BOUND — the wallet's signing key, which must encode or hash to the wallet
+                // address, signed it under the binding context. A signing key is used only if it encodes
+                // or hashes to the wallet address itself (review finding B). The Register applies both
+                // rules too; re-checking here means a resolver that returns another wallet's key cannot
+                // get a disclosure wrapped to it. It does NOT protect against a resolver that withholds
+                // keys or returns a different wallet's bound key for a different address — the address
+                // the wrap is recorded under is the one checked.
+                if (!IsKeyOfThisWallet(wallet, resolution, algorithm))
                 {
                     _logger.LogWarning(
                         "Encryption key for wallet {Wallet} from register is not bound to the wallet — treating as unresolved",
@@ -3230,14 +3232,30 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
     /// <c>ML_KEM_768</c>, <c>NISTP256</c>, <c>P-256</c>, …) and accepts it only if it can wrap a key.
     /// Unknown names and signing-only algorithms (ML-DSA, SLH-DSA) are refused, never defaulted.
     /// </summary>
-    private static readonly Sorcha.Cryptography.Core.CryptoModule BindingVerifier = new();
+    /// <summary>
+    /// True when a resolved key belongs to <paramref name="wallet"/>: a KEM key whose binding verifies,
+    /// or a signing key that encodes or hashes to the wallet address.
+    /// </summary>
+    public static bool IsKeyOfThisWallet(string wallet, PublicKeyResolution resolution, WalletNetworks algorithm)
+    {
+        if (!string.Equals(resolution.WalletAddress, wallet, StringComparison.Ordinal))
+            return false;
+
+        var descriptor = Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(algorithm);
+        if (Sorcha.Cryptography.Utilities.EncryptionKeyBinding.IsKemOnly(descriptor))
+            return IsBoundEncryptionKey(wallet, resolution);
+
+        byte[] key;
+        try { key = Convert.FromBase64String(resolution.PublicKey); }
+        catch (FormatException) { return false; }
+        return Sorcha.Cryptography.Utilities.EncryptionKeyBinding.SigningKeyMatchesAddress(wallet, descriptor.CanonicalName, key);
+    }
 
     /// <summary>
     /// True when a resolved encryption key carries a key-binding statement that verifies for
     /// <paramref name="wallet"/> (SEC-016 design §3.2). Missing or malformed fields are "not bound".
     /// </summary>
-    internal static async Task<bool> IsBoundEncryptionKeyAsync(
-        string wallet, PublicKeyResolution resolution, CancellationToken cancellationToken)
+    public static bool IsBoundEncryptionKey(string wallet, PublicKeyResolution resolution)
     {
         if (resolution.KeyVersion is not { } keyVersion
             || string.IsNullOrEmpty(resolution.Binding)
@@ -3250,16 +3268,14 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
 
         try
         {
-            var result = await Sorcha.Cryptography.Utilities.EncryptionKeyBinding.VerifyAsync(
-                BindingVerifier,
+            var result = Sorcha.Cryptography.Utilities.EncryptionKeyBinding.Verify(
                 wallet,
                 resolution.SigningAlgorithm,
                 Convert.FromBase64String(resolution.SigningPublicKey),
                 resolution.Algorithm,
                 keyVersion,
                 Convert.FromBase64String(resolution.PublicKey),
-                Convert.FromBase64String(resolution.Binding),
-                cancellationToken);
+                Convert.FromBase64String(resolution.Binding));
             return result == Sorcha.Cryptography.Utilities.EncryptionKeyBindingResult.Valid;
         }
         catch (FormatException)

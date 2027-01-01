@@ -523,10 +523,10 @@ public class WalletServiceApiTests
         dto.KeyVersion.Should().Be(1);
         Convert.FromBase64String(dto.PublicKey).Should().Equal(kem);
 
-        (await Sorcha.Cryptography.Utilities.EncryptionKeyBinding.VerifyAsync(
-                new Sorcha.Cryptography.Core.CryptoModule(), dto.WalletAddress, dto.SigningAlgorithm,
+        Sorcha.Cryptography.Utilities.EncryptionKeyBinding.Verify(
+                dto.WalletAddress, dto.SigningAlgorithm,
                 Convert.FromBase64String(dto.SigningPublicKey), dto.Algorithm, dto.KeyVersion,
-                Convert.FromBase64String(dto.PublicKey), Convert.FromBase64String(dto.Binding)))
+                Convert.FromBase64String(dto.PublicKey), Convert.FromBase64String(dto.Binding))
             .Should().Be(Sorcha.Cryptography.Utilities.EncryptionKeyBindingResult.Valid);
     }
 

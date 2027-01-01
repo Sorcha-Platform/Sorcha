@@ -71,7 +71,7 @@ public class EncryptionKeyBindingChainContractTests
             new LocalEncryptionProvider(NullLogger<LocalEncryptionProvider>.Instance),
             crypto, new WalletUtilities(), NullLogger<KeyManagementService>.Instance);
         var transactions = new TransactionService(crypto, new HashProvider(), NullLogger<TransactionService>.Instance);
-        _envelopeKeys = new EnvelopeKeyCustodian(kms, _walletRepository, transactions);
+        _envelopeKeys = new EnvelopeKeyCustodian(kms, _walletRepository);
         _wallets = new WalletManager(
             kms, transactions,
             new DelegationService(_walletRepository, NullLogger<DelegationService>.Instance),
@@ -177,8 +177,8 @@ public class EncryptionKeyBindingChainContractTests
 
     [Theory]
     [InlineData("ED25519")]
-    [InlineData("NISTP256")]
     [InlineData("ML-DSA-65")]
+    [InlineData("SLH-DSA-128s")]
     public async Task APublishedV2Record_IsAdmitted_Resolved_AndItsKeyOpensWhatWasWrappedToIt(string algorithm)
     {
         var wallet = await NewWalletAsync(algorithm);
@@ -192,7 +192,7 @@ public class EncryptionKeyBindingChainContractTests
         var admitted = await ValidateAsync(payload);
         admitted.IsValid.Should().BeTrue(string.Join("; ", admitted.Errors.Select(e => $"{e.Code}: {e.Message}")));
 
-        var resolution = await ParticipantKeyResolver.ResolveAsync(new CryptoModule(), Index(payload, wallet.Address)!, wallet.Address, null);
+        var resolution = ParticipantKeyResolver.Resolve(Index(payload, wallet.Address)!, wallet.Address, null);
         resolution.Should().NotBeNull();
         resolution!.Algorithm.Should().Be("ML-KEM-768", "a v2 record answers with the ENCRYPTION key, never the signing key");
         resolution.PublicKey.Should().NotBe(wallet.PublicKey);
@@ -222,8 +222,8 @@ public class EncryptionKeyBindingChainContractTests
 
     [Theory]
     [InlineData("ML-DSA-65", true)]
-    [InlineData("NISTP256", true)]
-    [InlineData("NISTP256", false)] // a wallet with no envelope key on this node: v2 with no encryption block
+    [InlineData("ED25519", true)]
+    [InlineData("NISTP256", false)] // P-256 cannot bind (review finding A): v2 with no encryption block
     public async Task UpdateAndRevoke_OfAPublishedV2Record_AreAdmitted_AndKeepTheirKeys(string algorithm, bool hasKey)
     {
         var wallet = await NewWalletAsync(algorithm);
@@ -282,7 +282,7 @@ public class EncryptionKeyBindingChainContractTests
         // recipient would be unresolved and every encrypted submission refused.
         var wallet = await NewWalletAsync("ED25519");
         var payload = await PublishAsync(wallet);
-        var resolution = await ParticipantKeyResolver.ResolveAsync(new CryptoModule(), Index(payload, wallet.Address)!, wallet.Address, null);
+        var resolution = ParticipantKeyResolver.Resolve(Index(payload, wallet.Address)!, wallet.Address, null);
 
         var serverOptions = new JsonSerializerOptions();
         Sorcha.Serialization.SorchaJson.Configure(serverOptions);
@@ -297,9 +297,9 @@ public class EncryptionKeyBindingChainContractTests
         read.Binding.Should().Be(resolution!.Binding).And.NotBeNullOrEmpty();
         read.SigningPublicKey.Should().Be(wallet.PublicKey);
         read.SigningAlgorithm.Should().Be(wallet.Algorithm);
-        (await EncryptionKeyBinding.VerifyAsync(new CryptoModule(), wallet.Address, read.SigningAlgorithm,
+        EncryptionKeyBinding.Verify(wallet.Address, read.SigningAlgorithm,
                 Convert.FromBase64String(read.SigningPublicKey!), read.Algorithm, read.KeyVersion!.Value,
-                Convert.FromBase64String(read.PublicKey), Convert.FromBase64String(read.Binding!)))
+                Convert.FromBase64String(read.PublicKey), Convert.FromBase64String(read.Binding!))
             .Should().Be(EncryptionKeyBindingResult.Valid);
     }
 
@@ -315,7 +315,7 @@ public class EncryptionKeyBindingChainContractTests
         });
 
         (await ValidateAsync(v1)).IsValid.Should().BeTrue();
-        var resolution = await ParticipantKeyResolver.ResolveAsync(new CryptoModule(), Index(v1, wallet.Address)!, wallet.Address, null);
+        var resolution = ParticipantKeyResolver.Resolve(Index(v1, wallet.Address)!, wallet.Address, null);
         resolution!.Algorithm.Should().Be("ED25519");
         resolution.PublicKey.Should().Be(wallet.PublicKey);
         resolution.KeyVersion.Should().BeNull();
@@ -338,7 +338,7 @@ public class EncryptionKeyBindingChainContractTests
         verdict.Errors.Should().Contain(e => e.Code == "VAL_PARTICIPANT_004");
 
         // Even if such a record reached an index some other way, the resolver never hands it out.
-        (await ParticipantKeyResolver.ResolveAsync(new CryptoModule(), Index(forged, victim.Address)!, victim.Address, null))
+        (ParticipantKeyResolver.Resolve(Index(forged, victim.Address)!, victim.Address, null))
             .Should().BeNull();
     }
 
@@ -349,27 +349,106 @@ public class EncryptionKeyBindingChainContractTests
         // binding their key really signed over the victim's address. Every signature verifies; only
         // the publicKey-to-address check refuses it.
         var victim = await NewWalletAsync("ML-DSA-65");
-        var attacker = await NewWalletAsync("ML-DSA-65");
-        var attackerKem = (await _envelopeKeys.GetActiveAsync(attacker.Address))!.PublicKey;
-        var attackerPrivate = await _walletRepository.GetByAddressAsync(attacker.Address, false, false, false);
-        var forgedBinding = await _wallets.SignTransactionWithAlgorithmAsync(
-            attacker.Address,
-            EncryptionKeyBinding.ComputeDigest(victim.Address, "ML-KEM-768", 1, attackerKem),
-            derivationPath: null, isPreHashed: true);
+        var crypto = new CryptoModule();
+        var attackerSigning = (await crypto.GenerateKeySetAsync(WalletNetworks.ML_DSA_65)).Value;
+        var attackerKem = (await crypto.GenerateKeySetAsync(WalletNetworks.ML_KEM_768)).Value.PublicKey.Key!;
+        // A genuine context signature by the attacker's own key, over the VICTIM's address.
+        var forgedBinding = EncryptionKeyBinding.Sign(
+            victim.Address, "ML-DSA-65", attackerSigning.PrivateKey.Key!, "ML-KEM-768", 1, attackerKem);
 
         var forged = Mutate(await PublishAsync(victim), r =>
         {
             var address = FirstAddress(r);
-            address["publicKey"] = attackerPrivate!.PublicKey;
+            address["publicKey"] = Convert.ToBase64String(attackerSigning.PublicKey.Key!);
             address["encryption"]!["publicKey"] = Convert.ToBase64String(attackerKem);
-            address["encryption"]!["binding"] = Convert.ToBase64String(forgedBinding.Signature);
+            address["encryption"]!["binding"] = Convert.ToBase64String(forgedBinding);
         });
 
         var verdict = await ValidateAsync(forged);
         verdict.IsValid.Should().BeFalse();
         verdict.Errors.Should().Contain(e => e.Code == "VAL_PARTICIPANT_003");
-        (await ParticipantKeyResolver.ResolveAsync(new CryptoModule(), Index(forged, victim.Address)!, victim.Address, null))
+        (ParticipantKeyResolver.Resolve(Index(forged, victim.Address)!, victim.Address, null))
             .Should().BeNull();
+    }
+
+    // ── Review finding B: the v1 downgrade route ───────────────────────────────────────────────────
+
+    [Fact]
+    public async Task AV1RecordNamingTheVictimsAddressWithTheAttackersKey_IsRefused_AndNeverResolved_AndNeverWrappedTo()
+    {
+        // A NEW v1 record: the victim's walletAddress, the attacker's own Ed25519 publicKey, no
+        // schemaVersion. Before the fix the validator admitted it (only v2 was key-checked), the index
+        // kept it (last writer wins) and the resolver handed the attacker's key to every sender.
+        var victim = await NewWalletAsync("ED25519");
+        var attacker = await NewWalletAsync("ED25519");
+        var v1 = Mutate(await PublishAsync(victim), r =>
+        {
+            r.Remove("schemaVersion");
+            FirstAddress(r).Remove("encryption");
+            FirstAddress(r)["publicKey"] = attacker.PublicKey;
+        });
+
+        // Consensus: refused, but v1 as such is not (see AV1Record_IsStillAdmitted...).
+        (await ValidateAsync(v1)).Errors.Should().Contain(e => e.Code == "VAL_PARTICIPANT_003");
+
+        // Non-consensus: even if such a record reached an index, the resolver refuses it...
+        var indexed = Index(v1, victim.Address)!;
+        ParticipantKeyResolver.Resolve(indexed, victim.Address, null).Should().BeNull();
+        ParticipantKeyResolver.Resolve(indexed, victim.Address, "ED25519").Should().BeNull();
+
+        // ...and a sender given it anyway refuses to wrap to it.
+        Sorcha.Blueprint.Service.Services.Implementation.ActionExecutionService.IsKeyOfThisWallet(
+                victim.Address,
+                new Sorcha.ServiceClients.Register.Models.PublicKeyResolution
+                {
+                    ParticipantId = "p", ParticipantName = "p", Status = "Active",
+                    WalletAddress = victim.Address, PublicKey = attacker.PublicKey!, Algorithm = "ED25519"
+                },
+                WalletNetworks.ED25519)
+            .Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task TheAlgorithmFilter_MatchesTheEncryptionKeyOrTheSigningKey_Deliberately()
+    {
+        var wallet = await NewWalletAsync("ED25519");
+        var record = Index(await PublishAsync(wallet), wallet.Address)!;
+
+        ParticipantKeyResolver.Resolve(record, wallet.Address, null)!.Algorithm.Should().Be("ML-KEM-768", "no filter: the encryption key");
+        ParticipantKeyResolver.Resolve(record, wallet.Address, "ML_KEM_768")!.Algorithm.Should().Be("ML-KEM-768");
+        var signing = ParticipantKeyResolver.Resolve(record, wallet.Address, "ED25519")!;
+        signing.Algorithm.Should().Be("ED25519", "naming the signing algorithm asks for the signing key");
+        signing.PublicKey.Should().Be(wallet.PublicKey);
+        signing.KeyVersion.Should().BeNull();
+        ParticipantKeyResolver.Resolve(record, wallet.Address, "ML-DSA-65").Should().BeNull("matches neither key");
+    }
+
+    [Fact]
+    public async Task AnUpdateThatWouldDropAPublishedEncryptionKey_IsRefused()
+    {
+        // Review finding E: the wallet's key cannot be read now (another node, or gone). Publishing the
+        // update without it would silently withdraw the wallet's PQC key from every sender.
+        var wallet = await NewWalletAsync("ED25519");
+        var current = OverTheWire(Index(await PublishAsync(wallet), wallet.Address)!);
+        current.Addresses[0].Encryption.Should().NotBeNull("the precondition");
+        _tenantRegisterClient.Setup(r => r.GetPublishedParticipantByIdAsync(RegisterId, current.ParticipantId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(current);
+        _walletClient.Setup(w => w.GetEncryptionKeyAsync(wallet.Address, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((WalletEncryptionKeyDto?)null);
+        _submitted = null;
+
+        var tenant = new ParticipantPublishingService(
+            _tenantRegisterClient.Object, _validatorClient.Object, _walletClient.Object,
+            NullLogger<ParticipantPublishingService>.Instance);
+        var act = () => tenant.UpdateParticipantAsync(new UpdatePublishedParticipantRequest
+        {
+            RegisterId = RegisterId, ParticipantId = current.ParticipantId, ParticipantName = "Applicant",
+            OrganizationName = "Acme", SignerWalletAddress = wallet.Address,
+            Addresses = [new ParticipantAddressRequest { WalletAddress = wallet.Address, PublicKey = wallet.PublicKey!, Algorithm = wallet.Algorithm, Primary = true }]
+        });
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*withdraw*");
+        _submitted.Should().BeNull("nothing is submitted");
     }
 
     [Fact]
