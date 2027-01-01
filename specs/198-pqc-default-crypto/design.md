@@ -294,11 +294,33 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
      verification (PR 11).
 4. **Roster.** `ValidatorRosterEntry.Algorithm` is required on read. The validator rejects a signature
    whose claimed algorithm disagrees with the roster entry's (research K-5).
+   - **As built (PR 11a).** `[JsonRequired]` on the property (the converter already refused numeric, null
+     and unknown values; absence read as Ed25519, the enum's zero). Serialisation is unchanged, so no
+     canonical bytes move. A control record whose roster omits an algorithm reads as *no* control record
+     through the two-shape `RegisterControlPayloadReader`, so consumers see "no roster" and refuse. The
+     agreement check lives in `ConsensusSignatureVerifier`.
+   - **"Research K-5" does not exist**: `research.md` has no K-series entry. Implemented from this
+     paragraph alone; the reference is dangling.
 5. **Receipts and votes.** Votes sign with slot 102 (docket-signing), not the primary key, so they are
    roster-verifiable (D4).
 6. **Consensus verification.** It moves off wallet `/verify` to local `ICryptoModule.VerifyAsync` via the
    registry (F8), with the pre-hash fixed. This is a separate prerequisite PR with its own multi-validator
    test.
+   - **As built (PR 11a).** F8 confirmed by reading and by test: `/verify` hashed `UTF8(hex)`, decoded
+     base64 where consensus sent base64url, and mapped classical algorithms only, so no consensus
+     signature could verify. `ConsensusSignatureVerifier` (`Sorcha.Validator.Core`) verifies the raw 32
+     bytes of the docket hash, resolves the algorithm fail-closed, and requires the key to be an Active
+     `sorcha:docket-signing` roster entry (matched by key) under the recorded algorithm. Every signing
+     algorithm in the registry verifies (tested). `DocketSigningRoster` picks the roster: the sealed one
+     for docket ≥ 1, the docket's own control roster for docket 0 (trust on first use).
+   - **Code differed:** (a) the vote key was compared to the validator **registry's** `PublicKey`, which
+     auto-registration fills with the system wallet *address* — never a key; replaced by the roster check,
+     one vote per roster key. (b) `ValidateAndVoteAsync` never recomputed the docket hash or Merkle root,
+     and on an engine exception approved on a structural check alone (fail open, node-dependent); both
+     fixed. (c) `DocketConfirmer` passed `UTF8(hex)` (64 bytes) to verify and sign methods that require 32
+     and throw — it could not confirm anything (it is reached only by `ReceiveConfirmedDocket`, which no
+     client calls). (d) `WalletIntegrationService` cast its enum to a `WalletNetworks` byte; now resolved
+     by name.
 7. **Sizes.**
    - Set gRPC `MaxReceiveMessageSize` and `MaxSendMessageSize` explicitly (16 MB) on validator and
      register servers and on every validator↔validator client channel.

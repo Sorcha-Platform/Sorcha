@@ -374,6 +374,43 @@ Validator-internal (CLAUDE.md §16). Deploy every validator together before mixe
 
 **Deploy order (SEC-016 PR 10):** Peers, then Register, then validators — and all validators together.
 
+## Consensus signatures are verified locally, against the roster (SEC-016 PR 11a)
+
+**Consensus-affecting.** A docket's proposer signature and every vote are checked by
+`ConsensusSignatureVerifier` (`Sorcha.Validator.Core`), the same function on every validator:
+
+- **Local, not Wallet `/verify`.** `/verify` SHA-256'd the UTF-8 bytes of the *hex* docket hash while
+  every signer signs the raw 32 bytes (`Convert.FromHexString`, pre-hashed), decoded base64 where the
+  caller sent base64url, and mapped only classical algorithms — so no proposer or vote signature could
+  ever verify (research F8). The digest is now the raw 32 bytes of the docket hash, and the algorithm
+  resolves through `AlgorithmRegistry.TryResolveForSignature` (fail closed; every signing algorithm in
+  the registry verifies, tested).
+- **Authority, not just validity.** The key must be an `Active` roster entry under
+  `sorcha:docket-signing` — matched by **key**, never by validator id (a docket names its proposer by
+  configured id, the roster by wallet address). A node's `sorcha:blueprint-publish` key does not pass.
+- **Algorithm agreement (design §4.4).** The claimed algorithm must be the one the roster entry records.
+  `ValidatorRosterEntry.Algorithm` is now **required on read** (`[JsonRequired]`): Ed25519 is the enum's
+  zero, so an entry that omitted it used to read as Ed25519.
+- **Which roster** (`DocketSigningRoster`): docket 1 onwards, the register's current *sealed* roster from
+  this node's own ledger copy; the genesis docket, the roster in its own control transaction (trust on
+  first use — no roster is sealed yet). None ⇒ refused.
+- **Votes** are counted once per roster key (a key voting under two validator ids counts once), must name
+  this docket's hash, and replace a comparison against the validator *registry's* `PublicKey` — which
+  auto-registration fills with the system wallet **address**, so it could never match a key.
+- **The docket's own integrity is checked.** `ValidateAndVoteAsync` recomputes the Merkle root from the
+  transactions and the docket hash from the header before approving; a valid proposer signature over a
+  hash says nothing about transactions the hash does not bind.
+- **No structural fallback.** When the full validation engine threw, the confirmer used to approve on a
+  structural check alone — fail open, and node-dependent. It now rejects.
+- `DocketConfirmer` uses the same verifier and signs the raw digest (it passed the 64 UTF-8 bytes of the
+  hex hash to methods requiring 32, so it could neither verify nor sign). `WalletIntegrationService`
+  resolves its algorithm enum through the registry instead of casting it to a `WalletNetworks` byte
+  (`ED25519 = 1` there is `NISTP256` in `WalletNetworks`).
+
+Votes themselves are still signed with the system wallet's **primary** key until SEC-016 PR 11b moves
+them to `sorcha:docket-signing`, so on this PR alone a multi-validator vote does not count — as before,
+when none could verify at all.
+
 ## Transaction-type carve-outs must come from SIGNED data
 
 `TransactionTypeClassifier` decides which transactions are exempt from certain rules. Three
@@ -693,8 +730,14 @@ message HealthStatusResponse {
 2. Query active validators for the register
 3. Collect votes in parallel using gRPC `RequestVote` RPCs
 4. Apply timeout for non-responsive validators
-5. Calculate approval percentage (votes_approve / total_votes)
-6. Achieve consensus if percentage >= threshold (default: >50%)
+5. Verify each vote locally against the register's roster (see "Consensus signatures are verified
+   locally" above); count one vote per roster key
+6. Calculate approval percentage (votes_approve / total_votes)
+7. Achieve consensus if percentage >= threshold (default: >50%)
+
+A validator asked to vote (`ValidateAndVoteAsync`) checks structure, recomputes the Merkle root and
+docket hash, verifies the proposer signature against the roster, checks the previous docket, then runs
+the full validation engine on every transaction — and rejects if any step fails or throws.
 
 **Configuration:**
 - `ConsensusThreshold` (default: 0.51 = >50%)

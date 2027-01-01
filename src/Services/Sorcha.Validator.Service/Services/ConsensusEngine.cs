@@ -15,6 +15,10 @@ using Sorcha.Validator.Service.Models;
 using Sorcha.Validator.Service.Services.Interfaces;
 using System.Diagnostics;
 using Sorcha.Register.Models;
+using Sorcha.Register.Core.Services;
+using Sorcha.Cryptography.Interfaces;
+using Sorcha.Cryptography.Utilities;
+using Sorcha.Validator.Core.Validators;
 // The gRPC contract also declares a ConsensusVote (Sorcha.Validator.Grpc.V1). Bare
 // ConsensusVote means the canonical ledger type; the proto one stays Grpc.V1.ConsensusVote.
 using ConsensusVote = Sorcha.Register.Models.ConsensusVote;
@@ -39,6 +43,10 @@ public class ConsensusEngine : IConsensusEngine
     private readonly ValidatorConfiguration _validatorConfig;
     private readonly ILogger<ConsensusEngine> _logger;
     private readonly bool _isDevelopment;
+    private readonly ConsensusSignatureVerifier _signatureVerifier;
+    private readonly DocketSigningRoster _roster;
+    private readonly DocketHasher _docketHasher;
+    private readonly MerkleTree _merkleTree;
 
     public ConsensusEngine(
         IPeerServiceClient peerClient,
@@ -50,7 +58,11 @@ public class ConsensusEngine : IConsensusEngine
         IOptions<ConsensusConfiguration> consensusConfig,
         IOptions<ValidatorConfiguration> validatorConfig,
         IHostEnvironment hostEnvironment,
-        ILogger<ConsensusEngine> logger)
+        ILogger<ConsensusEngine> logger,
+        ICryptoModule cryptoModule,
+        IGovernanceRosterService rosterService,
+        DocketHasher docketHasher,
+        MerkleTree merkleTree)
     {
         _peerClient = peerClient ?? throw new ArgumentNullException(nameof(peerClient));
         _walletClient = walletClient ?? throw new ArgumentNullException(nameof(walletClient));
@@ -62,6 +74,11 @@ public class ConsensusEngine : IConsensusEngine
         _validatorConfig = validatorConfig?.Value ?? throw new ArgumentNullException(nameof(validatorConfig));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _isDevelopment = hostEnvironment?.EnvironmentName == Environments.Development;
+        _signatureVerifier = new ConsensusSignatureVerifier(
+            cryptoModule ?? throw new ArgumentNullException(nameof(cryptoModule)));
+        _roster = new DocketSigningRoster(rosterService ?? throw new ArgumentNullException(nameof(rosterService)));
+        _docketHasher = docketHasher ?? throw new ArgumentNullException(nameof(docketHasher));
+        _merkleTree = merkleTree ?? throw new ArgumentNullException(nameof(merkleTree));
 
         if (_consensusConfig.SingleValidatorAutoApprove && !_isDevelopment)
         {
@@ -253,18 +270,32 @@ public class ConsensusEngine : IConsensusEngine
                     voteId, docket, "Missing previous hash for non-genesis docket", votedAt, cancellationToken);
             }
 
-            // Validate proposer signature
-            var signatureValid = await _walletClient.VerifySignatureAsync(
-                Base64Url.EncodeToString(docket.ProposerSignature.PublicKey),
-                docket.DocketHash,
-                Base64Url.EncodeToString(docket.ProposerSignature.SignatureValue),
-                docket.ProposerSignature.Algorithm,
+            // SEC-016 PR 11a: the docket hash must be the hash of THIS docket, and its Merkle root the
+            // root of THESE transactions. Without both, a valid proposer signature over the hash says
+            // nothing about the transactions the confirmer is asked to approve.
+            var integrityFailure = VerifyDocketIntegrity(docket);
+            if (integrityFailure is not null)
+            {
+                return await CreateRejectionVoteAsync(voteId, docket, integrityFailure, votedAt, cancellationToken);
+            }
+
+            // Validate proposer signature — locally, against the register's roster (SEC-016 PR 11a, F8).
+            var roster = await _roster.ResolveAsync(docket, cancellationToken);
+            var proposerCheck = await _signatureVerifier.VerifyAsync(
+                docket.ProposerSignature?.Algorithm,
+                docket.ProposerSignature?.PublicKey,
+                docket.ProposerSignature?.SignatureValue,
+                ConsensusSignatureVerifier.DocketDigest(docket.DocketHash),
+                roster,
                 cancellationToken);
 
-            if (!signatureValid)
+            if (!proposerCheck.IsValid)
             {
+                _logger.LogWarning(
+                    "SECURITY: proposer signature on docket {DocketNumber} of register {RegisterId} refused: {Verdict} — {Reason}",
+                    docket.DocketNumber, docket.RegisterId, proposerCheck.Verdict, proposerCheck.Reason);
                 return await CreateRejectionVoteAsync(
-                    voteId, docket, "Invalid proposer signature", votedAt, cancellationToken);
+                    voteId, docket, $"Invalid proposer signature: {proposerCheck.Reason}", votedAt, cancellationToken);
             }
 
             // Validate previous hash exists in chain
@@ -289,49 +320,21 @@ public class ConsensusEngine : IConsensusEngine
             }
 
             // Validate all transactions using full validation engine
+            // SEC-016 PR 11a: no structural fallback. When the full engine threw, this used to approve on a
+            // structural check alone — fail open, and non-deterministic, because whether the engine throws
+            // (a Register or blueprint-cache outage) differs from node to node, so two validators could
+            // give opposite verdicts on the same docket. An exception now propagates to the catch below
+            // and the docket is rejected.
             foreach (var transaction in docket.Transactions)
             {
-                try
+                var validationResult = await _validationEngine.ValidateTransactionAsync(transaction, cancellationToken);
+
+                if (!validationResult.IsValid)
                 {
-                    var validationResult = await _validationEngine.ValidateTransactionAsync(transaction, cancellationToken);
-
-                    if (!validationResult.IsValid)
-                    {
-                        var errors = string.Join(", ", validationResult.Errors.Select(e => e.Message));
-                        return await CreateRejectionVoteAsync(
-                            voteId, docket, $"Transaction {transaction.TransactionId} validation failed: {errors}",
-                            votedAt, cancellationToken);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    // Fall back to structural validation if full validation engine is unavailable
-                    _logger.LogWarning(ex,
-                        "Full validation engine failed for transaction {TransactionId}, falling back to structural validation",
-                        transaction.TransactionId);
-
-                    var signatures = transaction.Signatures.Select(s =>
-                        new Sorcha.Validator.Core.Validators.TransactionSignature(
-                            Base64Url.EncodeToString(s.PublicKey),
-                            Base64Url.EncodeToString(s.SignatureValue),
-                            s.Algorithm)).ToList();
-
-                    var structuralResult = _transactionValidator.ValidateTransactionStructure(
-                        transaction.TransactionId,
-                        transaction.RegisterId,
-                        transaction.BlueprintId,
-                        transaction.Payload,
-                        transaction.PayloadHash,
-                        signatures,
-                        transaction.CreatedAt);
-
-                    if (!structuralResult.IsValid)
-                    {
-                        var errors = string.Join(", ", structuralResult.Errors.Select(e => e.Message));
-                        return await CreateRejectionVoteAsync(
-                            voteId, docket, $"Transaction {transaction.TransactionId} validation failed: {errors}",
-                            votedAt, cancellationToken);
-                    }
+                    var errors = string.Join(", ", validationResult.Errors.Select(e => e.Message));
+                    return await CreateRejectionVoteAsync(
+                        voteId, docket, $"Transaction {transaction.TransactionId} validation failed: {errors}",
+                        votedAt, cancellationToken);
                 }
             }
 
@@ -455,13 +458,15 @@ public class ConsensusEngine : IConsensusEngine
     /// <summary>
     /// Validates collected votes (signature verification, double-vote detection)
     /// </summary>
-    private async Task<List<ConsensusVote>> ValidateVotesAsync(
+    internal async Task<List<ConsensusVote>> ValidateVotesAsync(
         List<ConsensusVote> votes,
         Docket docket,
         CancellationToken cancellationToken)
     {
         var validVotes = new List<ConsensusVote>();
         var seenValidators = new HashSet<string>();
+        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+        var roster = await _roster.ResolveAsync(docket, cancellationToken);
 
         foreach (var vote in votes)
         {
@@ -501,37 +506,52 @@ public class ConsensusEngine : IConsensusEngine
                 continue;
             }
 
-            // SEC-AUDIT 4.1: Verify vote's public key matches the registered validator's public key
-            var votePublicKeyHex = Convert.ToHexStringLower(vote.ValidatorSignature.PublicKey);
-            if (!string.Equals(votePublicKeyHex, registeredValidator.PublicKey, StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(Convert.ToBase64String(vote.ValidatorSignature.PublicKey), registeredValidator.PublicKey, StringComparison.OrdinalIgnoreCase))
+            // SEC-016 PR 11a (design §4.4-4.6): the vote key must be an active docket-signing key on the
+            // register's ON-LEDGER roster, under the algorithm the roster records, and the signature must
+            // verify locally. This replaces a comparison against the validator REGISTRY's PublicKey —
+            // which AutoRegisterValidatorAsync fills with the system wallet ADDRESS, so it could never
+            // match a key — and a Wallet /verify call that could never succeed (research F8).
+            if (!string.Equals(vote.DocketHash, docket.DocketHash, StringComparison.OrdinalIgnoreCase))
             {
                 _logger.LogWarning(
-                    "SECURITY: Vote rejected — public key mismatch for validator {ValidatorId} on docket {DocketNumber}. " +
-                    "Vote key does not match registered key. Possible impersonation attempt.",
-                    vote.ValidatorId, docket.DocketNumber);
+                    "SECURITY: Vote from validator {ValidatorId} names docket hash {VoteHash}, not {DocketHash}",
+                    vote.ValidatorId, vote.DocketHash, docket.DocketHash);
+                continue;
+            }
 
-                await _peerClient.ReportValidatorBehaviorAsync(
-                    vote.ValidatorId,
-                    "KeyMismatch",
-                    $"Vote public key does not match registered key on docket {docket.DocketNumber}",
-                    cancellationToken);
+            var voteCheck = await _signatureVerifier.VerifyAsync(
+                vote.ValidatorSignature?.Algorithm,
+                vote.ValidatorSignature?.PublicKey,
+                vote.ValidatorSignature?.SignatureValue,
+                ConsensusSignatureVerifier.DocketDigest(docket.DocketHash),
+                roster,
+                cancellationToken);
+
+            if (!voteCheck.IsValid)
+            {
+                _logger.LogWarning(
+                    "SECURITY: Vote from validator {ValidatorId} on docket {DocketNumber} refused: {Verdict} — {Reason}",
+                    vote.ValidatorId, docket.DocketNumber, voteCheck.Verdict, voteCheck.Reason);
+
+                if (voteCheck.Verdict is ConsensusSignatureVerdict.NotOnRoster
+                    or ConsensusSignatureVerdict.AlgorithmDisagreesWithRoster)
+                {
+                    await _peerClient.ReportValidatorBehaviorAsync(
+                        vote.ValidatorId,
+                        "KeyMismatch",
+                        $"Vote key is not an authorised docket-signing key on docket {docket.DocketNumber}: {voteCheck.Reason}",
+                        cancellationToken);
+                }
 
                 continue;
             }
 
-            // Verify vote cryptographic signature
-            var signatureValid = await _walletClient.VerifySignatureAsync(
-                Base64Url.EncodeToString(vote.ValidatorSignature.PublicKey),
-                vote.DocketHash,
-                Base64Url.EncodeToString(vote.ValidatorSignature.SignatureValue),
-                vote.ValidatorSignature.Algorithm,
-                cancellationToken);
-
-            if (!signatureValid)
+            // One vote per roster KEY, not per claimed validator id: a single key must not be counted
+            // twice by voting under two names.
+            if (!seenKeys.Add(Convert.ToBase64String(vote.ValidatorSignature!.PublicKey)))
             {
                 _logger.LogWarning(
-                    "SECURITY: Invalid cryptographic signature on vote from validator {ValidatorId} on docket {DocketNumber}",
+                    "SECURITY: Second vote from the same docket-signing key (validator {ValidatorId}) on docket {DocketNumber} ignored",
                     vote.ValidatorId, docket.DocketNumber);
                 continue;
             }
@@ -615,6 +635,27 @@ public class ConsensusEngine : IConsensusEngine
             },
             DocketHash = docket.DocketHash
         };
+    }
+
+    /// <summary>
+    /// Recomputes the docket's Merkle root from its transactions and its hash from its header. Null when
+    /// both match; otherwise the rejection reason.
+    /// </summary>
+    internal string? VerifyDocketIntegrity(Docket docket)
+    {
+        var leaves = docket.Transactions
+            .Select(tx => _docketHasher.ComputeTransactionHash(tx.TransactionId, tx.PayloadHash, tx.CreatedAt))
+            .ToList();
+        var merkleRoot = _merkleTree.ComputeMerkleRoot(leaves);
+        if (!string.Equals(merkleRoot, docket.MerkleRoot, StringComparison.OrdinalIgnoreCase))
+            return "Merkle root does not match the docket's transactions";
+
+        var docketHash = _docketHasher.ComputeDocketHash(
+            docket.RegisterId, docket.DocketNumber, docket.PreviousHash, docket.MerkleRoot, docket.CreatedAt);
+        if (!string.Equals(docketHash, docket.DocketHash, StringComparison.OrdinalIgnoreCase))
+            return "Docket hash does not match the docket header";
+
+        return null;
     }
 
     /// <summary>

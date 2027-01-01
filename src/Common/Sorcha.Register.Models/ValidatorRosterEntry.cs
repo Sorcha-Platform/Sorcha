@@ -31,7 +31,15 @@ public class ValidatorRosterEntry
     /// <summary>
     /// Cryptographic algorithm used by this signing key.
     /// </summary>
+    /// <remarks>
+    /// SEC-016 design §4.4: required ON READ (<see cref="JsonRequiredAttribute"/>). <see cref="SignatureAlgorithm.ED25519"/>
+    /// is the enum's zero, so an entry that omits the field used to deserialise as Ed25519 whatever key it
+    /// declared (research F6). The converter already refuses a numeric, null or unknown value; absence is now
+    /// refused too. Consensus refuses a signature whose claimed algorithm disagrees with this value
+    /// (<c>ConsensusSignatureVerifier</c>). Serialisation is unchanged, so no canonical bytes move.
+    /// </remarks>
     [Required]
+    [JsonRequired]
     [JsonPropertyName("algorithm")]
     public SignatureAlgorithm Algorithm { get; set; }
 
