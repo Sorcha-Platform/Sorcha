@@ -1602,15 +1602,19 @@ POST /api/v1/wallets/{address}/sign
 }
 ```
 
-**`algorithm` (SEC-016, additive).** The canonical registry name of the algorithm that produced
+**`algorithm` (SEC-016; additive in PR 2, required since PR 10).** The canonical registry name of the algorithm that produced
 `signature` and that `publicKey` belongs to: `ED25519`, `NISTP256`, `RSA4096`, `ML-DSA-65`,
 `SLH-DSA-128s` or `SLH-DSA-192s`. It is reported on every path: the primary key, a derivation-path
 (purpose) key, a KMS-resident key and delegated organisation signing. A purpose key reports its own
 algorithm: the wallet's for slots 100-103, ES256 (`NISTP256`) for a PQC wallet's boundary co-keys. For `hybridMode` it is the **classical** half's algorithm,
 matching `publicKey`; the PQC algorithm is inside the hybrid signature JSON. Clients must treat an
 absent value as an error: `WalletServiceClient` now throws `InvalidOperationException` rather than
-assuming `ED25519` (which mislabelled every other key). Deploy the Wallet Service before services that
-use the new client.
+assuming `ED25519` (which mislabelled every other key), and since PR 10 the contract type marks it
+`required` and refuses `null`/empty, so any client that deserialises `SignTransactionResponse` fails on a
+response without a usable algorithm.
+Deploy the Wallet Service before services that use the new client. The gRPC `WalletAlgorithm` enum
+gains `ML_DSA_65 = 4`, `SLH_DSA_128S = 5` and `SLH_DSA_192S = 6`; an algorithm it cannot carry is an
+error, never `UNSPECIFIED`.
 
 **Purpose keys are stored, never derived on demand (SEC-016 D5 = A).** `derivationPath` (a `sorcha:*`
 context or its BIP44 path) selects the key the wallet stored for that context when it was created or

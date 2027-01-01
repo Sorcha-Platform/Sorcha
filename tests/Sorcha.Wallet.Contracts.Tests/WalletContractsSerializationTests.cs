@@ -238,11 +238,49 @@ public class WalletContractsSerializationTests
             SignedBy = "ws1qexample",
             SignedAt = new DateTime(2026, 7, 12, 12, 0, 0, DateTimeKind.Utc),
             PublicKey = "cHVi",
+            Algorithm = "ML-DSA-65",
         };
 
         var json = JsonSerializer.Serialize(original, Options);
         var back = JsonSerializer.Deserialize<SignTransactionResponse>(json, Options);
 
         back.Should().BeEquivalentTo(original);
+        json.Should().Contain("\"algorithm\":\"ML-DSA-65\"");
+    }
+
+    [Fact]
+    public void SignTransactionResponse_WithoutAlgorithm_DoesNotDeserialize()
+    {
+        // SEC-016 PR 10: Algorithm is REQUIRED. A response that omits it (an old Wallet Service, or a
+        // proxy that dropped it) must fail to read rather than leave a caller to guess Ed25519.
+        const string json = """{"signature":"c2ln","signedBy":"ws1qexample","signedAt":"2026-07-12T12:00:00Z","publicKey":"cHVi"}""";
+
+        var read = () => JsonSerializer.Deserialize<SignTransactionResponse>(json, Options);
+
+        read.Should().Throw<JsonException>().WithMessage("*algorithm*");
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("\"\"")]
+    [InlineData("\"  \"")]
+    public void SignTransactionResponse_WithNullOrEmptyAlgorithm_DoesNotDeserialize(string algorithmJson)
+    {
+        // `required` only enforces PRESENCE: "algorithm": null used to read back as null, and the
+        // register-creation wizard forwarded it.
+        var json = "{\"signature\":\"c2ln\",\"signedBy\":\"ws1qexample\",\"signedAt\":\"2026-07-12T12:00:00Z\","
+            + "\"publicKey\":\"cHVi\",\"algorithm\":" + algorithmJson + "}";
+
+        var read = () => JsonSerializer.Deserialize<SignTransactionResponse>(json, Options);
+
+        read.Should().Throw<Exception>();
+    }
+
+    [Fact]
+    public void SignTransactionResponse_WithNullOrEmptyAlgorithm_CannotBeConstructed()
+    {
+        var build = () => new SignTransactionResponse { Signature = "s", SignedBy = "w", Algorithm = "" };
+
+        build.Should().Throw<ArgumentException>();
     }
 }

@@ -106,14 +106,16 @@ public class WalletServiceClientSignAlgorithmTests
         doc.RootElement.GetProperty("algorithm").GetString().Should().Be("ML-DSA-65");
     }
 
+    // Raw wire body, not the contract type: SignTransactionResponse's initialiser refuses a null or
+    // blank Algorithm, so it cannot produce the malformed bodies these tests feed the client.
     private static string SignResponseJson(string? algorithm) =>
-        JsonSerializer.Serialize(new SignTransactionResponse
+        JsonSerializer.Serialize(new Dictionary<string, object?>
         {
-            Signature = Convert.ToBase64String([1, 2, 3]),
-            SignedBy = Address,
-            SignedAt = DateTime.UtcNow,
-            PublicKey = Convert.ToBase64String([4, 5, 6]),
-            Algorithm = algorithm,
+            ["signature"] = Convert.ToBase64String([1, 2, 3]),
+            ["signedBy"] = Address,
+            ["signedAt"] = DateTime.UtcNow,
+            ["publicKey"] = Convert.ToBase64String([4, 5, 6]),
+            ["algorithm"] = algorithm,
         }, SorchaJson.Options);
 
     private static HttpResponseMessage Respond(HttpStatusCode status, string body) =>

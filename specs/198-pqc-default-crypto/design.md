@@ -266,6 +266,18 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
    name and is required. The client throws if it is absent. There is no `?? "ED25519"`.
 3. **gRPC.** `WalletAlgorithm` in both protos gains PQC values, **appended** with new tag numbers.
    `Unspecified` → error.
+   - **As built (PR 10c).** Items 2 and 3: `SignTransactionResponse.Algorithm` is a `required` member
+     whose initialiser refuses null/empty (`required` alone lets `"algorithm": null` through), so every
+     client that reads the contract type fails on a response without a usable algorithm; the last sign-path
+     guess (`CreateRegisterWizard` labelled attestations with the wallet's algorithm `?? "ED25519"`)
+     now uses the response. The proto gains `ML_DSA_65 = 4`, `SLH_DSA_128S = 5`, `SLH_DSA_192S = 6`
+     (signing algorithms only; ML-KEM-768 is never a wallet's signing algorithm). The Wallet maps
+     through the registry and refuses an algorithm it cannot carry (it used to send `Unspecified`).
+     **Code differed:** the Validator's local-signing client (`WalletIntegrationService`) casts its
+     own `WalletAlgorithm` enum straight to a `WalletNetworks` byte, and the values do not line up
+     (`ED25519 = 1` there; in `WalletNetworks`, `1` is `NISTP256` and Ed25519 is `0x00`) [read]. Its PQC values are
+     refused explicitly rather than extending that cast; fixing the cast belongs with local consensus
+     verification (PR 11).
 4. **Roster.** `ValidatorRosterEntry.Algorithm` is required on read. The validator rejects a signature
    whose claimed algorithm disagrees with the roster entry's (research K-5).
 5. **Receipts and votes.** Votes sign with slot 102 (docket-signing), not the primary key, so they are

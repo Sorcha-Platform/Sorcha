@@ -183,6 +183,19 @@ public class AlgorithmListCharacterisationTests
         }
     }
 
+    [Fact]
+    public void SignatureAlgorithmConverter_ReadsEveryCanonicalSigningName()
+    {
+        // SEC-016 PR 10c: the wallet's sign response reports the CANONICAL name ("ML-DSA-65"), and the
+        // register-creation wizard now forwards exactly that as SignedAttestation.Algorithm (it used to
+        // send the wallet model's spelling). Every canonical signing name must bind on the server.
+        foreach (var name in AlgorithmRegistry.SignatureAlgorithmNames)
+        {
+            var member = JsonSerializer.Deserialize<SignatureAlgorithm>(JsonSerializer.Serialize(name));
+            member.ToString().Should().Be(AlgorithmRegistry.Resolve(name).Network.ToString(), name);
+        }
+    }
+
     [Theory]
     [MemberData(nameof(RegistryRows))]
     public void Registry_AcceptsEveryLegacySpelling_AndRejectsHazards(string probe, bool accepted)

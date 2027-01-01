@@ -99,7 +99,8 @@ public class FormSigningServiceTests
             {
                 Signature = "base64signature==",
                 SignedBy = "ws1abc",
-                SignedAt = DateTime.UtcNow
+                SignedAt = DateTime.UtcNow,
+                Algorithm = "ED25519"
             });
 
         var data = new Dictionary<string, object?> { ["/name"] = "John" };
@@ -134,7 +135,8 @@ public class FormSigningServiceTests
             {
                 Signature = "sig",
                 SignedBy = "ws1abc",
-                SignedAt = DateTime.UtcNow
+                SignedAt = DateTime.UtcNow,
+                Algorithm = "ED25519"
             });
 
         var data = new Dictionary<string, object?> { ["/field"] = "value" };

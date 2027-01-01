@@ -407,6 +407,15 @@ public class WalletIntegrationService : IWalletIntegrationService, IDisposable
             Wallet.Service.Protos.WalletAlgorithm.Ed25519 => Models.WalletAlgorithm.ED25519,
             Wallet.Service.Protos.WalletAlgorithm.Nistp256 => Models.WalletAlgorithm.NISTP256,
             Wallet.Service.Protos.WalletAlgorithm.Rsa4096 => Models.WalletAlgorithm.RSA4096,
+            // SEC-016 PR 10: the proto now carries the post-quantum values, but this validator-local
+            // enum is cast straight to a WalletNetworks byte by the local sign/verify paths above, and
+            // its values do not line up with WalletNetworks (ED25519 = 1 here, 0x00 there). Extending
+            // the cast would mis-route PQC keys too, so refuse explicitly; local signing moves to the
+            // registry with consensus verification (SEC-016 PR 11).
+            Wallet.Service.Protos.WalletAlgorithm.MlDsa65
+                or Wallet.Service.Protos.WalletAlgorithm.SlhDsa128S
+                or Wallet.Service.Protos.WalletAlgorithm.SlhDsa192S => throw new NotSupportedException(
+                    $"Wallet algorithm {protoAlgorithm} is not supported for local validator signing yet (SEC-016 PR 11)"),
             _ => throw new ArgumentException($"Unknown wallet algorithm: {protoAlgorithm}")
         };
     }
