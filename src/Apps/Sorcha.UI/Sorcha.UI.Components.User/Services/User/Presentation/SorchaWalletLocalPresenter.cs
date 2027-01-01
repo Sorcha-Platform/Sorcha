@@ -117,7 +117,10 @@ public sealed class SorchaWalletLocalPresenter : ISorchaWalletLocalPresenter
         // 4. The citizen's wallet + algorithm.
         var keys = await _holderKeys.GetHolderKeysAsync(ct);
         if (keys is null) return null;
-        var joseAlg = ToJoseAlgorithm(keys.Algorithm);
+        // SEC-016 PR 9: the KB-JWT is signed by the HOLDER key, so the algorithm comes from the holder
+        // JWK. keys.Algorithm is the DELIVERY key's (ML-KEM-768 for a wallet with an envelope key); it
+        // only happened to coincide with the holder key's for a classical wallet.
+        var joseAlg = ToJoseAlgorithm(keys.HolderJwk);
         if (joseAlg is null) return null;
 
         // 5. Does the wallet hold a match?
@@ -207,13 +210,23 @@ public sealed class SorchaWalletLocalPresenter : ISorchaWalletLocalPresenter
     private static string? ReadString(JsonElement root, string name)
         => root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
-    /// <summary>Wallet algorithm → KB-JWT JOSE alg. Mirrors rehearse.ps1 Get-JoseAlgorithmForWalletAlgorithm.</summary>
-    internal static string? ToJoseAlgorithm(string walletAlgorithm) => walletAlgorithm switch
+    /// <summary>Holder JWK → KB-JWT JOSE alg (OKP Ed25519 → EdDSA, EC P-256 → ES256); null otherwise.</summary>
+    internal static string? ToJoseAlgorithm(JsonElement holderJwk)
     {
-        "ED25519" => "EdDSA",
-        "NISTP256" or "NIST-P256" or "P-256" => "ES256",
-        _ => null,
-    };
+        if (holderJwk.ValueKind != JsonValueKind.Object
+            || !holderJwk.TryGetProperty("kty", out var kty) || kty.ValueKind != JsonValueKind.String
+            || !holderJwk.TryGetProperty("crv", out var crv) || crv.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        // A mapping of the holder key the JWK names (boundary B1), never a default.
+        var keyType = kty.GetString();
+        var curve = crv.GetString();
+        if (keyType == "OKP" && curve == "Ed25519") return "EdDSA";
+        if (keyType == "EC" && curve == "P-256") return "ES256";
+        return null;
+    }
 
     /// <summary>
     /// RFC 7638 JWK thumbprint — EC (crv,kty,x,y) and OKP (crv,kty,x). Mirror of the PWA's

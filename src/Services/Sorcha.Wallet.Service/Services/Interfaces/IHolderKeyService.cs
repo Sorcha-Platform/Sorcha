@@ -58,10 +58,14 @@ public interface IHolderKeyService
     /// <summary>
     /// Feature 137 (cross-node submission, C3) — returns the citizen's public delivery keys so a
     /// blueprint <c>sorcha-holder-key</c> form field can carry them into the submission. Combines
-    /// the slot-108 holder JWK (for the SD-JWT <c>cnf</c> binding) with the wallet's primary public
-    /// key + algorithm (for the on-register AEAD envelope). The encryption key is the wallet's own
-    /// signing public key — the encryption pipeline derives X25519 from it, so it is byte-identical
-    /// to the register-resolved recipient key. Public material only.
+    /// the slot-108 holder JWK (for the SD-JWT <c>cnf</c> binding) with the wallet's delivery key
+    /// (for the on-register AEAD envelope). Public material only.
+    /// <para>SEC-016 PR 9: when the wallet holds an envelope-encryption key, the delivery key is that
+    /// ML-KEM-768 key, carried WITH its key-binding statement (key version, binding signature, and the
+    /// signing key and algorithm that made it), exactly as a v2 participant record publishes it. The
+    /// issuer verifies the binding before wrapping to it. A wallet without one (P-256, KMS-resident)
+    /// carries its own signing key, as before, with no binding; whether that may be wrapped to is the
+    /// issuing register's policy.</para>
     /// </summary>
     /// <param name="walletAddress">Citizen's primary Sorcha wallet address.</param>
     /// <param name="ct">Cancellation token.</param>
@@ -76,10 +80,18 @@ public interface IHolderKeyService
 /// </summary>
 /// <param name="HolderJwk">Slot-108 holder public JWK for the SD-JWT <c>cnf</c> binding.</param>
 /// <param name="EncryptionPublicKey">Base64 wallet public key used to wrap the on-register AEAD envelope.</param>
-/// <param name="Algorithm">Delivery algorithm: <c>ED25519</c> or <c>NISTP256</c>.</param>
+/// <param name="Algorithm">Delivery algorithm: <c>ML-KEM-768</c> (bound envelope key), or <c>ED25519</c> / <c>NISTP256</c> (legacy signing key).</param>
 /// <param name="WalletAddress">The citizen's resolved wallet address.</param>
+/// <param name="KeyVersion">The envelope key's version (ML-KEM only).</param>
+/// <param name="Binding">Base64 key-binding signature (ML-KEM only).</param>
+/// <param name="SigningPublicKey">Base64 signing public key that made the binding (ML-KEM only).</param>
+/// <param name="SigningAlgorithm">Canonical algorithm of that signing key (ML-KEM only).</param>
 public sealed record CitizenHolderDeliveryKeys(
     JsonElement HolderJwk,
     string EncryptionPublicKey,
     string Algorithm,
-    string WalletAddress);
+    string WalletAddress,
+    int? KeyVersion = null,
+    string? Binding = null,
+    string? SigningPublicKey = null,
+    string? SigningAlgorithm = null);

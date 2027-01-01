@@ -1864,6 +1864,26 @@ Resolves the caller's slot-108 holder public JWK (for the SD-JWT `cnf` binding) 
 ```
 `401` — missing/invalid citizen token. `404` — no wallet resolvable for the caller (indistinguishable from non-existence).
 
+**SEC-016 PR 9:** when the wallet holds an envelope-encryption key, the delivery key is that ML-KEM-768
+key, carried with its key-binding statement (the fields a v2 participant record publishes):
+```json
+{
+  "holderJwk": { "kty": "OKP", "crv": "Ed25519", "x": "…" },
+  "encryptionPublicKey": "<base64 ML-KEM-768 public key>",
+  "algorithm": "ML-KEM-768",
+  "walletAddress": "ws1q…",
+  "keyVersion": 1,
+  "binding": "<base64 binding signature>",
+  "signingPublicKey": "<base64 wallet signing key>",
+  "signingAlgorithm": "ED25519"
+}
+```
+The four new fields are omitted for a wallet with no envelope key (P-256, KMS-resident), which still
+answers its own signing key as before. Both form renderers copy every field into the same-named leaf;
+the issuing Blueprint Service verifies the binding (or, for a signing key, that it encodes to the wallet
+address) and refuses otherwise with `VAL_RUNTIME_CRED_006`. `algorithm` is the **delivery** key's; a
+KB-JWT's JOSE `alg` comes from `holderJwk`.
+
 ##### POST /api/v1/wallet/presentations/sign-kb
 
 Signs a KB-JWT signing input with the **authenticated caller's** server-custodied slot-108 holder key (#1195 Phase 2, Task 6a). Lets the wallet PWA present a holder-`cnf` credential (e.g. the `AssuredIdentityCredential` root) without the holder private key ever leaving server custody. Consumer-tier (`RequireConsumerAudience`), rate-limited (`Strict`). The signing wallet is resolved from the JWT only — the body carries no wallet address, so a citizen can only sign under their own holder key.

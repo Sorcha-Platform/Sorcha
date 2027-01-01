@@ -252,6 +252,11 @@ function Submit-RehearsalApplication {
         encryptionPublicKey = $holderKeys.encryptionPublicKey
         algorithm           = $holderKeys.algorithm
     }
+    # SEC-016 PR 9: an ML-KEM-768 delivery key travels with its key-binding statement; the issuer
+    # refuses a KEM key without one (VAL_RUNTIME_CRED_006). Legacy (classical) answers carry none.
+    foreach ($leaf in 'keyVersion', 'binding', 'signingPublicKey', 'signingAlgorithm') {
+        if ($null -ne $holderKeys.$leaf) { $payload.holderKeys[$leaf] = $holderKeys.$leaf }
+    }
 
     $null = Invoke-SorchaAction `
         -BlueprintUrl $api -InstanceId $instanceId -ActionId "1" `
@@ -398,6 +403,11 @@ function Submit-CyberQuestionnaire {
         holderJwk           = $holderKeys.holderJwk
         encryptionPublicKey = $holderKeys.encryptionPublicKey
         algorithm           = $holderKeys.algorithm
+    }
+    # SEC-016 PR 9: an ML-KEM-768 delivery key travels with its key-binding statement; the issuer
+    # refuses a KEM key without one (VAL_RUNTIME_CRED_006). Legacy (classical) answers carry none.
+    foreach ($leaf in 'keyVersion', 'binding', 'signingPublicKey', 'signingAlgorithm') {
+        if ($null -ne $holderKeys.$leaf) { $payload.holderKeys[$leaf] = $holderKeys.$leaf }
     }
 
     $instance = Invoke-SorchaApi -Method POST `

@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
 using Sorcha.Wallet.Core.Repositories.Implementation;
+using Sorcha.Wallet.Core.Services.Interfaces;
 using Sorcha.Wallet.Service.Services.Implementation;
 using Xunit;
 
@@ -61,7 +62,7 @@ public class PurposeKeyConsumerSeamTests
         var (wallet, _) = await manager.CreateWalletAsync("w", algorithm, "o", "t", wordCount: 12);
         IDistributedCache cache = new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
 
-        var service = new HolderKeyService(repo, custodian, cache, Mock.Of<ILogger<HolderKeyService>>());
+        var service = new HolderKeyService(repo, custodian, Mock.Of<IEnvelopeKeyCustodian>(), cache, Mock.Of<ILogger<HolderKeyService>>());
         var jwk = await service.GetHolderPublicJwkAsync(wallet.Address);
         var (signature, _) = await service.SignAsync(wallet.Address, "delegation"u8.ToArray());
 

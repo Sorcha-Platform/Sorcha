@@ -172,7 +172,13 @@ public enum KeySource
     /// <summary>
     /// Provided externally in the action submission request.
     /// </summary>
-    External
+    External,
+
+    /// <summary>
+    /// Carried by the recipient's own earlier submission (Feature 137 holder keys), and verified to be
+    /// the recipient wallet's own key (SEC-016 PR 9) before use.
+    /// </summary>
+    Carried
 }
 
 /// <summary>

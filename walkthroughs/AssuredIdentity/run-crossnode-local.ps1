@@ -81,6 +81,11 @@ $payload = @{
     address = @{ line1 = "12 Castle Street"; town = "Edinburgh"; region = "Lothian"; postcode = "EH1 2DU"; country = "Scotland" }
     holderKeys = @{ holderJwk = $holderKeys.holderJwk; encryptionPublicKey = $holderKeys.encryptionPublicKey; algorithm = $holderKeys.algorithm }
 }
+# SEC-016 PR 9: an ML-KEM-768 delivery key travels with its key-binding statement; the issuer
+# refuses a KEM key without one (VAL_RUNTIME_CRED_006). Legacy (classical) answers carry none.
+foreach ($leaf in 'keyVersion', 'binding', 'signingPublicKey', 'signingAlgorithm') {
+    if ($null -ne $holderKeys.$leaf) { $payload.holderKeys[$leaf] = $holderKeys.$leaf }
+}
 $resp = Invoke-SorchaAction -BlueprintUrl $blueprintUrl -InstanceId $instanceId -ActionId "1" -BlueprintId $blueprintId -SenderWallet $wallet.Address -RegisterId $registerId -Token $cit.Token -PayloadData $payload
 Write-Host "  submit response: $($resp | ConvertTo-Json -Compress -Depth 4)"
 

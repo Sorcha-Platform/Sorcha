@@ -851,7 +851,9 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
         // Feature 137 / C3 — carried encryption key injected into the encryption pipeline at
         // step 9d when the recipient is an open-participant citizen with no published participant
         // record (cross-node late binding). Null on the pre-137 (published/derivation) path.
-        ExternalKeyInfo? crossNodeDeliveryKey = null;
+        // SEC-016 PR 9: held as an already-verified recipient (the carried key is the wallet's own),
+        // kept apart from sender-supplied ExternalRecipientKeys, which are unbound by design.
+        RecipientInfo? crossNodeDeliveryKey = null;
         // Reuse the caller's org context computed earlier (used by both the HAIP path
         // and SorchaLocalWallet path).
         var issuerOrgName = callerIssuerOrgName;
@@ -903,11 +905,15 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
                 else if (!string.IsNullOrEmpty(carried.EncryptionPublicKey)
                          && !string.IsNullOrEmpty(carried.Algorithm))
                 {
-                    crossNodeDeliveryKey = new ExternalKeyInfo
-                    {
-                        PublicKey = carried.EncryptionPublicKey!,
-                        Algorithm = carried.Algorithm!
-                    };
+                    // SEC-016 design §3.2: "F137 carried keys must carry the same statement, or they are
+                    // refused." The carried key came in with a submission, so it is held to the rule a
+                    // register-resolved key is: a KEM key must carry a binding that verifies for THIS
+                    // wallet; a signing key must encode or hash to the wallet address.
+                    crossNodeDeliveryKey = ToCarriedRecipient(localWalletRecipient, carried)
+                        ?? throw new InvalidOperationException(
+                            $"[VAL_RUNTIME_CRED_006] SorchaLocalWallet issuance for action {actionDef.Id}: the carried delivery key for recipient " +
+                            $"'{localWalletRecipient}' is not that wallet's own. An ML-KEM-768 key must carry a key-binding statement that verifies " +
+                            $"for the wallet; a signing key must encode or hash to the wallet address. Failing closed without issuing a credential.");
                     _logger.LogInformation(
                         "[137] Recipient {Recipient} has no published participant record on register {RegisterId} — using the carried delivery key ({Algorithm}).",
                         localWalletRecipient, instance.RegisterId, carried.Algorithm);
@@ -1075,17 +1081,12 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
             // to an open participant who has no published participant record. Honours "published wins"
             // because crossNodeDeliveryKey is only populated (at step 8c) when the register lookup
             // missed, and TryAdd never overrides an explicitly-supplied external key.
-            var effectiveExternalKeys = request.ExternalRecipientKeys;
-            if (crossNodeDeliveryKey is not null && !string.IsNullOrEmpty(localWalletRecipient))
-            {
-                effectiveExternalKeys = effectiveExternalKeys is null
-                    ? new Dictionary<string, ExternalKeyInfo>(StringComparer.OrdinalIgnoreCase)
-                    : new Dictionary<string, ExternalKeyInfo>(effectiveExternalKeys, StringComparer.OrdinalIgnoreCase);
-                effectiveExternalKeys.TryAdd(localWalletRecipient, crossNodeDeliveryKey);
-            }
-
+            // SEC-016 PR 9: the carried key is passed as the verified recipient it is, not folded into
+            // the sender-supplied external keys, so its key version reaches the wrap. An explicitly
+            // supplied external key for the same wallet still wins, as TryAdd did.
             var (recipients, resolveError, unresolvedRecipients) = await ResolveRecipientKeysAsync(
-                disclosedPayloads.Keys, effectiveExternalKeys, instance.RegisterId, cancellationToken);
+                disclosedPayloads.Keys, request.ExternalRecipientKeys, instance.RegisterId, cancellationToken,
+                carriedKey: crossNodeDeliveryKey);
             if (resolveError != null)
             {
                 throw new InvalidOperationException(resolveError);
@@ -2797,7 +2798,7 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
     /// <c>sorcha-holder-key</c> form field on the starting action. Any segment that does not
     /// resolve is returned as null.
     /// </summary>
-    internal static (JsonElement? HolderJwk, string? EncryptionPublicKey, string? Algorithm) ResolveCarriedHolderKeys(
+    internal static CarriedHolderKeys ResolveCarriedHolderKeys(
         Dictionary<string, object> mergedData,
         string holderJwkPointer)
     {
@@ -2819,10 +2820,88 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
             ? CoercePointerValueToString(algValue)
             : null;
 
-        return (
+        // SEC-016 PR 9: the key-binding leaves an ML-KEM carried key travels with.
+        string? Leaf(string name) => TryResolveJsonPointer(mergedData!, $"{parentPointer}/{name}", out var v)
+            ? NullIfBlank(CoercePointerValueToString(v))
+            : null;
+        var names = Sorcha.Blueprint.Models.HolderKeySchemaExtension.CarriedBindingLeafNames;
+        int? keyVersion = int.TryParse(Leaf(names[0]), System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out var kv) ? kv : null;
+
+        return new CarriedHolderKeys(
             holderJwk,
-            string.IsNullOrWhiteSpace(encryptionPublicKey) ? null : encryptionPublicKey,
-            string.IsNullOrWhiteSpace(algorithm) ? null : algorithm);
+            NullIfBlank(encryptionPublicKey),
+            NullIfBlank(algorithm),
+            keyVersion,
+            Leaf(names[1]),
+            Leaf(names[2]),
+            Leaf(names[3]));
+
+        static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
+    /// <summary>
+    /// The carried delivery keys read back from a <c>sorcha-holder-key</c> / <c>sorcha-device-key</c>
+    /// field (Feature 137), with the key-binding statement of an ML-KEM key (SEC-016 PR 9).
+    /// </summary>
+    internal sealed record CarriedHolderKeys(
+        JsonElement? HolderJwk,
+        string? EncryptionPublicKey,
+        string? Algorithm,
+        int? KeyVersion,
+        string? Binding,
+        string? SigningPublicKey,
+        string? SigningAlgorithm)
+    {
+        /// <summary>The pre-SEC-016 three-value shape.</summary>
+        public void Deconstruct(out JsonElement? holderJwk, out string? encryptionPublicKey, out string? algorithm)
+        {
+            holderJwk = HolderJwk;
+            encryptionPublicKey = EncryptionPublicKey;
+            algorithm = Algorithm;
+        }
+    }
+
+    /// <summary>
+    /// Turns a carried delivery key into a recipient, or null when it is not provably the wallet's own:
+    /// the same rule <see cref="IsKeyOfThisWallet"/> applies to a register-resolved key (SEC-016 §3.2).
+    /// </summary>
+    internal static RecipientInfo? ToCarriedRecipient(string wallet, CarriedHolderKeys carried)
+    {
+        if (string.IsNullOrEmpty(carried.EncryptionPublicKey)
+            || !TryResolveWrapAlgorithm(carried.Algorithm, out var algorithm))
+        {
+            return null;
+        }
+
+        var asResolution = new PublicKeyResolution
+        {
+            ParticipantId = string.Empty,
+            ParticipantName = string.Empty,
+            WalletAddress = wallet,
+            PublicKey = carried.EncryptionPublicKey,
+            Algorithm = carried.Algorithm!,
+            Status = "carried",
+            KeyVersion = carried.KeyVersion,
+            Binding = carried.Binding,
+            SigningPublicKey = carried.SigningPublicKey,
+            SigningAlgorithm = carried.SigningAlgorithm
+        };
+        if (!IsKeyOfThisWallet(wallet, asResolution, algorithm))
+            return null;
+
+        byte[] publicKey;
+        try { publicKey = Convert.FromBase64String(carried.EncryptionPublicKey); }
+        catch (FormatException) { return null; }
+
+        return new RecipientInfo
+        {
+            WalletAddress = wallet,
+            PublicKey = publicKey,
+            Algorithm = algorithm,
+            Source = KeySource.Carried,
+            KeyVersion = algorithm == WalletNetworks.ML_KEM_768 ? carried.KeyVersion : null
+        };
     }
 
     /// <summary>
@@ -3097,14 +3176,17 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
         IEnumerable<string> walletAddresses,
         Dictionary<string, ExternalKeyInfo>? externalKeys,
         string registerId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        RecipientInfo? carriedKey = null)
     {
         var allWallets = walletAddresses.ToList();
         var recipients = new List<RecipientInfo>();
         var skippedRecipients = new List<string>();
 
         // Step 1: Resolve external keys first (they take precedence per FR-010)
-        var externallyResolved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Wallet addresses are case-sensitive (a wrap and a binding name an exact string), so recipient
+        // resolution compares them Ordinal throughout (SEC-016 PR 9b review).
+        var externallyResolved = new HashSet<string>(StringComparer.Ordinal);
         if (externalKeys != null && externalKeys.Count > 0)
         {
             foreach (var wallet in allWallets)
@@ -3129,6 +3211,15 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
                     externallyResolved.Add(wallet);
                 }
             }
+        }
+
+        // Step 1b (Feature 137, SEC-016 PR 9): a verified carried delivery key for the credential
+        // recipient, when no external key was supplied for that wallet.
+        if (carriedKey is not null && !externallyResolved.Contains(carriedKey.WalletAddress)
+            && allWallets.Contains(carriedKey.WalletAddress, StringComparer.Ordinal))
+        {
+            recipients.Add(carriedKey);
+            externallyResolved.Add(carriedKey.WalletAddress);
         }
 
         // Step 2: Collect wallets that still need resolution from the register
@@ -3212,7 +3303,7 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
             // and a partial response can omit a wallet. A wallet in none of Resolved / NotFound / Revoked
             // is unresolved: counting it as such keeps a failed lookup from looking like "no recipients",
             // which would skip encryption and write the payload to an encrypted register in plaintext.
-            var classified = new HashSet<string>(batchResponse.Resolved.Keys, StringComparer.OrdinalIgnoreCase);
+            var classified = new HashSet<string>(batchResponse.Resolved.Keys, StringComparer.Ordinal);
             classified.UnionWith(batchResponse.NotFound);
             classified.UnionWith(batchResponse.Revoked);
             foreach (var wallet in walletsNeedingResolution)
