@@ -592,6 +592,18 @@ message VoteResponse {
 }
 ```
 
+### Signer claim over gRPC (SEC-016 PR 10e)
+
+The proto `Signature` gains `signed_by = 4` (appended), mapped both ways (`ConsensusEngine.MapTransactionToProto`,
+`ValidatorGrpcService.MapProtoToTransaction`; empty ⇔ no claim). Before it, a confirming validator
+re-ran the full engine on received transactions with no `SignedBy`, so it could not apply the address
+anchor, replay protection or revocation authority. **Still missing from the proto `Transaction`:** the
+sequence number, previous transaction id and recipients — so a confirmer still reports
+`VAL_REPLAY_001` ("sequence number > 0") on every non-exempt transaction it re-validates [tested in a
+probe, not pinned]. Multi-validator confirmation has that pre-existing gap.
+
+**Deploy order (SEC-016 PR 10):** Peers, then Register, then validators — all validators together.
+
 ### ValidateDocket RPC
 Called when a peer broadcasts a confirmed docket for validation.
 

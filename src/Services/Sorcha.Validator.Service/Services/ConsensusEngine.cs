@@ -620,7 +620,7 @@ public class ConsensusEngine : IConsensusEngine
     /// <summary>
     /// Maps domain Transaction to protobuf Transaction
     /// </summary>
-    private static Sorcha.Validator.Grpc.V1.Transaction MapTransactionToProto(Models.Transaction transaction)
+    internal static Sorcha.Validator.Grpc.V1.Transaction MapTransactionToProto(Models.Transaction transaction)
     {
         var protoTx = new Sorcha.Validator.Grpc.V1.Transaction
         {
@@ -651,7 +651,9 @@ public class ConsensusEngine : IConsensusEngine
             {
                 PublicKey = Base64Url.EncodeToString(sig.PublicKey),
                 SignatureValue = Base64Url.EncodeToString(sig.SignatureValue),
-                Algorithm = sig.Algorithm
+                Algorithm = sig.Algorithm,
+                // SEC-016 PR 10e: confirmers must see the same signer claim the proposer validated.
+                SignedBy = sig.SignedBy ?? string.Empty
             });
         }
 
