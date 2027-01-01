@@ -278,6 +278,27 @@ refuses dockets that carry `proposerSignature`). **Rollback:** a Register from b
 `ProposerSignature` is stored it cannot read dockets; roll back only with the data. From PR 10a the
 class map ignores unknown elements, so later additive fields will not have this problem.
 
+**Signer identity at the docket write (SEC-016 PR 10d).** `StoredSignatureVerifier`
+(`Sorcha.Validator.Core`) re-verifies a transaction's `signatures[]` (or, for a legacy document, a
+`ws1` sender's address — algorithm by network byte; legacy `ws2` and P-256 `ws1` are *unverifiable*)
+and a docket's `proposerSignature`.
+- **Local write** (the node's validator sealing): refused with **422** only by the rules the Validator
+  already applied on submission — `signatures[0]` agrees with `signature` (`VAL_SIG_005`), every
+  signature verifies under today's policy, and the sender's key matches a `ws1`/`ws2` sender
+  (`VAL_SIG_004`). A 422 comes after the Validator confirmed its lease and would lose the batch, so the
+  gate applies no rule the Validator did not: the proposer signature is recorded, not enforced.
+- **Replicated write** (`ReplicatedFromPeer`, the Peer finalising another node's docket): **never
+  refused** — a refusal would stall replication at that height. Verified as *history* (an algorithm
+  disabled since still verifies), legacy documents included; the verdict is logged and counted
+  (`sorcha_signer_identity_verdict_total{origin,subject,verdict}`, meter `Sorcha.Register.SignerIdentity`).
+- Checked after the register checks and skipped when the docket number is already stored, so a re-sent
+  docket gets the idempotency answer (200 / 409), never a 422.
+- The direct `POST .../transactions` refuses (**400**) caller-supplied `signatures[]` that do not verify.
+- **"Verified" is signature-valid, not provenance-proven.** Signer identity is outside every hash, so a
+  relay can strip it (the document then reads as legacy — undetectable) or replace it with its own valid
+  signature over the same digest. Provenance needs signer identity committed (candidate: PR 11,
+  roster-checked proposer).
+
 ### Public Federation — anonymous read (Feature 175)
 
 Cross-installation federation: a **public** (advertised) register is open data, readable by any node —

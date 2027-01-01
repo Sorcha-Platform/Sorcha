@@ -259,6 +259,20 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
      docket 0 with the system wallet's **primary** key (`SignDataAsync`, no derivation path) while the
      roster holds the docket-signing key [read]. So the ledger shape is carried to the replica and its
      verification is deferred to PR 11, together with the genesis signer.
+   - **Re-verification and agreement (PR 10d).** `StoredSignatureVerifier` (`Sorcha.Validator.Core`)
+     re-verifies a stored transaction or docket from its own data, both shapes: `Signatures[]` by its
+     algorithm with entry 0 anchored to a `ws1`/`ws2` sender; a legacy `ws1` document by the address's
+     network byte and key; a legacy `ws2` or P-256 `ws1` document is *unverifiable*. At the Register
+     docket write a **local** (validator) write is refused only by the rules the Validator applied on
+     submission (agreement, verification, `VAL_SIG_004`) — a 422 there follows the lease confirmation
+     and would lose the batch — and the proposer signature is recorded, not enforced. A **replicated**
+     write is verified as history (`historical`: an algorithm disabled since still verifies) and
+     **never refused**, because refusing history stalls replication; the verdict is logged and counted.
+     The direct submit refuses (400). Stacked on PR 10b so the gate and the Validator share the anchor.
+   - **Verified ≠ provenance.** Signer identity is outside every hash, so a hostile relay can strip it
+     (the document then reads as legacy, undetectably) or replace it with its own valid signature over
+     the same digest. "Re-verifiable from the register" means signature-valid, not provenance-proven,
+     until signer identity is committed (candidate: PR 11, roster-checked proposer).
    - **Deploy order for this field is Peers first.** A master-era Peer finds `proposerSignature`,
      demands `signatureValue`, and refuses the docket. This refines §4.8 ("validators and register
      first"): for PR 10 the order is Peers, then Register, then validators.

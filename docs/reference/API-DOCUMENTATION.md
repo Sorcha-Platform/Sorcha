@@ -2139,6 +2139,13 @@ record **who signed**, so they can be re-verified from the register's own data:
 - Neither field is an input to the transaction id, the Merkle leaf or the docket hash.
 - The internal docket write (`POST /api/registers/{id}/dockets`, validator to register) accepts an
   optional `proposerSignature` of the same shape.
+- **Verified on arrival (PR 10d).** On a local (validator) docket write the Register returns **422**
+  (`code` `VAL_SIG_001`–`VAL_SIG_005`, `subject` `transaction {txId}`) when `signatures[]` does not
+  verify under the Validator's own rules or `signatures[0]` disagrees with `signature`; the proposer
+  signature is recorded only. A write with `replicatedFromPeer: true` (the Peer Service) is verified as
+  history and never refused. An already-stored docket number skips the check (idempotency answers
+  first). The direct transaction submit returns **400**. "Verified" means signature-valid, not
+  provenance-proven: signer identity is outside every hash.
 
 #### 4. Query Transactions
 
