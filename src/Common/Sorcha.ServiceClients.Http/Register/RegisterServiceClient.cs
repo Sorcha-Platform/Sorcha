@@ -125,7 +125,8 @@ public class RegisterServiceClient : IRegisterServiceClient
                 ProposerValidatorId = docket.ProposerValidatorId,
                 MerkleRoot = docket.MerkleRoot,
                 Transactions = docket.Transactions,
-                Votes = docket.Votes
+                Votes = docket.Votes,
+                ProposerSignature = docket.ProposerSignature
             };
 
             var response = await _httpClient.PostAsJsonAsync(
@@ -353,7 +354,8 @@ public class RegisterServiceClient : IRegisterServiceClient
             // invent values is the tell that the persistence model is under-specified.
             ProposerValidatorId = docket.ProposerValidatorId,
             MerkleRoot = docket.MerkleRoot,
-            Votes = docket.Votes
+            Votes = docket.Votes,
+            ProposerSignature = docket.ProposerSignature
         };
     }
 
@@ -1704,6 +1706,12 @@ public class RegisterServiceClient : IRegisterServiceClient
         /// field present here but absent there (or vice versa) is dropped silently on the wire.
         /// </summary>
         public List<Sorcha.Register.Models.ConsensusVote>? Votes { get; init; }
+        /// <summary>
+        /// The proposer's signature with algorithm and public key (SEC-016 PR 10). Must mirror the
+        /// server's WriteDocketRequest. Omitted when null, so an older Register never sees it.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public Sorcha.Register.Models.LedgerSignature? ProposerSignature { get; init; }
     }
 
     private record CreateRegisterRequest
@@ -1896,6 +1904,8 @@ public class RegisterServiceClient : IRegisterServiceClient
         public string MerkleRoot { get; init; } = string.Empty;
         /// <summary>Validator votes that carried the docket to consensus. Empty is valid.</summary>
         public List<Sorcha.Register.Models.ConsensusVote> Votes { get; init; } = [];
+        /// <summary>The proposer's signature with algorithm and public key (SEC-016 PR 10); null on older dockets.</summary>
+        public Sorcha.Register.Models.LedgerSignature? ProposerSignature { get; init; }
     }
 
     // =========================================================================

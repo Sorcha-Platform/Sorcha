@@ -232,6 +232,31 @@ public class ValidatorKeyCacheTests
         _cache.ExtractFromGenesisDocket("reg-1", Encoding.UTF8.GetBytes(docketData)).Should().BeFalse();
     }
 
+    [Fact]
+    public void ExtractFromGenesisDocket_LedgerShapedProposerSignature_IsNotARoster()
+    {
+        // SEC-016 PR 10: dockets now carry the proposer signature as a LedgerSignature (base64url).
+        // Docket 0's is the system wallet's PRIMARY key, not the roster's docket-signing key, so it
+        // must not be cached as the roster (which would also skip the Register Service lookup).
+        var docketData = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            DocketNumber = 0,
+            RegisterId = "reg-1",
+            ProposerSignature = new Sorcha.Register.Models.LedgerSignature
+            {
+                Algorithm = "ED25519",
+                PublicKey = System.Buffers.Text.Base64Url.EncodeToString(new byte[32]),
+                Signature = System.Buffers.Text.Base64Url.EncodeToString(new byte[64]),
+            }
+        });
+
+        var act = () => _cache.ExtractFromGenesisDocket("reg-1", docketData);
+
+        act.Should().NotThrow();
+        act().Should().BeFalse();
+        _cache.HasKey("reg-1").Should().BeFalse();
+    }
+
     // --- Helpers ---
 
     private void CacheRosterEntry(string registerId, byte[] publicKey)

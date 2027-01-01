@@ -1794,7 +1794,10 @@ docketsGroup.MapPost("/", async (
         // MerkleRoot was not persisted at all, and real consensus votes never reached the ledger.
         ProposerValidatorId = request.ProposerValidatorId,
         MerkleRoot = request.MerkleRoot,
-        Votes = request.Votes ?? new List<Sorcha.Register.Models.ConsensusVote>()
+        Votes = request.Votes ?? new List<Sorcha.Register.Models.ConsensusVote>(),
+        // SEC-016 PR 10 (research F1): who sealed it, re-verifiable from the register. Null from an
+        // older validator, which leaves the stored docket exactly as before.
+        ProposerSignature = request.ProposerSignature
     };
 
     // Insert transaction documents if provided
@@ -4303,7 +4306,9 @@ record WriteDocketRequest(
     string MerkleRoot,
     List<TransactionModel>? Transactions = null,
     // Feature 187 (#1371): quorum evidence. Empty in single-validator mode, which is valid.
-    List<Sorcha.Register.Models.ConsensusVote>? Votes = null);
+    List<Sorcha.Register.Models.ConsensusVote>? Votes = null,
+    // SEC-016 PR 10: the proposer's signature with algorithm and public key. Null from an older validator.
+    LedgerSignature? ProposerSignature = null);
 
 // ZK Proof request models
 record InclusionProofRequest(

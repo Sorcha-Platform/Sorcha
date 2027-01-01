@@ -2111,6 +2111,35 @@ GET /api/registers/{id}/transactions/{txId}
 }
 ```
 
+#### 3a. Signer identity on stored transactions and dockets (SEC-016 PR 10)
+
+A stored transaction (`TransactionModel`) and docket (`DocketHeader`, `GET .../dockets/{docketId}`)
+record **who signed**, so they can be re-verified from the register's own data:
+
+```json
+{
+  "txId": "…",
+  "senderWallet": "ws21…",
+  "signature": "<base64url>",
+  "signatures": [
+    { "algorithm": "ML-DSA-65", "publicKey": "<base64url>", "signature": "<base64url>" }
+  ]
+}
+```
+
+```json
+{ "id": 7, "hash": "…", "proposerSignature": { "algorithm": "ED25519", "publicKey": "<base64url>", "signature": "<base64url>" } }
+```
+
+- Both are **omitted when absent**: documents sealed before PR 10 are unchanged, byte for byte.
+- `signatures[0]` is the sender's and carries the same bytes as the legacy `signature`.
+- `algorithm` is the canonical registry name. A legacy document has no `signatures`; for a `ws1`
+  sender the key and algorithm come from the address itself (its network byte). A legacy `ws2`
+  (post-quantum) document cannot be re-verified, which is why the field exists.
+- Neither field is an input to the transaction id, the Merkle leaf or the docket hash.
+- The internal docket write (`POST /api/registers/{id}/dockets`, validator to register) accepts an
+  optional `proposerSignature` of the same shape.
+
 #### 4. Query Transactions
 
 ```http
