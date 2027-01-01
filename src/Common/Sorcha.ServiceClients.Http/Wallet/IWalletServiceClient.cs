@@ -208,6 +208,9 @@ public interface IWalletServiceClient
     /// <param name="wrappedKey">The wrapped key bytes (<c>wrappedKeys[].encryptedKey</c>).</param>
     /// <param name="wrapAlgorithm">The recorded <c>wrappedKeys[].algorithm</c>; null for the legacy path.</param>
     /// <param name="keyVersion">The recorded key version; null means version 1.</param>
+    /// <param name="wrapVersion">The recorded <c>wrappedKeys[].wrapVersion</c>; null means v1 (SEC-016 §3.3).</param>
+    /// <param name="groupId">The recorded <c>encryptedPayloads[].groupId</c>, verbatim; a v2 wrap is bound to it
+    /// and to <paramref name="walletAddress"/>, which must therefore be the recorded address, verbatim.</param>
     /// <param name="delegationToken">Optional delegation token, as <see cref="DecryptWithDelegationAsync"/>.</param>
     /// <param name="cancellationToken">Cancellation token</param>
     /// <returns>The unwrapped payload key.</returns>
@@ -216,6 +219,8 @@ public interface IWalletServiceClient
         byte[] wrappedKey,
         string? wrapAlgorithm,
         int? keyVersion,
+        int? wrapVersion,
+        string? groupId,
         string? delegationToken = null,
         CancellationToken cancellationToken = default);
 

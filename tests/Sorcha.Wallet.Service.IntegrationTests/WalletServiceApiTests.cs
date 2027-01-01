@@ -500,13 +500,60 @@ public class WalletServiceApiTests
             new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<Sorcha.ServiceClients.Wallet.WalletServiceClient>.Instance);
 
-        (await client.DecryptWrappedKeyAsync(address, wrap.Value!, recorded, keyVersion, delegationToken: "ignored"))
+        (await client.DecryptWrappedKeyAsync(address, wrap.Value!, recorded, keyVersion, wrapVersion: null, groupId: null, delegationToken: "ignored"))
             .Should().Equal(payloadKey);
 
         // And the counterfactual: without the recorded algorithm the same request takes the legacy
         // path, which cannot open a KEM wrap. If the fields did not bind, the call above would fail too.
-        var legacy = () => client.DecryptWrappedKeyAsync(address, wrap.Value!, wrapAlgorithm: null, keyVersion: null);
+        var legacy = () => client.DecryptWrappedKeyAsync(address, wrap.Value!, wrapAlgorithm: null, keyVersion: null, wrapVersion: null, groupId: null);
         await legacy.Should().ThrowAsync<HttpRequestException>();
+    }
+
+    [Fact]
+    public async Task TheRealBlueprintWalletClient_UnwrapsAV2Wrap_ThroughTheRealDecryptEndpoint()
+    {
+        // SEC-016 PR 9, the finding-H shape for wrap v2: the client's wrapVersion / groupId must bind to
+        // the endpoint, and the route address is the recorded recipient the wrap is bound to.
+        var (address, kem) = await CreateWalletWithEncryptionKeyAsync();
+        var payloadKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        var groupId = new string('c', 64);
+        var wrap = Sorcha.Cryptography.Core.PayloadKeyWrap.WrapV2(
+            new Sorcha.Cryptography.Core.PqcEncapsulationProvider(), kem, payloadKey, groupId, address).Value!;
+
+        var client = new Sorcha.ServiceClients.Wallet.WalletServiceClient(
+            _factory.CreateAuthenticatedClient(), new ForwardCallerToken(),
+            new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Sorcha.ServiceClients.Wallet.WalletServiceClient>.Instance);
+
+        (await client.DecryptWrappedKeyAsync(address, wrap, "ML_KEM_768", 1, wrapVersion: 2, groupId: groupId))
+            .Should().Equal(payloadKey);
+
+        // Counterfactuals: if wrapVersion or groupId did not bind, or the group were not authenticated,
+        // one of these would succeed.
+        var asV1 = () => client.DecryptWrappedKeyAsync(address, wrap, "ML_KEM_768", 1, wrapVersion: null, groupId: groupId);
+        await asV1.Should().ThrowAsync<HttpRequestException>();
+        var otherGroup = () => client.DecryptWrappedKeyAsync(address, wrap, "ML_KEM_768", 1, wrapVersion: 2, groupId: new string('d', 64));
+        await otherGroup.Should().ThrowAsync<HttpRequestException>();
+    }
+
+    [Theory]
+    [InlineData(2, null, "ML_KEM_768")]   // a v2 wrap without its group
+    [InlineData(3, "g", "ML_KEM_768")]    // an unknown wrap version
+    [InlineData(2, "g", "ED25519")]       // v2 under a classical algorithm
+    public async Task Decrypt_AWrapItCannotClassify_IsABadRequest(int wrapVersion, string? groupId, string algorithm)
+    {
+        var (address, _) = await CreateWalletWithEncryptionKeyAsync();
+
+        var response = await _client.PostAsJsonAsync($"/api/v1/wallets/{address}/decrypt",
+            new DecryptPayloadRequest
+            {
+                EncryptedPayload = Convert.ToBase64String(new byte[1160]),
+                Algorithm = algorithm,
+                WrapVersion = wrapVersion,
+                GroupId = groupId
+            });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, "a reader never guesses a wrap construction");
     }
 
     [Fact]

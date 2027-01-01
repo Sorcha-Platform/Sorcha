@@ -77,6 +77,19 @@ public sealed class WrappedKey
     /// Asymmetric algorithm used for wrapping.
     /// </summary>
     public required WalletNetworks Algorithm { get; init; }
+
+    /// <summary>
+    /// The wrap construction version (SEC-016 design §3.3). <c>2</c> for an ML-KEM-768 wrap bound to its
+    /// group and recipient (<see cref="Sorcha.Cryptography.Core.PayloadKeyWrap"/>); null for a v1 wrap
+    /// (classical, decrypt-only), which is serialised without the field so its bytes are unchanged.
+    /// </summary>
+    public int? WrapVersion { get; init; }
+
+    /// <summary>
+    /// The recipient's envelope-encryption key version the wrap was made to, when known. Null is
+    /// serialised as absent, which readers take as version 1.
+    /// </summary>
+    public int? KeyVersion { get; init; }
 }
 
 /// <summary>
@@ -130,6 +143,12 @@ public sealed class RecipientInfo
     /// How the key was obtained.
     /// </summary>
     public required KeySource Source { get; init; }
+
+    /// <summary>
+    /// The envelope-encryption key version of <see cref="PublicKey"/>, when it is a bound KEM key whose
+    /// version is known (the register resolver returns it). Recorded on the wrap.
+    /// </summary>
+    public int? KeyVersion { get; init; }
 
     /// <summary>
     /// Participant display name for UI progress events.

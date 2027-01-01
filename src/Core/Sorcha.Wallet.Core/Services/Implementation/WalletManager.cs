@@ -32,6 +32,7 @@ public class WalletManager : IWalletService
     private readonly WalletKeyManagementOptions _keyManagementOptions;
     private readonly IPurposeKeyCustodian _purposeKeys;
     private readonly IEnvelopeKeyCustodian _envelopeKeys;
+    private readonly Sorcha.Cryptography.Core.PqcEncapsulationProvider _kem = new();
     private readonly ILogger<WalletManager> _logger;
 
     /// <summary>
@@ -1160,11 +1161,50 @@ public class WalletManager : IWalletService
     /// <exception cref="Sorcha.Cryptography.Utilities.UnknownAlgorithmException">The recorded algorithm is unknown.</exception>
     /// <exception cref="ArgumentException">The recorded algorithm is a signing algorithm other than the wallet's.</exception>
     /// <exception cref="EncryptionKeyNotFoundException">A KEM wrap names a key version the wallet does not hold.</exception>
+    public Task<byte[]> DecryptPayloadAsync(
+        string walletAddress,
+        byte[] encryptedPayload,
+        string? wrapAlgorithm,
+        int? keyVersion,
+        CancellationToken cancellationToken = default)
+        => DecryptPayloadAsync(walletAddress, encryptedPayload, wrapAlgorithm, keyVersion,
+            wrapVersion: null, groupId: null, recordedWalletAddress: null, cancellationToken);
+
+    /// <summary>
+    /// Decrypts a wrapped payload key, dispatching on the wrap's recorded <paramref name="wrapVersion"/>
+    /// as well as its algorithm (SEC-016 design §3.3).
+    /// </summary>
+    /// <remarks>
+    /// <list type="bullet">
+    ///   <item><b>Absent (or 1):</b> a v1 wrap, as <see cref="DecryptPayloadAsync(string, byte[], string?, int?, CancellationToken)"/>
+    ///   describes: a legacy classical wrap (the wallet's own key, through <c>LegacyEnvelopeDecryptor</c>)
+    ///   or a pre-v2 ML-KEM wrap. <paramref name="groupId"/> is not used.</item>
+    ///   <item><b>2:</b> an ML-KEM-768 wrap bound to its group and recipient
+    ///   (<see cref="Sorcha.Cryptography.Core.PayloadKeyWrap"/>). The recorded algorithm must be a
+    ///   key-encapsulation algorithm and <paramref name="groupId"/> is required.</item>
+    ///   <item><b>Anything else</b> is refused: a reader never guesses a construction.</item>
+    /// </list>
+    /// </remarks>
+    /// <param name="walletAddress">The wallet that opens the wrap.</param>
+    /// <param name="encryptedPayload">The wrapped key.</param>
+    /// <param name="wrapAlgorithm">The recorded <c>wrappedKeys[].algorithm</c>.</param>
+    /// <param name="keyVersion">The recorded key version; null means 1.</param>
+    /// <param name="wrapVersion">The recorded <c>wrappedKeys[].wrapVersion</c>; null means v1.</param>
+    /// <param name="groupId">The recorded <c>encryptedPayloads[].groupId</c> (v2 only).</param>
+    /// <param name="recordedWalletAddress">
+    /// The recorded <c>wrappedKeys[].walletAddress</c>, verbatim, which a v2 wrap is bound to. Null means
+    /// <paramref name="walletAddress"/>.
+    /// </param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="ArgumentException">An unsupported wrap version, or a v2 wrap without a group or KEM algorithm.</exception>
     public async Task<byte[]> DecryptPayloadAsync(
         string walletAddress,
         byte[] encryptedPayload,
         string? wrapAlgorithm,
         int? keyVersion,
+        int? wrapVersion,
+        string? groupId,
+        string? recordedWalletAddress,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(walletAddress))
@@ -1172,12 +1212,21 @@ public class WalletManager : IWalletService
         if (encryptedPayload == null || encryptedPayload.Length == 0)
             throw new ArgumentException("Encrypted payload cannot be empty", nameof(encryptedPayload));
 
+        var isV2 = IsWrapV2(wrapVersion, wrapAlgorithm, groupId);
+
         try
         {
             var wallet = await _repository.GetByAddressAsync(walletAddress, false, false, false, cancellationToken);
             if (wallet == null)
             {
                 throw new InvalidOperationException($"Wallet {walletAddress} not found");
+            }
+
+            if (isV2)
+            {
+                return await UnwrapV2Async(
+                    wallet, encryptedPayload, wrapAlgorithm!, keyVersion, groupId!,
+                    recordedWalletAddress ?? walletAddress, cancellationToken);
             }
 
             byte[] privateKey;
@@ -1213,6 +1262,73 @@ public class WalletManager : IWalletService
         {
             _logger.LogError(ex, "Failed to decrypt payload for wallet {Address}", walletAddress);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Classifies a recorded wrap's version: false for v1 (absent or 1), true for v2. Refuses any other
+    /// version, and a v2 wrap missing its group or recorded under a non-KEM algorithm.
+    /// </summary>
+    internal static bool IsWrapV2(int? wrapVersion, string? wrapAlgorithm, string? groupId)
+    {
+        if (wrapVersion is null or 1)
+            return false;
+
+        if (wrapVersion != Sorcha.Cryptography.Core.PayloadKeyWrap.Version2)
+            throw new ArgumentException($"Unsupported wrap version {wrapVersion}.", nameof(wrapVersion));
+
+        if (string.IsNullOrEmpty(wrapAlgorithm)
+            || !Sorcha.Cryptography.Utilities.AlgorithmRegistry.TryResolve(wrapAlgorithm, out var recorded)
+            || !Sorcha.Cryptography.Utilities.EncryptionKeyBinding.IsKemOnly(recorded))
+        {
+            throw new ArgumentException(
+                "A version 2 wrap is made to a key-encapsulation key; the recorded algorithm must be one.",
+                nameof(wrapVersion));
+        }
+
+        if (string.IsNullOrEmpty(groupId))
+            throw new ArgumentException("A version 2 wrap is bound to its disclosure group; the group id is required.", nameof(groupId));
+
+        return true;
+    }
+
+    /// <summary>
+    /// Opens a v2 wrap with the wallet's envelope-encryption key (or, for a standalone ML-KEM-768
+    /// wallet, its own key). The private key is zeroed on every path.
+    /// </summary>
+    private async Task<byte[]> UnwrapV2Async(
+        WalletEntity wallet,
+        byte[] wrapped,
+        string wrapAlgorithm,
+        int? keyVersion,
+        string groupId,
+        string recordedWalletAddress,
+        CancellationToken cancellationToken)
+    {
+        byte[] privateKey;
+        if (UsesEnvelopeKey(wallet, wrapAlgorithm, keyVersion))
+        {
+            var key = await _envelopeKeys.GetPrivateAsync(wallet.Address, keyVersion ?? 1, cancellationToken);
+            privateKey = key.PrivateKey;
+        }
+        else
+        {
+            privateKey = await _keyManagement.DecryptPrivateKeyAsync(wallet.EncryptedPrivateKey, wallet.EncryptionKeyId);
+        }
+
+        try
+        {
+            var result = Sorcha.Cryptography.Core.PayloadKeyWrap.UnwrapV2(
+                _kem, wrapped, privateKey, groupId, recordedWalletAddress);
+            if (!result.IsSuccess || result.Value is null)
+                throw new InvalidOperationException($"Failed to unwrap payload key: {result.Status}");
+
+            _logger.LogInformation("Unwrapped a v2 payload key for wallet {Address}", wallet.Address);
+            return result.Value;
+        }
+        finally
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(privateKey);
         }
     }
 

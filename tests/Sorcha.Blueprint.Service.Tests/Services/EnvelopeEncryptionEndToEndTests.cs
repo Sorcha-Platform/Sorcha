@@ -117,9 +117,31 @@ public class EnvelopeEncryptionEndToEndTests
         var wrappedKey = SingleWrappedKey(submission);
         wrappedKey.GetProperty("algorithm").GetString().Should().Be("ML_KEM_768",
             "the pipeline records the enum name; the Wallet Service must accept that ledger spelling");
+        wrappedKey.GetProperty("wrapVersion").GetInt32().Should().Be(2, "SEC-016 PR 9: every new KEM wrap is v2");
+        wrappedKey.GetProperty("keyVersion").GetInt32().Should().Be(1, "the bound key's version is recorded");
 
         var disclosed = await OpenAsync(submission, wrappedKey, wallet.Address);
         disclosed.GetProperty("field1").GetString().Should().Be("value1");
+    }
+
+    [Fact]
+    public async Task AV2Wrap_IsBoundToItsGroup_AndDoesNotOpenAsV1()
+    {
+        // Research F10 through the real services: the sealed v2 wrap opens only with the group id the
+        // envelope records; a reader that ignored the recorded wrap version (the v1 path) cannot open it.
+        var (wallet, _) = await _walletManager.CreateWalletAsync("recipient", "ED25519", "owner-1", "tenant-1", wordCount: 12);
+        var kem = (await _walletRepository.GetEncryptionKeysAsync(wallet.Address)).Single();
+        var submission = await SubmitAsync(wallet.Address, kem.PublicKey, "ML-KEM-768", Bound(wallet, kem.BindingSignature));
+        var wrappedKey = SingleWrappedKey(submission);
+        var encryptedKey = Convert.FromBase64String(wrappedKey.GetProperty("encryptedKey").GetString()!);
+
+        var anotherGroup = () => _walletManager.DecryptPayloadAsync(
+            wallet.Address, encryptedKey, "ML_KEM_768", keyVersion: 1, wrapVersion: 2, groupId: new string('0', 64),
+            recordedWalletAddress: wallet.Address);
+        await anotherGroup.Should().ThrowAsync<InvalidOperationException>("the wrap is bound to its own group");
+
+        var asV1 = () => _walletManager.DecryptPayloadAsync(wallet.Address, encryptedKey, "ML_KEM_768", keyVersion: 1);
+        await asV1.Should().ThrowAsync<InvalidOperationException>("a v2 wrap is not the v1 construction");
     }
 
     [Fact]
@@ -133,6 +155,8 @@ public class EnvelopeEncryptionEndToEndTests
 
         var wrappedKey = SingleWrappedKey(submission);
         wrappedKey.GetProperty("algorithm").GetString().Should().Be("ED25519");
+        wrappedKey.TryGetProperty("wrapVersion", out _).Should().BeFalse("a v1 wrap keeps its exact shape");
+        wrappedKey.TryGetProperty("keyVersion", out _).Should().BeFalse();
         var disclosed = await OpenAsync(submission, wrappedKey, wallet.Address);
         disclosed.GetProperty("field1").GetString().Should().Be("value1");
     }
@@ -216,7 +240,10 @@ public class EnvelopeEncryptionEndToEndTests
             walletAddress,
             Convert.FromBase64String(wrappedKey.GetProperty("encryptedKey").GetString()!),
             wrappedKey.GetProperty("algorithm").GetString(),
-            keyVersion: null);
+            wrappedKey.TryGetProperty("keyVersion", out var kv) ? kv.GetInt32() : null,
+            wrappedKey.TryGetProperty("wrapVersion", out var wv) ? wv.GetInt32() : null,
+            group.GetProperty("groupId").GetString(),
+            recordedWalletAddress: wrappedKey.GetProperty("walletAddress").GetString());
 
         using var cipher = new SymmetricCiphertext
         {

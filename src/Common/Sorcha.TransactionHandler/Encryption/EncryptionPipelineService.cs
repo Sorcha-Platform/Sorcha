@@ -4,8 +4,10 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
+using Sorcha.Cryptography.Core;
 using Sorcha.Cryptography.Enums;
 using Sorcha.Cryptography.Interfaces;
+using Sorcha.Cryptography.Models;
 using Sorcha.TransactionHandler.Encryption.Models;
 
 namespace Sorcha.TransactionHandler.Encryption;
@@ -25,6 +27,7 @@ public sealed class EncryptionPipelineService : IEncryptionPipelineService
 
     private readonly ISymmetricCrypto _symmetricCrypto;
     private readonly ICryptoModule _cryptoModule;
+    private readonly PqcEncapsulationProvider _kem = new();
     private readonly ILogger<EncryptionPipelineService> _logger;
 
     /// <summary>
@@ -219,11 +222,27 @@ public sealed class EncryptionPipelineService : IEncryptionPipelineService
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var wrapResult = await _cryptoModule.EncryptAsync(
-                symmetricKey,
-                (byte)recipient.Algorithm,
-                recipient.PublicKey,
-                cancellationToken);
+            // SEC-016 design §3.3: an ML-KEM-768 recipient gets a v2 wrap, bound to this group and this
+            // recipient. Any other algorithm is a v1 wrap, byte-for-byte as before; whether one may be
+            // made at all is the sender's policy decision (ActionExecutionService), not this pipeline's.
+            int? wrapVersion = null;
+            int? keyVersion = null;
+            CryptoResult<byte[]> wrapResult;
+            if (recipient.Algorithm == WalletNetworks.ML_KEM_768)
+            {
+                wrapResult = PayloadKeyWrap.WrapV2(
+                    _kem, recipient.PublicKey, symmetricKey, group.GroupId, recipient.WalletAddress);
+                wrapVersion = PayloadKeyWrap.Version2;
+                keyVersion = recipient.KeyVersion;
+            }
+            else
+            {
+                wrapResult = await _cryptoModule.EncryptAsync(
+                    symmetricKey,
+                    (byte)recipient.Algorithm,
+                    recipient.PublicKey,
+                    cancellationToken);
+            }
 
             if (!wrapResult.IsSuccess)
             {
@@ -255,7 +274,9 @@ public sealed class EncryptionPipelineService : IEncryptionPipelineService
             {
                 WalletAddress = recipient.WalletAddress,
                 EncryptedKey = wrapResult.Value!,
-                Algorithm = recipient.Algorithm
+                Algorithm = recipient.Algorithm,
+                WrapVersion = wrapVersion,
+                KeyVersion = keyVersion
             });
 
             recipientProgress.Add(new RecipientProgress

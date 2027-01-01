@@ -391,12 +391,18 @@ public sealed class InboundCredentialDetector : IInboundCredentialDetector
             try
             {
                 // SEC-016: the wrap's recorded algorithm chooses the private key.
+                // A v2 wrap is bound to the group and the RECORDED address, passed verbatim.
                 symmetricKey = await _walletManager.DecryptPayloadAsync(
                     walletAddress, encryptedKey,
                     wk.TryGetProperty("algorithm", out var algEl) && algEl.ValueKind == JsonValueKind.String
                         ? algEl.GetString() : null,
                     wk.TryGetProperty("keyVersion", out var kvEl) && kvEl.ValueKind == JsonValueKind.Number
                         ? kvEl.GetInt32() : null,
+                    wk.TryGetProperty("wrapVersion", out var wvEl) && wvEl.ValueKind == JsonValueKind.Number
+                        ? wvEl.GetInt32() : null,
+                    group.TryGetProperty("groupId", out var gidEl) && gidEl.ValueKind == JsonValueKind.String
+                        ? gidEl.GetString() : null,
+                    recordedWalletAddress: wkAddress,
                     ct);
             }
             catch (Exception ex)

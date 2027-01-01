@@ -3188,7 +3188,10 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
                     WalletAddress = wallet,
                     PublicKey = Convert.FromBase64String(resolution.PublicKey),
                     Algorithm = algorithm,
-                    Source = KeySource.Register
+                    Source = KeySource.Register,
+                    // A bound KEM key's version is recorded on its v2 wrap (SEC-016 design §3.3), so the
+                    // recipient opens it with that version of its envelope-encryption key.
+                    KeyVersion = algorithm == WalletNetworks.ML_KEM_768 ? resolution.KeyVersion : null
                 });
             }
 

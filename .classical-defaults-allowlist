@@ -22,7 +22,7 @@ src/Apps/Sorcha.UI/Sorcha.UI.Core/Components/Registers/CreateRegisterWizard.razo
 src/Apps/Sorcha.UI/Sorcha.UI.Web.Client/Pages/Wallets/CreateWallet.razor|3
 src/Apps/Sorcha.UI/Sorcha.UI.Web.Client/Pages/Wallets/RecoverWallet.razor|4
 src/Common/Sorcha.Cryptography/Configuration/CryptographyDefaultsOptions.cs|1
-src/Common/Sorcha.Cryptography/Core/CryptoModule.cs|10
+src/Common/Sorcha.Cryptography/Core/CryptoModule.cs|9
 src/Common/Sorcha.Register.Models/CryptoPolicy.cs|1
 src/Common/Sorcha.Register.Models/GovernanceApprovalSubmission.cs|2
 src/Common/Sorcha.Register.Models/GovernanceModels.cs|1

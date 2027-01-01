@@ -587,6 +587,11 @@ public class StateReconstructionService : IStateReconstructionService
                             ? algEl.GetString() : null,
                         wk.TryGetProperty("keyVersion", out var kvEl) && kvEl.ValueKind == JsonValueKind.Number
                             ? kvEl.GetInt32() : null,
+                        // A v2 wrap is bound to the group and the recorded address (wkAddress, verbatim).
+                        wk.TryGetProperty("wrapVersion", out var wvEl) && wvEl.ValueKind == JsonValueKind.Number
+                            ? wvEl.GetInt32() : null,
+                        group.TryGetProperty("groupId", out var gidEl) && gidEl.ValueKind == JsonValueKind.String
+                            ? gidEl.GetString() : null,
                         delegationToken, ct);
                 }
                 catch (Exception ex)

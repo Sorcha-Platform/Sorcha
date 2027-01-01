@@ -313,6 +313,8 @@ public class StateReconstructionServiceTests
                 It.Is<byte[]>(b => b.SequenceEqual(wrappedKeyBytes)),
                 "ED25519", // SEC-016 PR 8: the wrap's recorded algorithm is passed through
                 null,
+                null, // SEC-016 PR 9: a v1 wrap records no wrapVersion ...
+                "g1", // ... and the group id is passed through verbatim
                 delegationToken,
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(symmetricKeyBytes);
@@ -334,7 +336,7 @@ public class StateReconstructionServiceTests
         result.PreviousTransactionId.Should().Be("tx-001");
 
         _mockWalletClient.Verify(
-            x => x.DecryptWrappedKeyAsync("wallet-officer", It.IsAny<byte[]>(), "ED25519", null, delegationToken, It.IsAny<CancellationToken>()),
+            x => x.DecryptWrappedKeyAsync("wallet-officer", It.IsAny<byte[]>(), "ED25519", null, null, "g1", delegationToken, It.IsAny<CancellationToken>()),
             Times.Once);
     }
 
@@ -425,6 +427,8 @@ public class StateReconstructionServiceTests
                 It.Is<byte[]>(b => b.SequenceEqual(wrappedKeyBytes)),
                 "ED25519", // SEC-016 PR 8: the wrap's recorded algorithm is passed through
                 null,
+                null, // SEC-016 PR 9: a v1 wrap records no wrapVersion ...
+                "g1", // ... and the group id is passed through verbatim
                 delegationToken,
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(symmetricKeyBytes);
@@ -517,7 +521,7 @@ public class StateReconstructionServiceTests
             x => x.DecryptWithDelegationAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never);
         _mockWalletClient.Verify(
-            x => x.DecryptWrappedKeyAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()),
+            x => x.DecryptWrappedKeyAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
 
