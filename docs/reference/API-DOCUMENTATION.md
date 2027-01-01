@@ -2135,6 +2135,11 @@ record **who signed**, so they can be re-verified from the register's own data:
 - Neither field is an input to the transaction id, the Merkle leaf or the docket hash.
 - The internal docket write (`POST /api/registers/{id}/dockets`, validator to register) accepts an
   optional `proposerSignature` of the same shape.
+- **Verified on arrival (PR 10d).** The docket write returns **422** (`code`: `VAL_SIG_001`–`VAL_SIG_005`,
+  `subject`: `proposerSignature` or `transaction {txId}`) when a present `proposerSignature` or
+  `signatures[]` does not verify from the document's own data, or `signatures[0]` disagrees with
+  `signature`. The direct transaction submit returns **400** for the same. Legacy-shaped input is
+  unchanged.
 
 #### 4. Query Transactions
 

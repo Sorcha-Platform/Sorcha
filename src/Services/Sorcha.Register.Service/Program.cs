@@ -219,6 +219,9 @@ builder.Services.AddSingleton<IPendingRegistrationStore, PendingRegistrationStor
 // Register cryptography services (from Sorcha.Cryptography)
 builder.Services.AddScoped<IHashProvider, Sorcha.Cryptography.Core.HashProvider>();
 builder.Services.AddScoped<ICryptoModule, Sorcha.Cryptography.Core.CryptoModule>();
+// SEC-016 PR 10d: re-verifies a transaction / docket that carries signer identity from its own data,
+// at the two points where a TransactionModel arrives from outside (docket write, direct submit).
+builder.Services.AddScoped<Sorcha.Validator.Core.Validators.StoredSignatureVerifier>();
 
 // Feature 189 (FR-035): re-derives a wallet address from an offered public key, so an approval
 // naming an accountable individual can be checked against the key that actually signed it rather
@@ -1218,12 +1221,23 @@ var transactionsGroup = app.MapGroup("/api/registers/{registerId}/transactions")
 transactionsGroup.MapPost("/", async (
     TransactionManager manager,
     IEventPublisher eventPublisher,
+    Sorcha.Validator.Core.Validators.StoredSignatureVerifier storedSignatureVerifier,
     string registerId,
     TransactionModel transaction) =>
 {
     try
     {
         transaction.RegisterId = registerId;
+
+        // SEC-016 PR 10d: never persist caller-supplied signer identity unverified — a stored
+        // Signatures[] is evidence a third party will rely on. Legacy-shaped submissions are unchanged.
+        if (transaction.Signatures is not null)
+        {
+            var verdict = await storedSignatureVerifier.VerifyTransactionAsync(transaction);
+            if (verdict.IsRefusal)
+                return Results.BadRequest(new { error = "Signer identity does not verify", code = verdict.Code, reason = verdict.Reason });
+        }
+
         var stored = await manager.StoreTransactionAsync(transaction);
 
         // Publish event — SignalR notification handled by RegisterEventBridgeService
@@ -1674,10 +1688,35 @@ docketsGroup.MapPost("/", async (
     Sorcha.Register.Service.Services.Interfaces.IInboundTransactionRouter transactionRouter,
     Sorcha.Register.Core.Managers.RegisterManager registerManager,
     Sorcha.Register.Service.Services.RelationshipChangeNotifier relationshipNotifier,
+    Sorcha.Validator.Core.Validators.StoredSignatureVerifier storedSignatureVerifier,
     ILogger<Program> logger,
     string registerId,
     WriteDocketRequest request) =>
 {
+    // SEC-016 PR 10d: a docket or transaction that CARRIES signer identity must agree with itself and
+    // verify from its own data before anything is written — checked first, so a bad replicated genesis
+    // cannot even create the register. Legacy-shaped documents (no Signatures[] / no
+    // ProposerSignature, from a validator older than PR 10) are accepted exactly as before. This is
+    // not authority: roster and governance checks stay where they are. The rule bites on the
+    // replication path — a validator's own seal already passed the same checks on submission.
+    var signerIdentityRefusal = await Sorcha.Register.Service.Services.SignerIdentityGate.CheckDocketWriteAsync(
+        storedSignatureVerifier, registerId, request.DocketHash, request.ProposerSignature, request.Transactions);
+    if (signerIdentityRefusal is { } refused)
+    {
+        logger.LogWarning(
+            "[register] Refusing docket {DocketNumber} for register {RegisterId}: {Subject} {Code} {Reason}",
+            request.DocketNumber, registerId, refused.Subject, refused.Result.Code, refused.Result.Reason);
+        return Results.UnprocessableEntity(new
+        {
+            error = "Signer identity does not verify",
+            registerId,
+            docketNumber = request.DocketNumber,
+            subject = refused.Subject,
+            code = refused.Result.Code,
+            reason = refused.Result.Reason,
+        });
+    }
+
     // Validate register exists. A genesis docket (DocketNumber 0) for a register not
     // yet known locally is the create-on-sync path: a peer is replicating a register's
     // genesis to this node. By the time the docket reaches here the peer's
@@ -2062,10 +2101,13 @@ docketsGroup.MapPost("/", async (
 // machine ledger writes must not be gated by user-input validation.
 .WithName("WriteDocket")
 .WithSummary("Write a confirmed docket")
-.WithDescription("Writes a consensus-confirmed docket to the register. Used by Validator Service.")
+.WithDescription("Writes a consensus-confirmed docket to the register. Used by Validator Service. " +
+    "A docket whose proposerSignature, or a transaction whose signatures[], is present must verify from " +
+    "its own data (SEC-016 PR 10d); otherwise 422. Legacy-shaped dockets and transactions are unchanged.")
 .RequireAuthorization("CanWriteDockets")
 .Produces<DocketHeader>(StatusCodes.Status201Created)
 .Produces(StatusCodes.Status404NotFound)
+.Produces(StatusCodes.Status422UnprocessableEntity)
 .ProducesValidationProblem()
 .Produces(StatusCodes.Status401Unauthorized);
 
