@@ -332,8 +332,12 @@ public class ValidationEngine : IValidationEngine
                         }
                         else
                         {
+                            // SEC-016 PR 11c: the number is claimed BY THIS TRANSACTION, so the same
+                            // transaction re-validated (a confirmer's retry, a re-proposed docket) passes,
+                            // and a different transaction reusing the number is refused.
                             var seqValid = await _walletSequenceRepository.ValidateAndIncrementAsync(
-                                transaction.RegisterId, senderWallet, transaction.SequenceNumber, ct);
+                                transaction.RegisterId, senderWallet, transaction.SequenceNumber,
+                                transaction.TransactionId, ct);
 
                             if (!seqValid)
                             {

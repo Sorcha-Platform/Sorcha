@@ -90,6 +90,12 @@ public class ConsensusEngine : IConsensusEngine
         }
     }
 
+    /// <summary>
+    /// Opens the gRPC channel to a peer validator. A seam for the multi-validator test, which points the
+    /// proposer's real client at in-process confirmers; production always uses the default.
+    /// </summary>
+    internal Func<string, GrpcChannel> ChannelFactory { get; set; } = endpoint => GrpcChannel.ForAddress(endpoint);
+
     /// <inheritdoc/>
     public async Task<ConsensusResult> AchieveConsensusAsync(
         Docket docket,
@@ -366,7 +372,7 @@ public class ConsensusEngine : IConsensusEngine
                 validator.ValidatorId, validator.GrpcEndpoint);
 
             // Create gRPC channel to peer validator
-            using var channel = GrpcChannel.ForAddress(validator.GrpcEndpoint);
+            using var channel = ChannelFactory(validator.GrpcEndpoint);
             var client = new ValidatorService.ValidatorServiceClient(channel);
 
             // Create vote request
@@ -696,6 +702,14 @@ public class ConsensusEngine : IConsensusEngine
         if (transaction.ExpiresAt.HasValue)
         {
             protoTx.ExpiresAt = Google.Protobuf.WellKnownTypes.Timestamp.FromDateTimeOffset(transaction.ExpiresAt.Value);
+        }
+
+        // SEC-016 PR 11c: what the confirmer's engine needs to apply the same rules the proposer applied.
+        protoTx.SequenceNumber = transaction.SequenceNumber;
+        protoTx.PreviousTransactionId = transaction.PreviousTransactionId ?? string.Empty;
+        if (transaction.RecipientsWallets is { Count: > 0 } recipients)
+        {
+            protoTx.RecipientsWallets.Add(recipients);
         }
 
         foreach (var sig in transaction.Signatures)

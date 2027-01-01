@@ -80,4 +80,11 @@ public class ValidatorRegistryConfiguration
     /// MongoDB collection name for wallet sequence numbers (replay protection).
     /// </summary>
     public string WalletSequencesCollection { get; set; } = "wallet_sequences";
+
+    /// <summary>
+    /// MongoDB collection recording which transaction holds each wallet sequence number (SEC-016 PR 11c), so
+    /// re-validating the same transaction is idempotent while a different transaction reusing a number is
+    /// refused.
+    /// </summary>
+    public string WalletSequenceClaimsCollection { get; set; } = "wallet_sequence_claims";
 }

@@ -22,11 +22,19 @@ public interface IWalletSequenceRepository
     Task<ulong> GetSequenceNumberAsync(string registerId, string walletAddress, CancellationToken ct = default);
 
     /// <summary>
-    /// Atomically validate and increment the sequence number.
-    /// Returns true if the provided sequence number is valid (lastKnown + 1).
-    /// Only increments on success — rejected transactions do not affect the counter.
+    /// Claims <paramref name="expectedSequence"/> for <paramref name="transactionId"/> and advances the wallet's
+    /// counter. True when the number is the next one (lastKnown + 1) and now belongs to this transaction — or
+    /// already belonged to it (re-validation of the same transaction is idempotent). False when another
+    /// transaction holds the number (a replay), or the number is not the next one (a gap); a refused claim does
+    /// not affect the counter.
     /// </summary>
-    Task<bool> ValidateAndIncrementAsync(string registerId, string walletAddress, ulong expectedSequence, CancellationToken ct = default);
+    /// <remarks>
+    /// SEC-016 PR 11c. The counter alone made validation consume: a confirming validator that saw a transaction
+    /// twice (a vote retry, <c>RequestVote</c> then <c>ValidateDocket</c>, a re-proposed docket) refused its own
+    /// transaction the second time, and nodes could disagree on the same docket depending on what each had seen.
+    /// </remarks>
+    Task<bool> ValidateAndIncrementAsync(
+        string registerId, string walletAddress, ulong expectedSequence, string transactionId, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -36,6 +44,7 @@ public interface IWalletSequenceRepository
 public class WalletSequenceRepository : IWalletSequenceRepository
 {
     private readonly IMongoCollection<WalletSequenceDocument> _collection;
+    private readonly IMongoCollection<WalletSequenceClaimDocument> _claims;
     private readonly ILogger<WalletSequenceRepository> _logger;
     private bool _indexesCreated;
 
@@ -49,6 +58,7 @@ public class WalletSequenceRepository : IWalletSequenceRepository
 
         var database = mongoClient.GetDatabase(cfg.MongoDatabase);
         _collection = database.GetCollection<WalletSequenceDocument>(cfg.WalletSequencesCollection);
+        _claims = database.GetCollection<WalletSequenceClaimDocument>(cfg.WalletSequenceClaimsCollection);
     }
 
     private async Task EnsureIndexesAsync()
@@ -87,12 +97,61 @@ public class WalletSequenceRepository : IWalletSequenceRepository
     }
 
     /// <inheritdoc/>
-    public async Task<bool> ValidateAndIncrementAsync(string registerId, string walletAddress, ulong expectedSequence, CancellationToken ct = default)
+    public async Task<bool> ValidateAndIncrementAsync(
+        string registerId, string walletAddress, ulong expectedSequence, string transactionId, CancellationToken ct = default)
     {
         if (expectedSequence == 0) return false; // Guard against ulong underflow
+        ArgumentException.ThrowIfNullOrWhiteSpace(transactionId);
 
         await EnsureIndexesAsync();
 
+        // 1. Claim the number for this transaction — or learn who already holds it. The claim's id is the
+        //    number itself, so a second, different transaction can never hold it too.
+        var claimId = $"{registerId}:{walletAddress}:{expectedSequence}";
+        try
+        {
+            await _claims.InsertOneAsync(new WalletSequenceClaimDocument
+            {
+                Id = claimId,
+                RegisterId = registerId,
+                WalletAddress = walletAddress,
+                SequenceNumber = expectedSequence,
+                TransactionId = transactionId,
+                ClaimedAt = DateTimeOffset.UtcNow
+            }, cancellationToken: ct);
+        }
+        catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        {
+            var holder = await _claims.Find(c => c.Id == claimId).FirstOrDefaultAsync(ct);
+            if (!string.Equals(holder?.TransactionId, transactionId, StringComparison.Ordinal))
+            {
+                _logger.LogWarning(
+                    "Sequence {Sequence} for wallet {WalletAddress} on register {RegisterId} is held by another transaction — replay refused",
+                    expectedSequence, walletAddress, registerId);
+                return false;
+            }
+
+            // The same transaction again: idempotent. Repair the counter if a crash between claim and advance
+            // left it one behind.
+            await AdvanceAsync(registerId, walletAddress, expectedSequence, ct);
+            return await GetSequenceNumberAsync(registerId, walletAddress, ct) >= expectedSequence;
+        }
+
+        // 2. Advance the counter — only from lastKnown == expectedSequence - 1 (no gaps).
+        if (await AdvanceAsync(registerId, walletAddress, expectedSequence, ct))
+            return true;
+
+        // A gap or a lost race: release the claim so the number stays available to its rightful transaction.
+        await _claims.DeleteOneAsync(c => c.Id == claimId && c.TransactionId == transactionId, ct);
+        return false;
+    }
+
+    /// <summary>
+    /// Moves the counter from <paramref name="expectedSequence"/> - 1 to <paramref name="expectedSequence"/>,
+    /// atomically; creates it at 1 for a wallet's first transaction. False when the counter is elsewhere.
+    /// </summary>
+    private async Task<bool> AdvanceAsync(string registerId, string walletAddress, ulong expectedSequence, CancellationToken ct)
+    {
         var expectedPrevious = expectedSequence - 1;
 
         // Atomic: only increment if current value matches expectedPrevious
@@ -135,6 +194,21 @@ public class WalletSequenceRepository : IWalletSequenceRepository
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Which transaction holds a wallet sequence number (SEC-016 PR 11c). <c>Id</c> is
+    /// <c>{registerId}:{walletAddress}:{sequence}</c>, so a number has at most one holder.
+    /// </summary>
+    internal class WalletSequenceClaimDocument
+    {
+        [BsonId]
+        public string Id { get; set; } = string.Empty;
+        public string RegisterId { get; set; } = string.Empty;
+        public string WalletAddress { get; set; } = string.Empty;
+        public ulong SequenceNumber { get; set; }
+        public string TransactionId { get; set; } = string.Empty;
+        public DateTimeOffset ClaimedAt { get; set; }
     }
 
     /// <summary>

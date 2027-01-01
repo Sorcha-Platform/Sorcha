@@ -648,10 +648,37 @@ message VoteResponse {
 The proto `Signature` gains `signed_by = 4` (appended), mapped both ways (`ConsensusEngine.MapTransactionToProto`,
 `ValidatorGrpcService.MapProtoToTransaction`; empty ⇔ no claim). Before it, a confirming validator
 re-ran the full engine on received transactions with no `SignedBy`, so it could not apply the address
-anchor, replay protection or revocation authority. **Still missing from the proto `Transaction`:** the
-sequence number, previous transaction id and recipients — so a confirmer still reports
-`VAL_REPLAY_001` ("sequence number > 0") on every non-exempt transaction it re-validates [tested in a
-probe, not pinned]. Multi-validator confirmation has that pre-existing gap.
+anchor, replay protection or revocation authority.
+
+### Sequence number, previous transaction and recipients over gRPC (SEC-016 PR 11c)
+
+The proto `Transaction` gains `sequence_number = 12`, `previous_transaction_id = 13` and
+`recipients_wallets = 14` (appended; zero/empty ⇔ absent), mapped both ways. Without them every
+confirmer saw `SequenceNumber = 0` and refused each non-exempt transaction with `VAL_REPLAY_001`, so **no
+multi-validator docket could seal**.
+
+**How a confirmer's sequence store stays in step with the proposer's.** Each validator keeps its own
+store (Mongo, node-local; the sequence number is not on the ledger). A number is **claimed by exactly one
+transaction** (`wallet_sequence_claims`, id `{register}:{wallet}:{sequence}`), and the counter only moves
+from `n-1` to `n`:
+- the proposer claims on submission, each confirmer on first sight (gossip or a vote request);
+- **re-validating the same transaction is idempotent** (a vote retry, `RequestVote` then
+  `ValidateDocket`, a docket re-proposed after a failed round) — it used to be refused the second time;
+- a **different** transaction reusing a number is refused (`VAL_REPLAY_002`) on every node;
+- a gap is refused and releases its claim, so the rightful transaction is not later mistaken for a replay;
+- a claim whose counter did not advance (crash between the two writes) is repaired by the same transaction.
+
+Sealing does not commit anything further: a number consumed for a docket that fails consensus stays with
+its transaction, which passes again when re-proposed. **Known limits:** a validator that joins late, or
+loses its store, starts at 0 and refuses a wallet's next number as a gap — the ledger carries no sequence
+numbers to seed it from; and `DocketConfirmer`'s parallel validation can reorder two transactions from one
+wallet (it is reached only by `ReceiveConfirmedDocket`, which no client calls). `SequenceNumber` is outside
+the signature (pattern 23), so this is replay protection for the *signed* transaction, not a signed order.
+
+Proven by `MultiValidatorConsensusTests` (three validators, each with a real `ValidationEngine`, a real
+Mongo store and a real `ConsensusEngine`; confirmers served by the real `ValidatorGrpcService` over
+in-process gRPC): ordinary, governance-shaped and genesis-shaped dockets seal; a replayed number is
+refused by both confirmers; the same docket voted twice seals twice.
 
 **Deploy order (SEC-016 PR 10):** Peers, then Register, then validators — all validators together.
 

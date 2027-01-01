@@ -203,7 +203,7 @@ public class ValidationEngineSignerAddressAnchorTests
         public Task<ulong> GetSequenceNumberAsync(string registerId, string walletAddress, CancellationToken ct = default) =>
             Task.FromResult(Last(registerId, walletAddress));
 
-        public Task<bool> ValidateAndIncrementAsync(string registerId, string walletAddress, ulong expectedSequence, CancellationToken ct = default)
+        public Task<bool> ValidateAndIncrementAsync(string registerId, string walletAddress, ulong expectedSequence, string transactionId, CancellationToken ct = default)
         {
             if (expectedSequence == 0 || Last(registerId, walletAddress) != expectedSequence - 1)
                 return Task.FromResult(false);

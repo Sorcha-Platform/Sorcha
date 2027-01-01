@@ -215,6 +215,13 @@ message Transaction {
   string payload_hash = 9;
   TransactionPriority priority = 10;
   map<string, string> metadata = 11;
+  // SEC-016 PR 11c (appended): the fields a confirming validator's engine reads and the proposer's had.
+  // Without them every confirmer saw SequenceNumber = 0 and refused each non-exempt transaction with
+  // VAL_REPLAY_001, so no multi-validator docket could seal. Zero / empty means absent, so an older
+  // proposer's transactions keep today's shape.
+  uint64 sequence_number = 12;
+  string previous_transaction_id = 13;
+  repeated string recipients_wallets = 14;
 }
 
 enum TransactionPriority {

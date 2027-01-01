@@ -374,6 +374,17 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
    claim cannot consume the named wallet's sequence number; a `SignedBy` with whitespace or
    non-printable-ASCII characters is refused. Confirming validators do not receive `SignedBy` over
    gRPC, so on them `VAL_SIG_004`, replay and `VAL_REV_005` see no claim — PR 10e.
+10. **Chain fields over gRPC and confirmer replay (as built, PR 11c; consensus-affecting).** The proto
+   `Transaction` gains `sequence_number`, `previous_transaction_id` and `recipients_wallets` (appended,
+   12–14). Without them no multi-validator docket could seal (`VAL_REPLAY_001` on every confirmer;
+   reproduced red by the new multi-validator test before the change). **Decision:** each validator keeps its
+   own node-local store, and a sequence number is *claimed by one transaction*: re-validating that
+   transaction is idempotent, a different transaction reusing it is refused, a gap is refused without
+   keeping a claim. **Not chosen:** deriving the expected number from the ledger (it is not persisted there)
+   or committing on seal (a confirmer never learns reliably that a docket it voted on sealed).
+   **Consequence [read]:** a validator that joins late or loses its store refuses a wallet's next number as a
+   gap. Also found: the proposer does not count its own approval (`approvals / validators`), so two
+   validators can never reach the default > 50 % threshold; three is the minimum.
 
 ## 5. Interaction with SEC-018
 
