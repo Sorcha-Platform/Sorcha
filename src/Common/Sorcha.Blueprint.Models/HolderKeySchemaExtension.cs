@@ -60,6 +60,16 @@ public sealed class HolderKeySchemaExtension
         ["holderJwk", "encryptionPublicKey", "algorithm"];
 
     /// <summary>
+    /// SEC-016 PR 9: the sibling pointers that carry the key-binding statement of an ML-KEM-768
+    /// <c>encryptionPublicKey</c> (the same fields a v2 participant record publishes). Written only when
+    /// the wallet holds an envelope-encryption key; the issuer refuses an ML-KEM carried key without a
+    /// binding that verifies. Not part of <see cref="CarriedLeafNames"/>: a legacy (classical) carried
+    /// key has none, and the server-side check is the guarantee.
+    /// </summary>
+    public static IReadOnlyList<string> CarriedBindingLeafNames { get; } =
+        ["keyVersion", "binding", "signingPublicKey", "signingAlgorithm"];
+
+    /// <summary>
     /// Attempts to read the <c>x-holder-key</c> extension from a JSON Schema element. Returns
     /// <see langword="false"/> when absent or malformed — a broken declaration must not block a
     /// citizen's submission, since the server-side fail-closed still protects correctness.

@@ -115,6 +115,11 @@
             FormContext.SetValue($"{Control.Scope}/holderJwk", keys.HolderJwk);
             FormContext.SetValue($"{Control.Scope}/encryptionPublicKey", keys.EncryptionPublicKey);
             FormContext.SetValue($"{Control.Scope}/algorithm", keys.Algorithm);
+            // SEC-016: an ML-KEM encryption key travels with its key-binding statement.
+            foreach (var (leaf, value) in keys.BindingLeaves())
+            {
+                FormContext.SetValue($"{Control.Scope}/{leaf}", value);
+            }
 
             _state = State.Captured;
         }

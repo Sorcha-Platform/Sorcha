@@ -37,9 +37,44 @@ public sealed class HolderKeysView
     /// <summary>Base64 wallet public key used to wrap the on-register AEAD envelope.</summary>
     public string EncryptionPublicKey { get; set; } = string.Empty;
 
-    /// <summary>Delivery algorithm: <c>ED25519</c> or <c>NISTP256</c>.</summary>
+    /// <summary>Delivery algorithm: <c>ML-KEM-768</c> (bound envelope key) or legacy <c>ED25519</c> / <c>NISTP256</c>.</summary>
     public string Algorithm { get; set; } = string.Empty;
 
     /// <summary>The citizen's resolved wallet address.</summary>
     public string WalletAddress { get; set; } = string.Empty;
+
+    /// <summary>SEC-016: the envelope key's version (ML-KEM only).</summary>
+    public int? KeyVersion { get; set; }
+
+    /// <summary>SEC-016: base64 key-binding signature the issuer verifies (ML-KEM only).</summary>
+    public string? Binding { get; set; }
+
+    /// <summary>SEC-016: base64 signing public key that made the binding (ML-KEM only).</summary>
+    public string? SigningPublicKey { get; set; }
+
+    /// <summary>SEC-016: canonical algorithm of that signing key (ML-KEM only).</summary>
+    public string? SigningAlgorithm { get; set; }
+
+    /// <summary>
+    /// SEC-016: the key-binding leaves a renderer writes beside <c>encryptionPublicKey</c>, named by
+    /// <see cref="Sorcha.Blueprint.Models.HolderKeySchemaExtension.CarriedBindingLeafNames"/>. Empty for a
+    /// legacy (unbound) key. Both the holder-key and device-key renderers write these, so the issuer can
+    /// verify the carried key is the wallet's own before wrapping to it.
+    /// </summary>
+    public IEnumerable<(string Leaf, object Value)> BindingLeaves()
+    {
+        if (KeyVersion is not { } keyVersion
+            || string.IsNullOrEmpty(Binding)
+            || string.IsNullOrEmpty(SigningPublicKey)
+            || string.IsNullOrEmpty(SigningAlgorithm))
+        {
+            yield break;
+        }
+
+        var names = Sorcha.Blueprint.Models.HolderKeySchemaExtension.CarriedBindingLeafNames;
+        yield return (names[0], keyVersion);
+        yield return (names[1], Binding);
+        yield return (names[2], SigningPublicKey);
+        yield return (names[3], SigningAlgorithm);
+    }
 }

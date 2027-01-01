@@ -31,6 +31,7 @@ public sealed class HolderKeyService : IHolderKeyService
 {
     private readonly IWalletRepository _repository;
     private readonly IPurposeKeyCustodian _purposeKeys;
+    private readonly IEnvelopeKeyCustodian _envelopeKeys;
     private readonly IDistributedCache _cache;
     private readonly ILogger<HolderKeyService> _logger;
 
@@ -41,11 +42,13 @@ public sealed class HolderKeyService : IHolderKeyService
     public HolderKeyService(
         IWalletRepository repository,
         IPurposeKeyCustodian purposeKeys,
+        IEnvelopeKeyCustodian envelopeKeys,
         IDistributedCache cache,
         ILogger<HolderKeyService> logger)
     {
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _purposeKeys = purposeKeys ?? throw new ArgumentNullException(nameof(purposeKeys));
+        _envelopeKeys = envelopeKeys ?? throw new ArgumentNullException(nameof(envelopeKeys));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -148,6 +151,27 @@ public sealed class HolderKeyService : IHolderKeyService
             throw new KeyNotFoundException($"Wallet {walletAddress} has no public key for AEAD delivery");
         }
 
+        // SEC-016 PR 9: the envelope-encryption key, with the binding statement the issuer verifies
+        // (the same fields a v2 participant record publishes). Never the signing key when one is held.
+        var envelopeKey = await _envelopeKeys.GetActiveAsync(wallet.Address, ct);
+        if (envelopeKey is not null)
+        {
+            _logger.LogInformation(
+                "Resolved citizen delivery keys for wallet {Address} (bound envelope key v{KeyVersion})",
+                walletAddress, envelopeKey.KeyVersion);
+
+            return new CitizenHolderDeliveryKeys(
+                holderJwk,
+                Convert.ToBase64String(envelopeKey.PublicKey),
+                Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(envelopeKey.Algorithm).CanonicalName,
+                walletAddress,
+                KeyVersion: envelopeKey.KeyVersion,
+                Binding: Convert.ToBase64String(envelopeKey.BindingSignature),
+                SigningPublicKey: wallet.PublicKey,
+                SigningAlgorithm: envelopeKey.BindingSigningAlgorithm);
+        }
+
+        // Legacy: a wallet with no envelope key (P-256, KMS-resident) carries its own signing key.
         var algorithm = NormaliseDeliveryAlgorithm(wallet.Algorithm);
 
         _logger.LogInformation(

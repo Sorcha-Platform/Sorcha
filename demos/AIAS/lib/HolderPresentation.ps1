@@ -234,7 +234,10 @@ function Complete-SorchaWalletPresentation {
     # holder key (holderKeySourceField "/holderKeys/holderJwk" on the identity blueprint), so its
     # cnf.jwk resolves to this key and the sign-kb endpoint signs on the applicant's behalf.
     $holderKeys = Invoke-SorchaApi -Method GET -Uri "$ApiBase/v1/wallet/holder-keys" -Headers $Applicant.Session.Headers
-    $joseAlg = Get-JoseAlgorithmForWalletAlgorithm -WalletAlgorithm $holderKeys.algorithm
+    # The KB-JWT is signed by the HOLDER key, so its algorithm comes from the holder JWK. The
+    # answer's `algorithm` is the DELIVERY key's, which SEC-016 PR 9 made ML-KEM-768.
+    $holderAlgorithm = if ($holderKeys.holderJwk.kty -eq 'OKP') { 'ED25519' } else { 'ES256' }
+    $joseAlg = Get-JoseAlgorithmForWalletAlgorithm -WalletAlgorithm $holderAlgorithm
     $kid = Get-JwkThumbprint -Jwk $holderKeys.holderJwk
 
     $header = [ordered]@{ alg = $joseAlg; typ = 'kb+jwt'; kid = $kid }

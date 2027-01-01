@@ -35,6 +35,7 @@ public sealed class HolderKeyServiceTests
         _service = new HolderKeyService(
             _repoMock.Object,
             _purposeKeysMock.Object,
+            Mock.Of<IEnvelopeKeyCustodian>(), // no envelope key: the legacy delivery-key path (SEC-016 PR 9)
             _cache,
             Mock.Of<ILogger<HolderKeyService>>());
     }

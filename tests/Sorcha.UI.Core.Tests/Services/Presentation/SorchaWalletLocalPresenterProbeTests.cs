@@ -54,7 +54,8 @@ public class SorchaWalletLocalPresenterProbeTests
 
     private static (SorchaWalletLocalPresenter Presenter, CapturingHandler Http,
         Mock<IHolderKeyClient> Keys, Mock<ICredentialApiService> Creds)
-        Build(string requestObjectJwt, string baseAddress = "https://unit.test/")
+        Build(string requestObjectJwt, string baseAddress = "https://unit.test/",
+            string holderJwk = """{"kty":"OKP","crv":"Ed25519","x":"abc"}""", string deliveryAlgorithm = "ED25519")
     {
         var handler = new CapturingHandler(req =>
             req.RequestUri!.PathAndQuery.Contains("/request-object")
@@ -65,8 +66,8 @@ public class SorchaWalletLocalPresenterProbeTests
         keys.Setup(k => k.GetHolderKeysAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new HolderKeysView
             {
-                HolderJwk = JsonDocument.Parse("""{"kty":"OKP","crv":"Ed25519","x":"abc"}""").RootElement,
-                Algorithm = "ED25519",
+                HolderJwk = JsonDocument.Parse(holderJwk).RootElement,
+                Algorithm = deliveryAlgorithm,
                 WalletAddress = "ws1qcitizen",
                 EncryptionPublicKey = "pk",
             });
@@ -102,6 +103,22 @@ public class SorchaWalletLocalPresenterProbeTests
         candidate.JoseAlgorithm.Should().Be("EdDSA");
         candidate.WalletAddress.Should().Be("ws1qcitizen");
         candidate.CredentialId.Should().Be("urn:uuid:c1");
+    }
+
+    [Theory]
+    [InlineData("""{"kty":"OKP","crv":"Ed25519","x":"abc"}""", "EdDSA")]
+    [InlineData("""{"kty":"EC","crv":"P-256","x":"abc","y":"def"}""", "ES256")]
+    public async Task ProbeAsync_TheJoseAlgorithmIsTheHolderKeys_NotTheDeliveryKeys(string holderJwk, string expected)
+    {
+        // SEC-016 PR 9: holder-keys now answers the ML-KEM-768 envelope key as the DELIVERY key. The
+        // KB-JWT is signed by the holder key, so its alg must come from the holder JWK. Mapping the
+        // delivery algorithm (as before) would refuse every local presentation from such a wallet.
+        var (presenter, _, _, _) = Build(BuildRequestObjectJwt(), holderJwk: holderJwk, deliveryAlgorithm: "ML-KEM-768");
+
+        var candidate = await presenter.ProbeAsync(DeepLink());
+
+        candidate.Should().NotBeNull();
+        candidate!.JoseAlgorithm.Should().Be(expected);
     }
 
     [Fact]

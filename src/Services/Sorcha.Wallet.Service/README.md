@@ -459,6 +459,10 @@ companion, soft-deleted reactivation) and stored encrypted; the service keeps no
 
   The three readers above pass `wrapVersion`, the group's `groupId` and the recorded address through.
   The KEM secret and the KEK are zeroed after use.
+- **F137 holder keys carry the envelope key (SEC-016 PR 9).** `GET /api/v1/wallet/holder-keys`
+  answers the wallet's ML-KEM-768 envelope key as the delivery key, with `keyVersion`, `binding`,
+  `signingPublicKey` and `signingAlgorithm`, when it holds one; a wallet without one (P-256,
+  KMS-resident) answers its signing key as before. See API-DOCUMENTATION.md.
 - **The only classical unwrap is `LegacyEnvelopeDecryptor`** (`Sorcha.Cryptography.Core`, boundary B11):
   X25519 sealed box (Ed25519) and Sorcha ECIES (P-256), **decrypt only** — a reflection test pins that it
   has no encrypt member. `CryptoModule.DecryptAsync` routes its classical arms there.

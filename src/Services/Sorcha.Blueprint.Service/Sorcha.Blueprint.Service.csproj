@@ -2,6 +2,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Sorcha.Blueprint.Service.Tests" />
+    <!-- SEC-016 PR 9: the F137 carried-key chain test drives ResolveCarriedHolderKeys / ToCarriedRecipient. -->
+    <InternalsVisibleTo Include="Sorcha.Cli.ContractTests" />
   </ItemGroup>
 
   <ItemGroup>

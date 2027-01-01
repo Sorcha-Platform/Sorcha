@@ -568,14 +568,13 @@ public class PublicKeyResolutionTests
     {
         // FR-012/FR-014: register misses → the carried holder JWK binds cnf and the carried
         // encryption key is injected so the credential disclosure encrypts to the citizen.
+        // SEC-016 PR 9: the carried key is now held to the register rule (the wallet's own bound KEM
+        // key), so this uses a REAL wallet and the keys its Wallet Service hands the renderer. It used a
+        // random 32-byte "ED25519" key under a made-up address, which is now refused (VAL_RUNTIME_CRED_006).
         var service = CreateService();
         const string instanceId = "xnode-instance-2";
         const string registerId = "register-x2";
-        const string citizenWallet = "ws1qcitizen2";
-
-        var encKeyBytes = new byte[32];
-        new Random(137).NextBytes(encKeyBytes);
-        var encKeyBase64 = Convert.ToBase64String(encKeyBytes);
+        var (citizenWallet, carriedKeys, encKeyBytes) = await RealCitizenAsync();
 
         var blueprint = CreateSorchaLocalWalletBlueprint(citizenWallet);
         var action = blueprint.Actions!.First(a => a.Id == 1);
@@ -624,15 +623,7 @@ public class PublicKeyResolutionTests
             PayloadData = new Dictionary<string, object>
             {
                 ["field1"] = "value1",
-                ["holderKeys"] = new Dictionary<string, object>
-                {
-                    ["holderJwk"] = new Dictionary<string, object>
-                    {
-                        ["kty"] = "EC", ["crv"] = "P-256", ["x"] = "AAA", ["y"] = "BBB"
-                    },
-                    ["encryptionPublicKey"] = encKeyBase64,
-                    ["algorithm"] = "ED25519"
-                }
+                ["holderKeys"] = carriedKeys
             }
         };
 
@@ -646,8 +637,162 @@ public class PublicKeyResolutionTests
         capturedGroups.Should().NotBeNull();
         var recipient = capturedGroups!.SelectMany(g => g.Recipients).FirstOrDefault(r => r.WalletAddress == citizenWallet);
         recipient.Should().NotBeNull();
-        recipient!.Source.Should().Be(KeySource.External);
+        recipient!.Source.Should().Be(KeySource.Carried, "a verified carried key is kept apart from sender-supplied external keys");
         recipient.PublicKey.Should().BeEquivalentTo(encKeyBytes);
+        recipient.Algorithm.Should().Be(WalletNetworks.ML_KEM_768);
+        recipient.KeyVersion.Should().Be(1, "the bound key's version reaches the wrap");
+    }
+
+    [Theory]
+    [InlineData("substituted")]   // F9: another wallet's KEM key under the victim's binding
+    [InlineData("unbound")]       // a KEM key with its binding leaves stripped
+    [InlineData("foreign-signing")] // a signing key that is not the recipient's own
+    public async Task SorchaLocalWallet_ACarriedKeyThatIsNotTheRecipientsOwn_IsRefused_AndIssuesNothing(string attack)
+    {
+        // SEC-016 design §3.2: "F137 carried keys must carry the same statement, or they are refused."
+        var service = CreateService();
+        const string instanceId = "xnode-instance-attack";
+        const string registerId = "register-xa";
+        var (citizenWallet, carriedKeys, _) = await RealCitizenAsync();
+        var (attackerWallet, attackerKeys, _) = await RealCitizenAsync();
+
+        switch (attack)
+        {
+            case "substituted":
+                carriedKeys["encryptionPublicKey"] = attackerKeys["encryptionPublicKey"];
+                break;
+            case "unbound":
+                foreach (var leaf in Sorcha.Blueprint.Models.HolderKeySchemaExtension.CarriedBindingLeafNames)
+                    carriedKeys.Remove(leaf);
+                break;
+            case "foreign-signing":
+                var attacker = (await _walletRepository.GetByAddressAsync(attackerWallet))!;
+                carriedKeys["encryptionPublicKey"] = attacker.PublicKey!;
+                carriedKeys["algorithm"] = "ED25519";
+                break;
+        }
+
+        var blueprint = CreateSorchaLocalWalletBlueprint(citizenWallet);
+        var action = blueprint.Actions!.First(a => a.Id == 1);
+        var instance = CreateTestInstance(instanceId, blueprint.Id, registerId,
+            new Dictionary<string, string> { ["citizen"] = citizenWallet });
+        SetupCommonMocks(instanceId, instance, blueprint, action);
+        SetupRoutingAndDisclosure(blueprint, action);
+        SetupFullTransactionFlow(instance);
+        _mockRegisterClient
+            .Setup(x => x.ResolvePublicKeyAsync(registerId, citizenWallet, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((PublicKeyResolution?)null);
+
+        var act = () => service.ExecuteAsync(instanceId, 1, new ActionSubmissionRequest
+        {
+            BlueprintId = blueprint.Id,
+            ActionId = "1",
+            SenderWallet = citizenWallet,
+            RegisterAddress = registerId,
+            PayloadData = new Dictionary<string, object> { ["field1"] = "value1", ["holderKeys"] = carriedKeys }
+        }, "test-token");
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("VAL_RUNTIME_CRED_006");
+        _mockWalletClient.Verify(x => x.IssueCredentialAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(),
+            It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<List<string>?>(), It.IsAny<string?>(),
+            It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<bool>(),
+            It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<JsonElement?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()),
+            Times.Never, "a credential is never minted for a recipient it cannot be delivered to safely");
+    }
+
+    [Fact]
+    public async Task SorchaLocalWallet_ALegacyCarriedSigningKey_ThatIsTheRecipientsOwn_StillResolves()
+    {
+        // A wallet with no envelope key (P-256 / KMS) carries its own signing key. It is the wallet's
+        // own (it encodes to the address), so it resolves here; whether a CLASSICAL wrap may be made is
+        // the register's policy (PR 9d), not this check.
+        var service = CreateService();
+        const string instanceId = "xnode-instance-legacy";
+        const string registerId = "register-xl";
+        var (citizenWallet, carriedKeys, _) = await RealCitizenAsync();
+        var citizen = (await _walletRepository.GetByAddressAsync(citizenWallet))!;
+        foreach (var leaf in Sorcha.Blueprint.Models.HolderKeySchemaExtension.CarriedBindingLeafNames)
+            carriedKeys.Remove(leaf);
+        carriedKeys["encryptionPublicKey"] = citizen.PublicKey!;
+        carriedKeys["algorithm"] = "ED25519";
+
+        var blueprint = CreateSorchaLocalWalletBlueprint(citizenWallet);
+        var action = blueprint.Actions!.First(a => a.Id == 1);
+        var instance = CreateTestInstance(instanceId, blueprint.Id, registerId,
+            new Dictionary<string, string> { ["citizen"] = citizenWallet });
+        SetupCommonMocks(instanceId, instance, blueprint, action);
+        SetupRoutingAndDisclosure(blueprint, action);
+        SetupFullTransactionFlow(instance);
+        _mockRegisterClient
+            .Setup(x => x.ResolvePublicKeyAsync(registerId, citizenWallet, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((PublicKeyResolution?)null);
+        _mockWalletClient
+            .Setup(x => x.IssueCredentialAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(),
+                It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<List<string>?>(), It.IsAny<string?>(),
+                It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<bool>(),
+                It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<JsonElement?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CredentialIssuanceResult
+            {
+                CredentialId = "urn:uuid:cred-l", Type = "AssuredIdentityCredential", IssuerDid = citizenWallet,
+                SubjectDid = citizenWallet, Claims = new Dictionary<string, object>(), RawToken = "eyJ.tok.en", IssuedAt = DateTimeOffset.UtcNow
+            });
+        DisclosureGroup[]? capturedGroups = null;
+        _mockEncryptionPipeline
+            .Setup(x => x.EncryptDisclosedPayloadsAsync(It.IsAny<DisclosureGroup[]>(), It.IsAny<CancellationToken>()))
+            .Callback<DisclosureGroup[], CancellationToken>((groups, _) => capturedGroups = groups)
+            .ReturnsAsync(EncryptionResult.Succeeded(CreateTestEncryptedGroups(citizenWallet)));
+
+        await service.ExecuteAsync(instanceId, 1, new ActionSubmissionRequest
+        {
+            BlueprintId = blueprint.Id,
+            ActionId = "1",
+            SenderWallet = citizenWallet,
+            RegisterAddress = registerId,
+            PayloadData = new Dictionary<string, object> { ["field1"] = "value1", ["holderKeys"] = carriedKeys }
+        }, "test-token");
+
+        var recipient = capturedGroups!.SelectMany(g => g.Recipients).Single(r => r.WalletAddress == citizenWallet);
+        recipient.Source.Should().Be(KeySource.Carried);
+        recipient.Algorithm.Should().Be(WalletNetworks.ED25519);
+        recipient.KeyVersion.Should().BeNull();
+    }
+
+    private readonly Sorcha.Wallet.Core.Repositories.Implementation.InMemoryWalletRepository _walletRepository = new();
+
+    /// <summary>
+    /// A real ED25519 wallet and the carried leaves a renderer writes from its holder-keys answer: the
+    /// bound ML-KEM-768 envelope key with its key-binding statement (SEC-016 PR 9).
+    /// </summary>
+    private async Task<(string Address, Dictionary<string, object> CarriedKeys, byte[] KemPublicKey)> RealCitizenAsync()
+    {
+        var crypto = new Sorcha.Cryptography.Core.CryptoModule();
+        var kms = new Sorcha.Wallet.Core.Services.Implementation.KeyManagementService(
+            new Sorcha.Wallet.Core.Encryption.Providers.LocalEncryptionProvider(Mock.Of<ILogger<Sorcha.Wallet.Core.Encryption.Providers.LocalEncryptionProvider>>()),
+            crypto, new Sorcha.Cryptography.Utilities.WalletUtilities(), Mock.Of<ILogger<Sorcha.Wallet.Core.Services.Implementation.KeyManagementService>>());
+        var manager = new Sorcha.Wallet.Core.Services.Implementation.WalletManager(
+            kms,
+            new Sorcha.Wallet.Core.Services.Implementation.TransactionService(crypto, new Sorcha.Cryptography.Core.HashProvider(), Mock.Of<ILogger<Sorcha.Wallet.Core.Services.Implementation.TransactionService>>()),
+            new Sorcha.Wallet.Core.Services.Implementation.DelegationService(_walletRepository, Mock.Of<ILogger<Sorcha.Wallet.Core.Services.Implementation.DelegationService>>()),
+            _walletRepository,
+            new Sorcha.Wallet.Core.Events.Publishers.InMemoryEventPublisher(Mock.Of<ILogger<Sorcha.Wallet.Core.Events.Publishers.InMemoryEventPublisher>>()),
+            Mock.Of<ILogger<Sorcha.Wallet.Core.Services.Implementation.WalletManager>>(),
+            Mock.Of<Sorcha.Wallet.Core.Services.Interfaces.IRecoveryKeyService>());
+        var (wallet, _) = await manager.CreateWalletAsync("citizen", "ED25519", "owner", "tenant", wordCount: 12);
+        var kem = (await _walletRepository.GetEncryptionKeysAsync(wallet.Address)).Single();
+
+        var carried = new Dictionary<string, object>
+        {
+            ["holderJwk"] = new Dictionary<string, object> { ["kty"] = "EC", ["crv"] = "P-256", ["x"] = "AAA", ["y"] = "BBB" },
+            ["encryptionPublicKey"] = kem.PublicKey,
+            ["algorithm"] = "ML-KEM-768",
+            ["keyVersion"] = kem.KeyVersion,
+            ["binding"] = kem.BindingSignature,
+            ["signingPublicKey"] = wallet.PublicKey!,
+            ["signingAlgorithm"] = wallet.Algorithm
+        };
+        return (wallet.Address, carried, Convert.FromBase64String(kem.PublicKey));
     }
 
     [Fact]
@@ -667,7 +812,7 @@ public class PublicKeyResolutionTests
         var service = CreateService(statusLists.Object);
         const string instanceId = "status-instance";
         const string registerId = "register-s";
-        const string citizenWallet = "ws1qcitizen3";
+        var (citizenWallet, carriedKeys, _) = await RealCitizenAsync(); // SEC-016 PR 9: a real, bound carried key
 
         var blueprint = CreateSorchaLocalWalletBlueprint(citizenWallet);
         var action = blueprint.Actions!.First(a => a.Id == 1);
@@ -702,7 +847,6 @@ public class PublicKeyResolutionTests
             .Setup(x => x.EncryptDisclosedPayloadsAsync(It.IsAny<DisclosureGroup[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(EncryptionResult.Succeeded(CreateTestEncryptedGroups(citizenWallet)));
 
-        var encKey = Convert.ToBase64String(new byte[32]);
         await service.ExecuteAsync(instanceId, 1, new ActionSubmissionRequest
         {
             BlueprintId = blueprint.Id,
@@ -712,12 +856,7 @@ public class PublicKeyResolutionTests
             PayloadData = new Dictionary<string, object>
             {
                 ["field1"] = "value1",
-                ["holderKeys"] = new Dictionary<string, object>
-                {
-                    ["holderJwk"] = new Dictionary<string, object> { ["kty"] = "EC", ["crv"] = "P-256", ["x"] = "AAA", ["y"] = "BBB" },
-                    ["encryptionPublicKey"] = encKey,
-                    ["algorithm"] = "ED25519"
-                }
+                ["holderKeys"] = carriedKeys
             }
         }, "test-token");
 

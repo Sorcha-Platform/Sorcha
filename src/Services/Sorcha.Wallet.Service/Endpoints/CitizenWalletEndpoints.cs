@@ -71,7 +71,9 @@ public static class CitizenWalletEndpoints
             .WithDescription(
                 "Feature 137 (cross-node submission). Resolves the caller's slot-108 holder public " +
                 "JWK (for the SD-JWT cnf binding) and wallet encryption public key (for the on-register " +
-                "AEAD envelope) from the citizen JWT. Used by the HolderKeyRenderer to auto-fill the " +
+                "AEAD envelope) from the citizen JWT. SEC-016: the encryption key is the wallet's ML-KEM-768 " +
+                "envelope key with its key-binding statement (keyVersion, binding, signingPublicKey, " +
+                "signingAlgorithm) when it holds one. Used by the HolderKeyRenderer to auto-fill the " +
                 "cross-node submission key field. Public material only — never a private key. " +
                 "404 when no wallet resolves for the caller (indistinguishable from non-existence).")
             .Produces<HolderKeysResponse>(StatusCodes.Status200OK)
@@ -588,13 +590,7 @@ public static class CitizenWalletEndpoints
         try
         {
             var keys = await holderKeys.GetDeliveryKeysAsync(citizenWallet, ct);
-            return Results.Ok(new HolderKeysResponse
-            {
-                HolderJwk = keys.HolderJwk,
-                EncryptionPublicKey = keys.EncryptionPublicKey,
-                Algorithm = keys.Algorithm,
-                WalletAddress = keys.WalletAddress
-            });
+            return Results.Ok(HolderKeysResponse.From(keys));
         }
         catch (KeyNotFoundException)
         {
@@ -912,12 +908,44 @@ public sealed class HolderKeysResponse
     /// <summary>Slot-108 holder public JWK for the SD-JWT <c>cnf</c> binding.</summary>
     public required System.Text.Json.JsonElement HolderJwk { get; init; }
 
-    /// <summary>Base64 wallet public key used to wrap the on-register AEAD envelope.</summary>
+    /// <summary>Base64 public key used to wrap the on-register AEAD envelope.</summary>
     public required string EncryptionPublicKey { get; init; }
 
-    /// <summary>Delivery algorithm: <c>ED25519</c> or <c>NISTP256</c>.</summary>
+    /// <summary>
+    /// Delivery algorithm: <c>ML-KEM-768</c> (the wallet's bound envelope-encryption key, SEC-016), or
+    /// <c>ED25519</c> / <c>NISTP256</c> (legacy: the wallet's signing key, for a wallet without one).
+    /// </summary>
     public required string Algorithm { get; init; }
 
     /// <summary>The citizen's resolved wallet address.</summary>
     public required string WalletAddress { get; init; }
+
+    /// <summary>Envelope key version. ML-KEM only; omitted otherwise.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? KeyVersion { get; init; }
+
+    /// <summary>Base64 key-binding signature over the envelope key. ML-KEM only; omitted otherwise.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Binding { get; init; }
+
+    /// <summary>Base64 signing public key that made the binding (the wallet's own). ML-KEM only.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? SigningPublicKey { get; init; }
+
+    /// <summary>Canonical algorithm of the binding's signing key. ML-KEM only.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? SigningAlgorithm { get; init; }
+
+    /// <summary>The wire answer for a citizen's delivery keys (the one mapping the endpoint uses).</summary>
+    public static HolderKeysResponse From(Sorcha.Wallet.Service.Services.Interfaces.CitizenHolderDeliveryKeys keys) => new()
+    {
+        HolderJwk = keys.HolderJwk,
+        EncryptionPublicKey = keys.EncryptionPublicKey,
+        Algorithm = keys.Algorithm,
+        WalletAddress = keys.WalletAddress,
+        KeyVersion = keys.KeyVersion,
+        Binding = keys.Binding,
+        SigningPublicKey = keys.SigningPublicKey,
+        SigningAlgorithm = keys.SigningAlgorithm
+    };
 }

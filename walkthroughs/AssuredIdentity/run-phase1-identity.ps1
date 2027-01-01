@@ -168,6 +168,11 @@ $payloadData.holderKeys = @{
     encryptionPublicKey = $holderKeys.encryptionPublicKey
     algorithm           = $holderKeys.algorithm
 }
+# SEC-016 PR 9: an ML-KEM-768 delivery key travels with its key-binding statement; the issuer
+# refuses a KEM key without one (VAL_RUNTIME_CRED_006). Legacy (classical) answers carry none.
+foreach ($leaf in 'keyVersion', 'binding', 'signingPublicKey', 'signingAlgorithm') {
+    if ($null -ne $holderKeys.$leaf) { $payloadData.holderKeys[$leaf] = $holderKeys.$leaf }
+}
 Write-WtInfo "Holder keys captured ($($holderKeys.algorithm)) — credential will be bound + delivered to wallet $($holderKeys.walletAddress)"
 
 $null = Invoke-SorchaAction `
