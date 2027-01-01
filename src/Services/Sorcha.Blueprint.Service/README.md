@@ -679,7 +679,10 @@ NIST P-256 recipient gets its own reason (P-256 wallets hold no envelope key). T
 live in `Sorcha.Cryptography.Utilities.KeyWrapEligibility`. The check runs before the async encryption
 offload, so the caller gets the refusal, not a 202. An unreadable policy is read as post-quantum only.
 Disclosed data on a non-DevMode register never reaches the plaintext transaction builder: if the
-encryption block did not run (for example no pipeline is configured), the submission is refused.
+encryption block did not run (for example no pipeline is configured), the submission is refused. An
+F137 SorchaLocalWallet issuance checks its delivery key against the same rule **before minting**
+(`VAL_RUNTIME_CRED_007`), so a refusal never leaves an issued-but-undeliverable credential. The policy is
+read only when some recipient's key is classical.
 
 ## Integration with Other Services
 

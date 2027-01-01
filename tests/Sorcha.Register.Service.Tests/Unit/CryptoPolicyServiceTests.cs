@@ -446,6 +446,24 @@ public class CryptoPolicyServiceTests
         payload.GetProperty("acceptedSignatureAlgorithms").GetArrayLength().Should().BeGreaterThan(0);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SubmitPolicyUpdateAsync_CarriesAllowClassicalKeyWrap_OnlyWhenSet(bool optIn)
+    {
+        // SEC-016 PR 9: the opt-in is made by an ordinary policy update, through this producer. Unset, the
+        // field is absent, so an update's bytes are what they were before the field existed.
+        NoExistingTransactions(ProbeRegisterId);
+        var policy = PromotionPolicy();
+        policy.AllowClassicalKeyWrap = optIn;
+
+        await _sut.SubmitPolicyUpdateAsync(ProbeRegisterId, policy);
+
+        var payload = _captured!.Payload;
+        payload.TryGetProperty("allowClassicalKeyWrap", out var flag).Should().Be(optIn);
+        if (optIn) flag.GetBoolean().Should().BeTrue();
+    }
+
     [Fact]
     public async Task SubmitPolicyUpdateAsync_SignsWithBase64Url_NotPlainBase64()
     {

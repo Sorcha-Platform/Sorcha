@@ -764,6 +764,53 @@ public class PublicKeyResolutionTests
         recipient.KeyVersion.Should().BeNull();
     }
 
+    [Fact]
+    public async Task SorchaLocalWallet_AClassicalCarriedKey_OnTheDefaultPolicy_IsRefusedBeforeAnythingIsMinted()
+    {
+        // SEC-016 PR 9: the wrap policy is decided BEFORE minting (VAL_RUNTIME_CRED_007), so the default
+        // policy never leaves an issued-but-undeliverable credential behind.
+        _mockRegisterClient.Setup(x => x.GetCryptoPolicyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Sorcha.Register.Models.CryptoPolicy { AllowClassicalKeyWrap = false });
+        var service = CreateService();
+        const string instanceId = "xnode-instance-default";
+        const string registerId = "register-xd";
+        var (citizenWallet, carriedKeys, _) = await RealCitizenAsync();
+        var citizen = (await _walletRepository.GetByAddressAsync(citizenWallet))!;
+        foreach (var leaf in Sorcha.Blueprint.Models.HolderKeySchemaExtension.CarriedBindingLeafNames)
+            carriedKeys.Remove(leaf);
+        carriedKeys["encryptionPublicKey"] = citizen.PublicKey!;
+        carriedKeys["algorithm"] = "ED25519";
+
+        var blueprint = CreateSorchaLocalWalletBlueprint(citizenWallet);
+        var action = blueprint.Actions!.First(a => a.Id == 1);
+        var instance = CreateTestInstance(instanceId, blueprint.Id, registerId,
+            new Dictionary<string, string> { ["citizen"] = citizenWallet });
+        SetupCommonMocks(instanceId, instance, blueprint, action);
+        SetupRoutingAndDisclosure(blueprint, action);
+        SetupFullTransactionFlow(instance);
+        _mockRegisterClient
+            .Setup(x => x.ResolvePublicKeyAsync(registerId, citizenWallet, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((PublicKeyResolution?)null);
+
+        var act = () => service.ExecuteAsync(instanceId, 1, new ActionSubmissionRequest
+        {
+            BlueprintId = blueprint.Id,
+            ActionId = "1",
+            SenderWallet = citizenWallet,
+            RegisterAddress = registerId,
+            PayloadData = new Dictionary<string, object> { ["field1"] = "value1", ["holderKeys"] = carriedKeys }
+        }, "test-token");
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
+            .Contain("VAL_RUNTIME_CRED_007").And.Contain("does not allow classical key wrapping");
+        _mockWalletClient.Verify(x => x.IssueCredentialAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(),
+            It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<List<string>?>(), It.IsAny<string?>(),
+            It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<bool>(),
+            It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<JsonElement?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()),
+            Times.Never, "nothing is minted for a delivery the policy will refuse");
+    }
+
     private readonly Sorcha.Wallet.Core.Repositories.Implementation.InMemoryWalletRepository _walletRepository = new();
 
     /// <summary>

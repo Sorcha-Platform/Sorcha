@@ -197,6 +197,12 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
   one is still a classical wrap).
 - #1581 itself was closed by #1802. PR 9 also closes the last plaintext route: a non-DevMode register
   with disclosed data and no encryption result (no pipeline configured) is refused.
+- An F137 issuance checks its delivery key before minting (`VAL_RUNTIME_CRED_007`).
+- **Open (decision needed):** the opt-in is only as protected as the crypto-policy update path.
+  `POST /api/registers/{id}/governance/crypto-policy` is authorised by `CanReadTransactions` today, and
+  `ControlDocketProcessor.ValidateCryptoPolicyUpdate` does not read the flag. A one-way validator rule
+  (like DevMode: settable at genesis, never switched on by an update) would make the downgrade
+  ungovernable-by-accident, but it is consensus-affecting and was not built here.
 
 ### 3.5 Rotation and recovery
 

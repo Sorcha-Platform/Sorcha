@@ -261,6 +261,43 @@ public class ActionExecutionServiceEncryptionTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_AnActionWithNoDataToDisclose_OnAnEncryptedRegister_IsNotRefused()
+    {
+        // The plaintext guard protects DATA. An action whose disclosures are all empty has nothing to
+        // encrypt (the pipeline returns no groups) and nothing to leak, so it still submits.
+        var service = CreateServiceWithEncryption();
+        var instanceId = "test-instance";
+        var actionId = 1;
+        var request = CreateTestRequestWithExternalKeys(Convert.ToBase64String(new byte[32])) with
+        {
+            PayloadData = new Dictionary<string, object>()
+        };
+        var instance = CreateTestInstance(instanceId, "blueprint-1");
+        var blueprint = CreateTestBlueprint();
+        var action = blueprint.Actions!.First(a => a.Id == actionId);
+        SetupCommonMocks(instanceId, instance, blueprint, action);
+        SetupRoutingAndDisclosure(blueprint, action);
+        // A disclosure exists for the recipient, but it discloses no fields.
+        _mockExecutionEngine
+            .Setup(x => x.ApplyDisclosures(It.IsAny<Dictionary<string, object>>(), action))
+            .Returns(new List<Sorcha.Blueprint.Engine.Models.DisclosureResult>
+            {
+                Sorcha.Blueprint.Engine.Models.DisclosureResult.Create("applicant", new Dictionary<string, object>())
+            });
+        SetupFullTransactionFlow(instance);
+        DisclosureGroup[]? offered = null;
+        _mockEncryptionPipeline
+            .Setup(x => x.EncryptDisclosedPayloadsAsync(It.IsAny<DisclosureGroup[]>(), It.IsAny<CancellationToken>()))
+            .Callback<DisclosureGroup[], CancellationToken>((groups, _) => offered = groups)
+            .ReturnsAsync(EncryptionResult.Succeeded([]));
+
+        var result = await service.ExecuteAsync(instanceId, actionId, request, "test-token");
+
+        offered.Should().NotBeNull("the encryption block ran, with a disclosure that carries no data");
+        result.TransactionId.Should().NotBeNullOrEmpty();
+    }
+
+    [Fact]
     public async Task ExecuteAsync_WithNullEncryptionPipeline_OnADevModeRegister_UsesThePlaintextPath()
     {
         // Arrange - service created WITHOUT encryption pipeline, on a DevMode register

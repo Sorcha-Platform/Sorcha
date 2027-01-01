@@ -276,6 +276,37 @@ public class EncryptionKeyBindingChainContractTests
     }
 
     [Fact]
+    public async Task AP256Participant_ResolvesToItsSigningKey_IsRefusedByDefault_WithTheP256Reason_AndOpensUnderAnOptIn()
+    {
+        // SEC-016 PR 9, requirements 3 and 7 through the REAL chain: the Tenant publishes a P-256 wallet
+        // as v2 with no encryption block (it cannot bind), the Validator admits it, the Register resolver
+        // answers its signing key, and the sender's rule (KeyWrapEligibility + IsKeyOfThisWallet) decides.
+        var wallet = await NewWalletAsync("NISTP256");
+        var payload = await PublishAsync(wallet);
+        payload.GetProperty("addresses")[0].TryGetProperty("encryption", out _).Should().BeFalse();
+        (await ValidateAsync(payload)).IsValid.Should().BeTrue();
+
+        var resolution = ParticipantKeyResolver.Resolve(Index(payload, wallet.Address)!, wallet.Address, null);
+
+        resolution.Should().NotBeNull("a v2 entry with no encryption block answers its signing key");
+        resolution!.PublicKey.Should().Be(wallet.PublicKey);
+        Sorcha.Blueprint.Service.Services.Implementation.ActionExecutionService.TryResolveWrapAlgorithm(resolution.Algorithm, out var network)
+            .Should().BeTrue();
+        Sorcha.Blueprint.Service.Services.Implementation.ActionExecutionService.IsKeyOfThisWallet(wallet.Address, resolution, network)
+            .Should().BeTrue("it is the wallet's own key, so the key-to-address check passes");
+
+        KeyWrapEligibility.RefusalFor(wallet.Address, resolution.Algorithm, allowClassicalKeyWrap: false)
+            .Should().Be(KeyWrapEligibility.P256HasNoEnvelopeKey(wallet.Address), "the default policy refuses, with the P-256 reason");
+        KeyWrapEligibility.RefusalFor(wallet.Address, resolution.Algorithm, allowClassicalKeyWrap: true)
+            .Should().BeNull("a register that opts in may wrap classically to the wallet's own key");
+
+        var payloadKey = RandomNumberGenerator.GetBytes(32);
+        var wrap = await new CryptoModule().EncryptAsync(payloadKey, (byte)network, Convert.FromBase64String(resolution.PublicKey));
+        (await _wallets.DecryptPayloadAsync(wallet.Address, wrap.Value!, resolution.Algorithm, keyVersion: null))
+            .Should().Equal(payloadKey, "the legacy ECIES wrap opens through LegacyEnvelopeDecryptor");
+    }
+
+    [Fact]
     public async Task AResolutionReadBackWithTheClientsOptions_KeepsEveryBindingField()
     {
         // The Register → Blueprint seam: if these four fields did not bind on the client, every v2

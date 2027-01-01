@@ -926,6 +926,16 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
                         $"Failing closed without issuing a credential (FR-012 / SC-004).");
                 }
 
+                // SEC-016 PR 9: decide whether the delivery key may be wrapped to BEFORE minting, so a
+                // policy refusal at step 9d never follows an issued-but-undeliverable credential.
+                await EnsureCredentialDeliveryWrappableAsync(
+                    instance.RegisterId,
+                    localWalletRecipient,
+                    publishedKey?.Algorithm
+                        ?? Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(crossNodeDeliveryKey!.Algorithm).CanonicalName,
+                    actionDef.Id,
+                    cancellationToken);
+
                 // FR-014 — the credential MUST be bound to the recipient's holder key. A configured
                 // HolderKeySourceField that resolves no holder JWK is a fail-closed condition.
                 if (holderJwk is null)
@@ -1122,14 +1132,20 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
             // AllowClassicalKeyWrap; a P-256 recipient gets its own reason. The rule and its wording are
             // KeyWrapEligibility's. This runs before the async offload, so the caller gets the refusal,
             // not a 202 that later fails; and nothing is submitted, in plaintext or otherwise.
-            var allowClassicalKeyWrap = await ReadAllowClassicalKeyWrapAsync(instance.RegisterId, cancellationToken);
-            var refusals = recipients
+            // The policy is read only when it could matter: post-quantum recipients need no opt-in.
+            List<string> RefusalsUnder(bool allowClassical) => recipients
                 .Select(r => Sorcha.Cryptography.Utilities.KeyWrapEligibility.RefusalFor(
                     r.WalletAddress,
                     Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(r.Algorithm).CanonicalName,
-                    allowClassicalKeyWrap))
+                    allowClassical))
                 .Where(reason => reason is not null)
+                .Select(reason => reason!)
                 .ToList();
+            var refusals = RefusalsUnder(allowClassical: false);
+            if (refusals.Count > 0 && await ReadAllowClassicalKeyWrapAsync(instance.RegisterId, cancellationToken))
+            {
+                refusals = RefusalsUnder(allowClassical: true);
+            }
             if (refusals.Count > 0)
             {
                 throw new InvalidOperationException(
@@ -1320,7 +1336,7 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
             // register". Disclosed data reaching the plaintext builder on an encrypted register means the
             // encryption block did not run (no pipeline configured) or produced nothing; refuse rather
             // than write the register's protected data in the clear.
-            if (!registerDevMode && disclosedPayloads.Count > 0)
+            if (!registerDevMode && disclosedPayloads.Values.Any(payload => payload.Count > 0))
             {
                 throw new InvalidOperationException(
                     "This register stores data encrypted, but the disclosed payloads were not encrypted. "
@@ -3348,6 +3364,39 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
         }
 
         return (recipients.ToArray(), null, skippedRecipients);
+    }
+
+    /// <summary>
+    /// SEC-016 PR 9: refuses a SorchaLocalWallet issuance whose delivery key the register's wrap policy
+    /// would refuse at step 9d, before anything is minted (<c>VAL_RUNTIME_CRED_007</c>). A post-quantum
+    /// key needs nothing read; a DevMode register wraps nothing, so it is not refused.
+    /// </summary>
+    private async Task EnsureCredentialDeliveryWrappableAsync(
+        string registerId, string recipientWallet, string keyAlgorithm, int actionId, CancellationToken cancellationToken)
+    {
+        if (Sorcha.Cryptography.Utilities.KeyWrapEligibility.RefusalFor(recipientWallet, keyAlgorithm, allowClassicalKeyWrap: false) is null)
+            return;
+
+        try
+        {
+            var register = await _registerClient.GetRegisterAsync(registerId, cancellationToken);
+            if (register?.DevMode == true)
+                return;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // As step 9c: an unreadable DevMode flag is the encrypted path.
+            _logger.LogWarning(ex, "Failed to check register DevMode for {RegisterId}; treating it as encrypted", registerId);
+        }
+
+        var reason = Sorcha.Cryptography.Utilities.KeyWrapEligibility.RefusalFor(
+            recipientWallet, keyAlgorithm, await ReadAllowClassicalKeyWrapAsync(registerId, cancellationToken));
+        if (reason is not null)
+        {
+            throw new InvalidOperationException(
+                $"[VAL_RUNTIME_CRED_007] SorchaLocalWallet issuance for action {actionId}: the credential could not be delivered "
+                + $"encrypted. {reason}. Failing closed without issuing a credential.");
+        }
     }
 
     /// <summary>
