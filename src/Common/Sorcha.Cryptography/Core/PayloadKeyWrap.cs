@@ -31,6 +31,13 @@ public static class PayloadKeyWrap
     /// <summary>The HKDF info prefix of a v2 wrap.</summary>
     public const string InfoPrefix = "sorcha:wrap:v2|";
 
+    /// <summary>
+    /// The context a register-invitation payload is wrapped under, in place of a disclosure group id.
+    /// A group id is 64 hex characters, so this reserved, non-hex value can never be a group's: an
+    /// invitation wrap never opens as a payload-key wrap, nor the reverse.
+    /// </summary>
+    public const string RegisterInvitationContext = "sorcha:register-invitation";
+
     /// <summary>Builds the v2 HKDF info for a group and recipient.</summary>
     public static byte[] BuildInfo(string groupId, string walletAddress)
     {

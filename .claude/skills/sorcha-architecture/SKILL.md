@@ -76,7 +76,7 @@ var canSign = await participantClient.ValidateSigningCapabilityAsync(orgId, part
 
 ## Register Invitation API
 
-Private register invitation system using cryptographic envelopes (ED25519 sign + X25519 encrypt via Wallet Service). Register owners invite organizations by DID; target orgs accept by decrypting and verifying the token.
+Private register invitation system using cryptographic envelopes (source-org signature + the payload wrapped to the target org wallet's **bound ML-KEM-768 envelope key** — SEC-016 PR 9; token v1, X25519 to the signing key, is still accepted). Register owners invite organizations by DID; target orgs accept by decrypting and verifying the token.
 
 ### Endpoints (via API Gateway /api/*)
 
@@ -91,14 +91,14 @@ Private register invitation system using cryptographic envelopes (ED25519 sign +
 
 - **RegisterInvitationRecord**: SourceOrgId + TargetOrgDid + RegisterId + Nonce + Status (Pending/Accepted/Revoked/Expired) + ExpiresAt
 - **InvitationNonce**: Replay protection via unique DB index on consumed nonces
-- **InvitationTokenEnvelope**: Version + ED25519 Signature + X25519 EncryptedPayload + SenderDID
+- **InvitationTokenEnvelope**: Version + Signature + EncryptedPayload + SenderDID, plus `alg` + `kv` (the KEM key wrapped to) on a version-2 token
 - **InvitationPayload**: RegisterId + SourceOrgDid + TargetOrgDid + Nonce + ExpiresAt + Names
 - **SorchaDidIdentifier.Organization**: `did:sorcha:org:{walletAddress}` — DID type for org identity
 
 ### Crypto Flow
 
-1. **Create**: Serialize payload → encrypt to target wallet (X25519) → sign encrypted blob (ED25519) → base64 envelope token
-2. **Accept**: Decode token → verify sender signature → decrypt with target wallet → validate nonce/expiry/target → create `SubscriptionType.Invited` subscription
+1. **Create**: Serialize payload → `GET /wallets/{target}/encryption-key` → verify the key binding locally (`EncryptionKeyBinding.Verify`) → wrap v2 to the KEM key with the reserved context `PayloadKeyWrap.RegisterInvitationContext` → sign encrypted blob with the source org wallet → base64 envelope token (v2). A target with no envelope key (P-256, KMS-resident) or an unbound key is refused (`KeyWrapEligibility.NoEnvelopeKey`) — never a classical wrap.
+2. **Accept**: Decode token → verify sender signature → decrypt with target wallet (v2: `DecryptWrappedKeyAsync` with `alg`/`kv`, wrap version 2 and the invitation context; v1: the legacy signing-key path) → validate nonce/expiry/target → create `SubscriptionType.Invited` subscription
 
 ---
 

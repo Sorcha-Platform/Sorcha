@@ -6,6 +6,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using Sorcha.Cryptography.Core;
+using Sorcha.Cryptography.Utilities;
 using Sorcha.Register.Models;
 using Sorcha.ServiceClients.Wallet;
 using Sorcha.Tenant.Service.Data;
@@ -23,6 +25,12 @@ public partial class RegisterInvitationService : IRegisterInvitationService
 {
     private readonly TenantDbContext _dbContext;
     private readonly IWalletServiceClient _walletClient;
+
+    /// <summary>Invitation token encrypted to the target wallet's signing key (before SEC-016).</summary>
+    internal const int InvitationTokenVersionLegacy = 1;
+
+    /// <summary>Invitation token wrapped to the target wallet's bound ML-KEM-768 key (SEC-016 PR 9).</summary>
+    internal const int InvitationTokenVersionKem = 2;
     private readonly IRegisterSubscriptionService _subscriptionService;
     private readonly ILogger<RegisterInvitationService> _logger;
 
@@ -152,9 +160,36 @@ public partial class RegisterInvitationService : IRegisterInvitationService
         var payloadJson = JsonSerializer.Serialize(payload);
         var payloadBytes = Encoding.UTF8.GetBytes(payloadJson);
 
-        // Encrypt payload to target org's wallet (Wallet Service handles X25519 ECDH)
-        var encryptedPayload = await _walletClient.EncryptPayloadAsync(
-            targetWalletAddress, payloadBytes, ct);
+        // SEC-016 PR 9: wrap the payload to the target org wallet's bound ML-KEM-768 envelope key, never
+        // its signing key. The binding is verified here, so a Wallet Service that answered another
+        // wallet's key cannot get an invitation wrapped to it; and a wallet with no envelope key (P-256,
+        // KMS-resident) is refused with a reason rather than given a classical wrap.
+        var encryptionKey = await _walletClient.GetEncryptionKeyAsync(targetWalletAddress, ct)
+            ?? throw new InvalidOperationException(
+                "Cannot encrypt the invitation: "
+                + KeyWrapEligibility.NoEnvelopeKey(targetWalletAddress, targetWallet.Algorithm) + ".");
+        var kemPublicKey = DecodeBase64OrNull(encryptionKey.PublicKey);
+        var binding = EncryptionKeyBinding.Verify(
+            targetWalletAddress,
+            encryptionKey.SigningAlgorithm,
+            DecodeBase64OrNull(encryptionKey.SigningPublicKey),
+            encryptionKey.Algorithm,
+            encryptionKey.KeyVersion,
+            kemPublicKey,
+            DecodeBase64OrNull(encryptionKey.Binding));
+        if (binding != EncryptionKeyBindingResult.Valid
+            || !string.Equals(encryptionKey.WalletAddress, targetWalletAddress, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"Cannot encrypt the invitation: the target organisation's encryption key is not bound to wallet {targetWalletAddress} ({binding}).");
+        }
+
+        var wrap = PayloadKeyWrap.WrapV2(
+            new PqcEncapsulationProvider(), kemPublicKey!, payloadBytes,
+            PayloadKeyWrap.RegisterInvitationContext, targetWalletAddress);
+        if (!wrap.IsSuccess || wrap.Value is null)
+            throw new InvalidOperationException($"Failed to encrypt the invitation: {wrap.Status}");
+        var encryptedPayload = wrap.Value;
 
         // Sign the encrypted payload with source org's wallet (hex-encoded for SignDataAsync)
         var encryptedHex = Convert.ToHexString(encryptedPayload).ToLowerInvariant();
@@ -164,10 +199,12 @@ public partial class RegisterInvitationService : IRegisterInvitationService
         // Build token envelope
         var envelope = new InvitationTokenEnvelope
         {
-            Version = 1,
+            Version = InvitationTokenVersionKem,
             Signature = Convert.ToBase64String(signResult.Signature),
             EncryptedPayload = Convert.ToBase64String(encryptedPayload),
-            Sender = payload.SourceOrgDid
+            Sender = payload.SourceOrgDid,
+            Algorithm = AlgorithmRegistry.Resolve(encryptionKey.Algorithm).CanonicalName,
+            KeyVersion = encryptionKey.KeyVersion
         };
 
         var envelopeJson = JsonSerializer.Serialize(envelope);
@@ -227,8 +264,12 @@ public partial class RegisterInvitationService : IRegisterInvitationService
             throw new ArgumentException("Invalid invitation token format.", ex);
         }
 
-        if (envelope.Version != 1)
+        // Version 1 (encrypted to the signing key, before SEC-016) is still accepted; it opens through
+        // the legacy decrypt-only path. Version 2 must name the KEM key it was wrapped to.
+        if (envelope.Version is not (InvitationTokenVersionLegacy or InvitationTokenVersionKem))
             throw new ArgumentException($"Unsupported token version: {envelope.Version}");
+        if (envelope.Version == InvitationTokenVersionKem && string.IsNullOrEmpty(envelope.Algorithm))
+            throw new ArgumentException("A version 2 invitation token must record the key algorithm it was wrapped to.");
 
         // Verify source org DID format
         if (!SorchaDidIdentifier.TryParse(envelope.Sender, out var senderDid)
@@ -260,8 +301,12 @@ public partial class RegisterInvitationService : IRegisterInvitationService
         byte[] decryptedBytes;
         try
         {
-            decryptedBytes = await _walletClient.DecryptPayloadAsync(
-                targetOrg.WalletAddress, encryptedPayload, ct);
+            decryptedBytes = envelope.Version == InvitationTokenVersionKem
+                ? await _walletClient.DecryptWrappedKeyAsync(
+                    targetOrg.WalletAddress, encryptedPayload, envelope.Algorithm, envelope.KeyVersion,
+                    PayloadKeyWrap.Version2, PayloadKeyWrap.RegisterInvitationContext, cancellationToken: ct)
+                : await _walletClient.DecryptPayloadAsync(
+                    targetOrg.WalletAddress, encryptedPayload, ct);
         }
         catch (Exception ex)
         {
@@ -485,4 +530,10 @@ public partial class RegisterInvitationService : IRegisterInvitationService
         return org?.Id ?? Guid.Empty;
     }
 
+    private static byte[]? DecodeBase64OrNull(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return null;
+        try { return Convert.FromBase64String(value); }
+        catch (FormatException) { return null; }
+    }
 }
