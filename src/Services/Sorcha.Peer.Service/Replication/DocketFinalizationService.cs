@@ -728,7 +728,8 @@ public class DocketFinalizationService
             _validatorKeyCache.GetRoster(registerId)?.RosterEntries, cancellationToken);
 
         if (result.Verdict is ConsensusSignatureVerdict.NotOnRoster or ConsensusSignatureVerdict.NoRoster
-            && TryRefreshRosterFromChain(registerId, docket.Version))
+            && (TryRefreshRosterFromChain(registerId, docket.Version)
+                || await TryRefreshRosterFromRegisterAsync(registerId, docket.Version, cancellationToken)))
         {
             result = await _signatureVerifier.VerifyAsync(
                 signature.Algorithm, publicKey, signatureBytes, digest,
@@ -747,9 +748,14 @@ public class DocketFinalizationService
 
     /// <summary>
     /// Rebuilds the cached roster from the latest roster-bearing control transaction in the cached dockets
-    /// BEFORE <paramref name="beforeVersion"/> (for the genesis docket, docket 0 itself — it carries the
-    /// register's first roster). True when a roster was found.
+    /// BEFORE <paramref name="beforeVersion"/> that this Peer has FINALIZED (for the genesis docket, docket 0
+    /// itself — it carries the register's first roster). True when a roster was found.
     /// </summary>
+    /// <remarks>
+    /// Only finalized dockets count: dockets enter the cache before they are checked, so a relay could
+    /// otherwise send a refused docket whose control transaction adds its own key and then a docket signed by
+    /// that key, and the refresh would adopt the forged roster (SEC-016 PR 11b review).
+    /// </remarks>
     private bool TryRefreshRosterFromChain(string registerId, long beforeVersion)
     {
         var entry = _registerCache.Get(registerId);
@@ -757,7 +763,9 @@ public class DocketFinalizationService
             return false;
 
         var candidates = entry.GetDocketsFromVersion(0)
-            .Where(d => beforeVersion == 0 ? d.Version == 0 : d.Version < beforeVersion)
+            .Where(d => beforeVersion == 0
+                ? d.Version == 0
+                : d.Version < beforeVersion && GetRecord(registerId, d.Version)?.Status == FinalizationStatus.Finalized)
             .OrderByDescending(d => d.Version);
 
         foreach (var candidate in candidates)
@@ -768,6 +776,89 @@ public class DocketFinalizationService
 
         return false;
     }
+
+    /// <summary>
+    /// Reads the roster from the LOCAL Register — the chain this node has already finalized — as the latest
+    /// roster-bearing control transaction sealed in a docket before <paramref name="beforeVersion"/>. Covers a
+    /// restarted Peer, whose key cache was rebuilt from genesis alone and whose register cache no longer holds
+    /// the docket that changed the roster. True when a roster was found and cached.
+    /// </summary>
+    /// <remarks>
+    /// Ordered by docket number only: two roster changes in ONE docket are not ordered here (the last one read
+    /// wins). Pages through the governance history, capped at <see cref="MaxControlHistoryPages"/> pages.
+    /// </remarks>
+    private async Task<bool> TryRefreshRosterFromRegisterAsync(
+        string registerId, long beforeVersion, CancellationToken cancellationToken)
+    {
+        if (beforeVersion == 0)
+            return false;
+
+        try
+        {
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            var registerClient = scope.ServiceProvider.GetRequiredService<IRegisterServiceClient>();
+
+            RegisterControlRecord? latest = null;
+            ulong latestDocket = 0;
+            for (var page = 1; page <= MaxControlHistoryPages; page++)
+            {
+                var history = await registerClient.GetControlTransactionsAsync(
+                    registerId, page, ControlHistoryPageSize, cancellationToken);
+                if (history?.Transactions is not { Count: > 0 } transactions)
+                    break;
+
+                foreach (var tx in transactions)
+                {
+                    if (tx.DocketNumber is not { } sealedIn || (long)sealedIn >= beforeVersion)
+                        continue;
+                    if (latest is not null && sealedIn < latestDocket)
+                        continue;
+
+                    foreach (var payload in tx.Payloads ?? [])
+                    {
+                        if (string.IsNullOrEmpty(payload.Data))
+                            continue;
+
+                        byte[] bytes;
+                        try
+                        {
+                            bytes = DecodeBase64Url(payload.Data);
+                        }
+                        catch (FormatException)
+                        {
+                            continue;
+                        }
+
+                        if (RegisterControlPayloadReader.TryRead(bytes) is { Validators.Validators.Count: > 0 } record)
+                        {
+                            latest = record;
+                            latestDocket = sealedIn;
+                        }
+                    }
+                }
+
+                if (transactions.Count < ControlHistoryPageSize)
+                    break;
+            }
+
+            if (latest is null || !_validatorKeyCache.ExtractFromControlRecord(registerId, latest))
+                return false;
+
+            _logger.LogInformation(
+                "Validator roster for register {RegisterId} read from the local Register (sealed in docket {DocketNumber})",
+                registerId, latestDocket);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex,
+                "Could not read the validator roster for register {RegisterId} from the local Register", registerId);
+            return false;
+        }
+    }
+
+    private const int ControlHistoryPageSize = 100;
+    private const int MaxControlHistoryPages = 50;
 
     /// <summary>
     /// When <paramref name="docket"/> carries a roster-bearing control transaction, caches that roster (the last

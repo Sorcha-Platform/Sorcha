@@ -22,8 +22,9 @@ namespace Sorcha.Validator.Service.Services;
 /// <para>
 /// <b>The genesis docket (0):</b> no roster is sealed yet, so it is the roster carried by the docket's own
 /// control transaction — trust on first use, as the Peer's replica treats docket 0. That transaction is
-/// itself validated with the rest of the docket. No roster in either place ⇒ null, and
-/// <c>ConsensusSignatureVerifier</c> refuses (fail closed).
+/// itself validated with the rest of the docket. A docket 0 on a register that ALREADY has a sealed roster
+/// is a second genesis and is refused. No roster ⇒ null, and <c>ConsensusSignatureVerifier</c> refuses
+/// (fail closed).
 /// </para>
 /// </remarks>
 public sealed class DocketSigningRoster
@@ -42,10 +43,18 @@ public sealed class DocketSigningRoster
     {
         ArgumentNullException.ThrowIfNull(docket);
 
-        if (docket.DocketNumber == 0)
-            return FromGenesisDocket(docket);
-
         var sealedRoster = await _rosterService.GetCurrentRosterAsync(docket.RegisterId, cancellationToken);
+
+        if (docket.DocketNumber == 0)
+        {
+            // A second genesis: this register already has a sealed roster, so a docket 0 bringing its own
+            // roster would let its proposer choose who judges it. Refuse (no roster ⇒ the verifier refuses).
+            if (sealedRoster is not null)
+                return null;
+
+            return FromGenesisDocket(docket);
+        }
+
         return sealedRoster?.ControlRecord?.Validators?.Validators;
     }
 

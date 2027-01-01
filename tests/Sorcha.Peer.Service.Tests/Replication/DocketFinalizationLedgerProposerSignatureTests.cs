@@ -201,6 +201,109 @@ public class DocketFinalizationLedgerProposerSignatureTests
     }
 
     [Fact]
+    public async Task ARejectedDocketsRoster_IsNeverAdopted()
+    {
+        // Review finding: dockets enter the cache BEFORE they are finalized. A relay sends a forged docket 1
+        // whose control transaction adds its own key X (refused — X is not on the roster), then docket 2
+        // signed by X. The on-miss refresh must not take a roster from the refused docket 1.
+        const string registerId = "reg-ledger-poison";
+        var a = (await _crypto.GenerateKeySetAsync(WalletNetworks.ED25519)).Value!;
+        var x = (await _crypto.GenerateKeySetAsync(WalletNetworks.ED25519)).Value!;
+
+        var genesis = await SignedBySync(registerId, 0, null, a);
+        GenesisRoster(registerId, genesis, Entry(a.PublicKey.Key!, WalletNetworks.ED25519));
+        (await _service.FinalizeAsync(registerId, genesis)).Status.Should().Be(FinalizationStatus.Finalized);
+
+        var forged1 = await SignedBySync(registerId, 1, genesis.DocketHash, x);
+        GenesisRoster(registerId, forged1, Entry(x.PublicKey.Key!, WalletNetworks.ED25519));
+        (await _service.FinalizeAsync(registerId, forged1)).Status.Should().Be(FinalizationStatus.Rejected);
+
+        var forged2 = await SignedBySync(registerId, 2, forged1.DocketHash, x);
+        _registerCache.GetOrCreate(registerId).AddOrUpdateDocket(forged2);
+
+        var record = await _service.FinalizeAsync(registerId, forged2);
+
+        record.Status.Should().Be(FinalizationStatus.Rejected);
+    }
+
+    [Fact]
+    public async Task AfterARestart_TheRosterIsReadFromTheLocalRegister_NotJustGenesis()
+    {
+        // Review finding: a restarted Peer rebuilds only the GENESIS roster, and its cache no longer holds the
+        // docket that added validator B. It must read the current roster from its own Register (the chain it
+        // has already finalized) before refusing B's docket, or replication stalls.
+        const string registerId = "reg-ledger-restart";
+        var a = (await _crypto.GenerateKeySetAsync(WalletNetworks.ED25519)).Value!;
+        var b = (await _crypto.GenerateKeySetAsync(WalletNetworks.ED25519)).Value!;
+        _keyCache.ExtractFromControlRecord(registerId, Control(Entry(a.PublicKey.Key!, WalletNetworks.ED25519)));
+        _registerClient
+            .Setup(c => c.GetControlTransactionsAsync(registerId, It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, int page, int _, CancellationToken _) => new TransactionPage
+            {
+                Page = page,
+                PageSize = 100,
+                Total = 2,
+                Transactions = page == 1
+                    ?
+                    [
+                        ControlTx(registerId, 0, Control(Entry(a.PublicKey.Key!, WalletNetworks.ED25519))),
+                        ControlTx(registerId, 4, Control(Entry(a.PublicKey.Key!, WalletNetworks.ED25519),
+                            Entry(b.PublicKey.Key!, WalletNetworks.ED25519))),
+                    ]
+                    : [],
+            });
+
+        var docket5 = await SignedBySync(registerId, 5, new string('4', 64), b);
+        _registerCache.GetOrCreate(registerId).AddOrUpdateDocket(docket5);
+
+        var record = await _service.FinalizeAsync(registerId, docket5);
+
+        record.Status.Should().Be(FinalizationStatus.Finalized, record.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task TheLocalRegistersRoster_FromTheDocketItself_IsNotUsedToJudgeIt()
+    {
+        // The Register fallback reads only control transactions sealed BEFORE the docket under check.
+        const string registerId = "reg-ledger-register-self";
+        var a = (await _crypto.GenerateKeySetAsync(WalletNetworks.ED25519)).Value!;
+        var b = (await _crypto.GenerateKeySetAsync(WalletNetworks.ED25519)).Value!;
+        _keyCache.ExtractFromControlRecord(registerId, Control(Entry(a.PublicKey.Key!, WalletNetworks.ED25519)));
+        _registerClient
+            .Setup(c => c.GetControlTransactionsAsync(registerId, It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, int page, int _, CancellationToken _) => new TransactionPage
+            {
+                Page = page, PageSize = 100, Total = 1,
+                Transactions = page == 1
+                    ? [ControlTx(registerId, 5, Control(Entry(a.PublicKey.Key!, WalletNetworks.ED25519),
+                        Entry(b.PublicKey.Key!, WalletNetworks.ED25519)))]
+                    : [],
+            });
+
+        var docket5 = await SignedBySync(registerId, 5, new string('4', 64), b);
+        _registerCache.GetOrCreate(registerId).AddOrUpdateDocket(docket5);
+
+        (await _service.FinalizeAsync(registerId, docket5)).Status.Should().Be(FinalizationStatus.Rejected);
+    }
+
+    [Fact]
+    public async Task GenesisDocketArrivingBeforeItsControlTransaction_IsRefused_ThenFinalizedOnRetry()
+    {
+        // Ordering: docket 0 reached the Peer before its control transaction. Refused (no roster to judge the
+        // proposer), not lost — RegisterReplicationService retries un-finalized dockets on its next pass.
+        const string registerId = "reg-ledger-late-genesis";
+        var a = (await _crypto.GenerateKeySetAsync(WalletNetworks.ED25519)).Value!;
+        var genesis = await SignedBySync(registerId, 0, null, a);
+        GenesisRoster(registerId, genesis, cacheTransaction: false, Entry(a.PublicKey.Key!, WalletNetworks.ED25519));
+
+        (await _service.FinalizeAsync(registerId, genesis)).Status.Should().Be(FinalizationStatus.Rejected);
+
+        TransactionArrives(registerId, "control-0");
+
+        (await _service.FinalizeAsync(registerId, genesis)).Status.Should().Be(FinalizationStatus.Finalized);
+    }
+
+    [Fact]
     public async Task AValidatorNotYetOnTheRoster_CannotProposeTheDocketThatAddsIt()
     {
         // The roster a docket is judged against is the one BEFORE it: B cannot sign the docket that adds B.
@@ -394,6 +497,24 @@ public class DocketFinalizationLedgerProposerSignatureTests
     }
 
     private readonly Dictionary<string, CachedTransaction> _lateTransactions = new();
+
+    private static RegisterControlRecord Control(params ValidatorRosterEntry[] entries) => new()
+    {
+        RegisterId = "0123456789abcdef0123456789abcdef",
+        Name = "r",
+        CreatedAt = DateTimeOffset.UtcNow,
+        Validators = new ValidatorRoster { Validators = [.. entries], Version = entries.Length },
+    };
+
+    /// <summary>A control transaction as the local Register returns it from its governance history.</summary>
+    private static TransactionModel ControlTx(string registerId, ulong docketNumber, RegisterControlRecord control) => new()
+    {
+        RegisterId = registerId,
+        TxId = $"control-at-{docketNumber}",
+        DocketNumber = docketNumber,
+        MetaData = new TransactionMetaData { TransactionType = Sorcha.Register.Models.Enums.TransactionType.Control },
+        Payloads = [new PayloadModel { Data = Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(control)) }],
+    };
 
     private void TransactionArrives(string registerId, string txId) =>
         _registerCache.GetOrCreate(registerId).AddOrUpdateTransaction(_lateTransactions[txId]);

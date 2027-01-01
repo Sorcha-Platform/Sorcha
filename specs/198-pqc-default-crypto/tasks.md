@@ -111,9 +111,9 @@ master); **11b** votes and genesis on `sorcha:docket-signing`, Peer proposer enf
 
 | ID | PR | Task | Status |
 |---|---|---|---|
-| T037 | 11a | `ConsensusSignatureVerifier`: raw docket digest, registry resolve (fail closed), Active `sorcha:docket-signing` roster key, algorithm agreement; `ConsensusEngine` proposer + votes and `DocketConfirmer` routed through it; docket hash + Merkle recomputed; structural fallback removed; `ValidatorRosterEntry.Algorithm` required on read; `WalletIntegrationService` algorithm via registry | 🚧 |
-| T038 | 11b | Votes sign `VoteDigest` (domain-tagged; decision and voter id bound) with `sorcha:docket-signing`; `GenesisManager` signs docket 0 with it; `WalletIntegrationService` signs via `SignData` + context, `GetDerivedKey` retired; Peer enforces the ledger-shaped proposer signature against the docket-signing roster, roster advancing with the chain | 🚧 |
-| T039 | 11c | `validator.proto` `Transaction` carries `sequence_number` / `previous_transaction_id` / `recipients_wallets` (appended), mapped both ways; sequence numbers claimed per transaction (idempotent re-validation, replay and gap refused); real three-validator test over in-process gRPC for ordinary, governance- and genesis-shaped dockets | 🚧 |
+| T037 | 11a | `ConsensusSignatureVerifier`: raw docket digest, registry resolve (fail closed), Active `sorcha:docket-signing` roster key, algorithm agreement; `ConsensusEngine` proposer + votes and `DocketConfirmer` routed through it; docket hash + Merkle recomputed; structural fallback removed; `ValidatorRosterEntry.Algorithm` required on read; `WalletIntegrationService` algorithm via registry; second genesis refused | 🚧 #1832 |
+| T038 | 11b | Votes sign `VoteDigest` (domain-tagged; decision and voter id bound) with `sorcha:docket-signing`; `GenesisManager` signs docket 0 with it; `WalletIntegrationService` signs via `SignData` + context, `GetDerivedKey` retired; Peer enforces the ledger-shaped proposer signature against the docket-signing roster, roster advancing with the chain | 🚧 #1833 |
+| T039 | 11c | `validator.proto` `Transaction` carries `sequence_number` / `previous_transaction_id` / `recipients_wallets` (appended), mapped both ways; sequence numbers claimed per transaction (idempotent re-validation, replay and gap refused); real three-validator test over in-process gRPC for ordinary, governance- and genesis-shaped dockets | 🚧 #1834 |
 
 PRs 12–14 get their rows here when they start.
 
