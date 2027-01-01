@@ -126,7 +126,8 @@ public class RegisterServiceClient : IRegisterServiceClient
                 MerkleRoot = docket.MerkleRoot,
                 Transactions = docket.Transactions,
                 Votes = docket.Votes,
-                ProposerSignature = docket.ProposerSignature
+                ProposerSignature = docket.ProposerSignature,
+                ReplicatedFromPeer = docket.ReplicatedFromPeer
             };
 
             var response = await _httpClient.PostAsJsonAsync(
@@ -1712,6 +1713,9 @@ public class RegisterServiceClient : IRegisterServiceClient
         /// </summary>
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public Sorcha.Register.Models.LedgerSignature? ProposerSignature { get; init; }
+        /// <summary>SEC-016 PR 10d: a Peer-replicated docket (verify and record, never refuse). Omitted when false.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public bool ReplicatedFromPeer { get; init; }
     }
 
     private record CreateRegisterRequest
