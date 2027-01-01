@@ -26,7 +26,7 @@ pwsh walkthroughs/EncryptionAtRest/run-conformance.ps1 -Profile n1 \
      -ReplicaSshHost tiny -ReplicaGatewayUrl http://tiny:8090
 ```
 
-25 checks. ~90 seconds after setup. The probe reaches MongoDB over `ssh` + `docker exec`; against
+26 checks. ~90 seconds after setup. The probe reaches MongoDB over `ssh` + `docker exec`; against
 `-Profile n1` the ssh host is derived automatically, and for a local Docker stack it uses `docker`
 on this machine. Override with `-OwnerSshHost`.
 
@@ -95,12 +95,24 @@ holds the transaction first; if it does not, the replica checks report **NOT RUN
 | **0** | the storage probe can reach the owning node's MongoDB |
 | **1** | *(hard gate)* in DevMode the probe **finds every submitted value**, the envelope is the plaintext shape, and an unsubmitted sentinel is absent |
 | **2** | `POST /api/registers/{id}/disable-dev-mode` is accepted, returns a control-transaction id, the register reports `devMode=false` only once it **seals**, and that transaction is on the ledger — not a local flag flip |
-| **3** | the Normal payload is the encrypted shape, **no** submitted value is recoverable in any encoding, the ciphertext is opaque, field **names** are in the clear as intended, recipients are still named, plus the two self-tests above |
+| **3** | the Normal payload is the encrypted shape, **no** submitted value is recoverable in any encoding, the ciphertext is opaque, field **names** are not in the clear either, recipients are still named, every stored wrapped key is **ML-KEM-768 under wrap v2** (`P3.8`, SEC-016), plus the two self-tests above |
 | **4** | the next action in the same flow is encrypted too |
 | **5** | promotion is **not retrospective** — payloads sealed before it stay plaintext forever |
 | **6** | a node that legitimately replicates the register still cannot read the values |
 
 ## Findings this shape surfaces
+
+**The register is owned by the organisation's wallet** (SEC-016 T024). `disable-dev-mode` makes the
+Register Service sign as the roster Owner, and since `GovernanceSignerGate` (#1822) only a
+platform-tier Administrator of the organisation whose canonical wallet *is* that Owner may ask it to.
+With the officer's personal wallet as Owner, `P2.1` is refused `403 not-the-signing-organisation` —
+for the officer too, because no organisation's wallet can equal a personal wallet. `setup.ps1`
+therefore creates the register with the org wallet (#1525) as its Owner.
+
+**`P3.8` is the only check that tells a post-quantum wrap from a classical one.** A classical wrap
+produces an equally opaque envelope, so `P3.2`–`P3.4` pass either way. It reads
+`encryptedPayloads[].wrappedKeys[]` from storage and fails on an empty list rather than passing
+vacuously.
 
 **Promotion protects what a register stores next, not what it already holds** (`P5.1`). The ledger
 is immutable, so everything sealed while the register was in DevMode remains plaintext permanently.
@@ -118,7 +130,7 @@ encryption rather than a fail-open.
 |---|---|
 | `StorageProbe.psm1` | reads what a node actually stored, straight out of MongoDB |
 | `setup.ps1` | org, wallets, published participants, DevMode register, blueprint |
-| `run-conformance.ps1` | the 25 checks |
+| `run-conformance.ps1` | the 26 checks |
 | `blueprints/encryption-at-rest.json` | two actions whose only job is to carry distinctive values |
 
 ### `StorageProbe.psm1` — three things it has to get right

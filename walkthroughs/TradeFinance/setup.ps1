@@ -403,10 +403,17 @@ foreach ($regDef in $config.registers) {
     }
 
     $ctx = $orgContexts[$ownerSubdomain]
-    # Register owner = the org ADMIN's wallet (Administrator + roster owner), NOT a Consumer
-    # participant. Both -Headers and -WalletSignerHeaders are the (re-logged) admin, who owns
-    # $ctx.AdminWallet, so the owner attestation is signed by the wallet it names.
-    $ownerWalletAddress = $ctx.AdminWallet
+    # Register owner = the ORGANISATION's canonical wallet (#1525), NOT the admin's personal wallet
+    # and NOT a Consumer participant. run.ps1 -DisableDevMode makes the Register Service sign as the
+    # roster Owner, and since SEC-016 PR 9d (GovernanceSignerGate, #1822) only a platform-tier
+    # Administrator of the organisation whose canonical wallet IS that Owner may ask it to — a
+    # personal-wallet Owner is refused 403 'not-the-signing-organisation' even for its own org's
+    # admin. The org admin created the org wallet, so it holds the sorcha:register-attestation grant
+    # (#1643) the owner attestation is signed under; the publish gate matches the org wallet for
+    # org Administrators. New-SorchaOrgWallet is idempotent: it returns the existing wallet.
+    $ownerWalletAddress = (New-SorchaOrgWallet -TenantUrl $env.TenantUrl -WalletUrl $env.WalletUrl `
+        -OrganizationId $ctx.OrganizationId -Headers $ctx.Headers).WalletAddress
+    if (-not $ownerWalletAddress) { throw "Organisation '$ownerSubdomain' has no wallet to own register '$($regDef.name)'." }
 
     Write-WtInfo "  Creating register '$($regDef.name)' (owner: $ownerSubdomain admin)..."
 
@@ -424,8 +431,10 @@ foreach ($regDef in $config.registers) {
         -Metadata @{ createdBy = "TradeFinance/setup.ps1"; registerType = $regDef.ownerOrg }
 
     $state.registers[$regShortName] = @{
-        id   = $register.RegisterId
-        name = $regDef.name
+        id       = $register.RegisterId
+        name     = $regDef.name
+        # Whose admin may govern it (run.ps1 -DisableDevMode picks that admin's token).
+        ownerOrg = $ownerSubdomain
     }
 
     # Subscribe the owning org to its register
