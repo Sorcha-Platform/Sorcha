@@ -312,7 +312,8 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
      bytes of the docket hash, resolves the algorithm fail-closed, and requires the key to be an Active
      `sorcha:docket-signing` roster entry (matched by key) under the recorded algorithm. Every signing
      algorithm in the registry verifies (tested). `DocketSigningRoster` picks the roster: the sealed one
-     for docket ≥ 1, the docket's own control roster for docket 0 (trust on first use).
+     for docket ≥ 1, the docket's own control roster for docket 0 (trust on first use) — refused outright when
+     a roster is already sealed (a second genesis would let its proposer choose who judges it).
    - **Code differed:** (a) the vote key was compared to the validator **registry's** `PublicKey`, which
      auto-registration fills with the system wallet *address* — never a key; replaced by the roster check,
      one vote per roster key. (b) `ValidateAndVoteAsync` never recomputed the docket hash or Merkle root,

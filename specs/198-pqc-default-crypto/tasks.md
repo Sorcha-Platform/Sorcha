@@ -111,7 +111,7 @@ master); **11b** votes and genesis on `sorcha:docket-signing`, Peer proposer enf
 
 | ID | PR | Task | Status |
 |---|---|---|---|
-| T037 | 11a | `ConsensusSignatureVerifier`: raw docket digest, registry resolve (fail closed), Active `sorcha:docket-signing` roster key, algorithm agreement; `ConsensusEngine` proposer + votes and `DocketConfirmer` routed through it; docket hash + Merkle recomputed; structural fallback removed; `ValidatorRosterEntry.Algorithm` required on read; `WalletIntegrationService` algorithm via registry | 🚧 |
+| T037 | 11a | `ConsensusSignatureVerifier`: raw docket digest, registry resolve (fail closed), Active `sorcha:docket-signing` roster key, algorithm agreement; `ConsensusEngine` proposer + votes and `DocketConfirmer` routed through it; docket hash + Merkle recomputed; structural fallback removed; `ValidatorRosterEntry.Algorithm` required on read; `WalletIntegrationService` algorithm via registry; second genesis refused | 🚧 #1832 |
 
 PRs 12–14 get their rows here when they start.
 
