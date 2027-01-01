@@ -244,8 +244,9 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
    name and is required. The client throws if it is absent. There is no `?? "ED25519"`.
 3. **gRPC.** `WalletAlgorithm` in both protos gains PQC values, **appended** with new tag numbers.
    `Unspecified` → error.
-   - **As built (PR 10c).** Items 2 and 3: `SignTransactionResponse.Algorithm` is a `required` member,
-     so every client that reads the contract type fails on a response without it; the last sign-path
+   - **As built (PR 10c).** Items 2 and 3: `SignTransactionResponse.Algorithm` is a `required` member
+     whose initialiser refuses null/empty (`required` alone lets `"algorithm": null` through), so every
+     client that reads the contract type fails on a response without a usable algorithm; the last sign-path
      guess (`CreateRegisterWizard` labelled attestations with the wallet's algorithm `?? "ED25519"`)
      now uses the response. The proto gains `ML_DSA_65 = 4`, `SLH_DSA_128S = 5`, `SLH_DSA_192S = 6`
      (signing algorithms only; ML-KEM-768 is never a wallet's signing algorithm). The Wallet maps

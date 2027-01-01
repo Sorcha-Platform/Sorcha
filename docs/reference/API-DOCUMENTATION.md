@@ -1610,7 +1610,8 @@ algorithm: the wallet's for slots 100-103, ES256 (`NISTP256`) for a PQC wallet's
 matching `publicKey`; the PQC algorithm is inside the hybrid signature JSON. Clients must treat an
 absent value as an error: `WalletServiceClient` now throws `InvalidOperationException` rather than
 assuming `ED25519` (which mislabelled every other key), and since PR 10 the contract type marks it
-`required`, so any client that deserialises `SignTransactionResponse` fails on a response without it.
+`required` and refuses `null`/empty, so any client that deserialises `SignTransactionResponse` fails on a
+response without a usable algorithm.
 Deploy the Wallet Service before services that use the new client. The gRPC `WalletAlgorithm` enum
 gains `ML_DSA_65 = 4`, `SLH_DSA_128S = 5` and `SLH_DSA_192S = 6`; an algorithm it cannot carry is an
 error, never `UNSPECIFIED`.

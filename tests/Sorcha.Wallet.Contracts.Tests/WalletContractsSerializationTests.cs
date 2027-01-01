@@ -259,4 +259,28 @@ public class WalletContractsSerializationTests
 
         read.Should().Throw<JsonException>().WithMessage("*algorithm*");
     }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("\"\"")]
+    [InlineData("\"  \"")]
+    public void SignTransactionResponse_WithNullOrEmptyAlgorithm_DoesNotDeserialize(string algorithmJson)
+    {
+        // `required` only enforces PRESENCE: "algorithm": null used to read back as null, and the
+        // register-creation wizard forwarded it.
+        var json = "{\"signature\":\"c2ln\",\"signedBy\":\"ws1qexample\",\"signedAt\":\"2026-07-12T12:00:00Z\","
+            + "\"publicKey\":\"cHVi\",\"algorithm\":" + algorithmJson + "}";
+
+        var read = () => JsonSerializer.Deserialize<SignTransactionResponse>(json, Options);
+
+        read.Should().Throw<Exception>();
+    }
+
+    [Fact]
+    public void SignTransactionResponse_WithNullOrEmptyAlgorithm_CannotBeConstructed()
+    {
+        var build = () => new SignTransactionResponse { Signature = "s", SignedBy = "w", Algorithm = "" };
+
+        build.Should().Throw<ArgumentException>();
+    }
 }

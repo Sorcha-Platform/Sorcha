@@ -29,9 +29,22 @@ public sealed record SignTransactionResponse
     /// </summary>
     /// <remarks>
     /// Added in SEC-016 PR 2 (additive); <b>required since SEC-016 PR 10</b>. The Wallet Service always
-    /// sets it, and deserialising a response without it throws (<c>required</c> is enforced by
-    /// System.Text.Json), so a client can never fall back to a guess. Before this field existed, every
-    /// caller guessed <c>"ED25519"</c> and mislabelled any other key.
+    /// sets it. <c>required</c> makes System.Text.Json reject a response that OMITS it, but not one that
+    /// sends <c>"algorithm": null</c> or an empty string — so the initialiser refuses null, empty and
+    /// whitespace too. Every reader of the contract type (UI, CLI, Demo, source-gen context) therefore
+    /// fails rather than fall back to a guess. Before this field existed, every caller guessed
+    /// <c>"ED25519"</c> and mislabelled any other key.
     /// </remarks>
-    public required string Algorithm { get; init; }
+    /// <exception cref="ArgumentException">Set to null, empty or whitespace.</exception>
+    public required string Algorithm
+    {
+        get => _algorithm;
+        init => _algorithm = string.IsNullOrWhiteSpace(value)
+            ? throw new ArgumentException(
+                "SignTransactionResponse.Algorithm must name the signing algorithm; refusing to guess one (SEC-016).",
+                nameof(Algorithm))
+            : value;
+    }
+
+    private readonly string _algorithm = string.Empty;
 }

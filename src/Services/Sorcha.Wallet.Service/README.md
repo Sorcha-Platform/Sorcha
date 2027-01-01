@@ -321,9 +321,10 @@ key, derivation path (the stored purpose key's own algorithm — the wallet's fo
 for a PQC wallet's HAIP co-key), KMS-resident and delegated organisation signing. Hybrid mode reports the classical half, matching `publicKey`. A wallet whose
 recorded algorithm is not in the registry fails to sign rather than producing an unlabelled signature.
 Callers must not default an absent value: the shared `WalletServiceClient` throws. **Required since
-SEC-016 PR 10:** `SignTransactionResponse.Algorithm` is a `required` member of the shared contract, so
-deserialising a response without it throws (`JsonException`) in every client that reads the contract type
-(UI, CLI, Demo), not only the shared client.
+SEC-016 PR 10:** `SignTransactionResponse.Algorithm` is a `required` member of the shared contract, and its initialiser
+refuses null, empty and whitespace (`required` alone only rejects an OMITTED property; `"algorithm": null`
+still deserialised). So every client that reads the contract type (UI, CLI, Demo) fails on a response
+without a usable algorithm, not only the shared client.
 
 **gRPC `WalletAlgorithm` (SEC-016 PR 10).** The enum in `wallet_service.proto` (and its byte-identical
 copy in the Validator) gains `ML_DSA_65 = 4`, `SLH_DSA_128S = 5`, `SLH_DSA_192S = 6`, appended so no
