@@ -747,8 +747,20 @@ registersGroup.MapPost("/{registerId}/disable-dev-mode", async (
     string registerId,
     RegisterManager manager,
     Sorcha.Register.Service.Services.CryptoPolicyService cryptoPolicyService,
+    Sorcha.Register.Core.Services.IGovernanceRosterService gateRoster,
+    Sorcha.ServiceClients.OrgInfo.IOrgInfoClient gateOrgInfo,
+    Microsoft.AspNetCore.Authorization.IAuthorizationService gateAuthorization,
+    HttpContext gateHttp,
     CancellationToken ct) =>
 {
+    // SEC-016 PR 9 review (confused deputy): the Register signs this as the register's governance
+    // signer, so only that organisation may ask (GovernanceSignerGate).
+    if (await Sorcha.Register.Service.Authorization.GovernanceSignerGate.RefuseUnlessSignerOrganisationAsync(
+            gateHttp, registerId, gateRoster, gateOrgInfo, gateAuthorization, ct) is { } refusedSigner)
+    {
+        return refusedSigner;
+    }
+
     var register = await manager.GetRegisterAsync(registerId, ct);
     if (register is null)
     {
@@ -790,8 +802,9 @@ registersGroup.MapPost("/{registerId}/disable-dev-mode", async (
 })
 .WithName("DisableDevMode")
 .WithSummary("Disable dev mode (one-way)")
-.WithDescription("Irreversibly disables dev mode via a replicated crypto-policy update, enabling mandatory field-level encryption for new transactions. Cannot be undone (validators reject re-enabling DevMode).")
-.RequireAuthorization("CanManageRegisters");
+.WithDescription("Irreversibly disables dev mode via a replicated crypto-policy update, enabling mandatory field-level encryption for new transactions. Cannot be undone (validators reject re-enabling DevMode). The Register signs it as the register's governance signer, so the caller must be a platform-tier administrator of that organisation (403 otherwise).")
+.RequireAuthorization(AuthorizationPolicies.RequireAdministrator, AuthorizationPolicies.RequirePlatformAudience)
+.Produces(StatusCodes.Status403Forbidden);
 
 // NOTE: POST /api/registers/ (simple CRUD creation) has been removed.
 // All register creation must go through the two-phase initiate/finalize flow.
@@ -2450,6 +2463,9 @@ governanceGroup.MapPost("/propose", async (
     IGovernanceSigningService signingService,
     Sorcha.Validator.Core.Validators.ISeatAcceptanceVerifier seatAcceptanceVerifier,
     Sorcha.Register.Service.Services.IGovernanceDefinitionPinSource definitionPinSource,
+    Sorcha.ServiceClients.OrgInfo.IOrgInfoClient gateOrgInfo,
+    Microsoft.AspNetCore.Authorization.IAuthorizationService gateAuthorization,
+    HttpContext gateHttp,
     CancellationToken ct) =>
 {
     // 1. Verify register exists
@@ -2457,6 +2473,14 @@ governanceGroup.MapPost("/propose", async (
     if (register == null)
     {
         return Results.NotFound(new { error = $"Register '{registerId}' not found" });
+    }
+
+    // SEC-016 PR 9 review (confused deputy): the proposal is signed as the register's governance
+    // signer (the Owner) whatever ProposerDid says, so only that organisation may raise one here.
+    if (await Sorcha.Register.Service.Authorization.GovernanceSignerGate.RefuseUnlessSignerOrganisationAsync(
+            gateHttp, registerId, rosterService, gateOrgInfo, gateAuthorization, ct) is { } refusedSigner)
+    {
+        return refusedSigner;
     }
 
     // 2. Reconstruct current roster
@@ -2826,8 +2850,9 @@ governanceGroup.MapPost("/propose", async (
 .WithRequestValidation()
 .WithName("ProposeGovernanceOperation")
 .WithSummary("Submit a governance proposal")
-.WithDescription("Submits a governance operation (Add, Remove, Transfer) as a Control transaction. Owner can Add/Remove without quorum. Transfer requires quorum.")
-.RequireAuthorization("CanSubmitTransactions")
+.WithDescription("Submits a governance operation (Add, Remove, Transfer) as a Control transaction. Owner can Add/Remove without quorum. Transfer requires quorum. The Register signs it as the register's governance signer, so the caller must be a platform-tier administrator of that organisation (403 otherwise).")
+.RequireAuthorization(AuthorizationPolicies.RequireAdministrator, AuthorizationPolicies.RequirePlatformAudience)
+.Produces(StatusCodes.Status403Forbidden)
 .Produces<object>(StatusCodes.Status200OK)
 .Produces(StatusCodes.Status404NotFound)
 .Produces(StatusCodes.Status400BadRequest)
@@ -2904,6 +2929,8 @@ governanceGroup.MapPost("/proposals/{proposalId}/approve", async (
     Sorcha.Register.Service.Services.IGovernanceApprovalActionSubmitter submitter,
     Sorcha.Register.Service.Services.IGovernanceSigningService signingService,
     ILoggerFactory loggerFactory,
+    Microsoft.AspNetCore.Authorization.IAuthorizationService gateAuthorization,
+    HttpContext gateHttp,
     string registerId,
     string proposalId,
     GovernanceApprovalSubmission submission,
@@ -3006,6 +3033,14 @@ governanceGroup.MapPost("/proposals/{proposalId}/approve", async (
     // the server signing on organisations' behalf, which R-014 removed.
     if (string.IsNullOrWhiteSpace(submission.Signature))
     {
+        // SEC-016 PR 9 review (confused deputy): the server signs here as the system register's
+        // ceremony Owner, so only a platform SystemAdmin may ask it to.
+        if (await Sorcha.Register.Service.Authorization.GovernanceSignerGate.RefuseUnlessSystemAdminAsync(
+                gateHttp, gateAuthorization) is { } refusedServerSign)
+        {
+            return refusedServerSign;
+        }
+
         var serverSigned = await signingService.TrySignApprovalAsync(
             registerId, operation, submission.ApproverDid, submission.IsApproval, ct);
 
@@ -3230,8 +3265,8 @@ cryptoPolicyGroup.MapGet("/", async (
 })
 .WithName("GetActiveCryptoPolicy")
 .WithSummary("Get active crypto policy")
-.WithDescription("Returns the active cryptographic policy for this register. If no explicit policy has been set, returns the default permissive policy accepting all algorithms.")
-.Produces<object>(StatusCodes.Status200OK)
+.WithDescription("Returns the active cryptographic policy for this register. If no explicit policy has been set, returns the default permissive policy accepting all algorithms. SEC-016: `allowClassicalKeyWrap` (omitted when false) is read by senders; false means payload keys are wrapped post-quantum only.")
+.Produces<Sorcha.Register.Models.CryptoPolicy>(StatusCodes.Status200OK)
 .Produces(StatusCodes.Status401Unauthorized);
 
 // <summary>
@@ -3258,8 +3293,20 @@ governanceGroup.MapPost("/crypto-policy", async (
     Sorcha.Register.Service.Services.CryptoPolicyService cryptoPolicyService,
     string registerId,
     Sorcha.Register.Models.CryptoPolicy policyUpdate,
+    Sorcha.Register.Core.Services.IGovernanceRosterService gateRoster,
+    Sorcha.ServiceClients.OrgInfo.IOrgInfoClient gateOrgInfo,
+    Microsoft.AspNetCore.Authorization.IAuthorizationService gateAuthorization,
+    HttpContext gateHttp,
     CancellationToken ct) =>
 {
+    // SEC-016 PR 9 review (confused deputy): the Register signs this as the register's governance
+    // signer, so only that organisation may ask (GovernanceSignerGate).
+    if (await Sorcha.Register.Service.Authorization.GovernanceSignerGate.RefuseUnlessSignerOrganisationAsync(
+            gateHttp, registerId, gateRoster, gateOrgInfo, gateAuthorization, ct) is { } refusedSigner)
+    {
+        return refusedSigner;
+    }
+
     // Validate the policy
     if (!policyUpdate.IsValid())
     {
@@ -3287,6 +3334,8 @@ governanceGroup.MapPost("/crypto-policy", async (
     }
 })
 .WithName("UpdateCryptoPolicy")
+.RequireAuthorization(AuthorizationPolicies.RequireAdministrator, AuthorizationPolicies.RequirePlatformAudience)
+.Produces(StatusCodes.Status403Forbidden)
 .WithSummary("Update register crypto policy")
 .WithDescription("Submits a crypto policy update as a control transaction via the Validator. The new policy takes effect on every node once the control transaction seals into a docket. A policy re-enabling DevMode is refused (422) — the DevMode→Normal transition is one-way.")
 .Produces<object>(StatusCodes.Status200OK)

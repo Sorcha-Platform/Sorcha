@@ -1690,6 +1690,25 @@ actionsGroup.MapPost("/", async (
             participantWalletMap[request.SenderWallet] = request.SenderWallet;
         }
 
+        // 3b. SEC-016 PR 9 review: this legacy path wraps each disclosure to the recipient wallet's OWN
+        //     (signing) key through the Wallet Service's /encrypt, a classical wrap with no binding or
+        //     eligibility check. It is not the supported route (POST /api/instances/{id}/actions/
+        //     {actionId}/execute, which wraps post-quantum, v2) and no client calls it, so it is kept
+        //     only where classical wrapping is allowed: a DevMode register, or one whose crypto policy
+        //     opts in with allowClassicalKeyWrap. An unreadable register or policy is the strict reading.
+        if (!await LegacyActionsClassicalWrapAllowedAsync(
+                registerClient, request.RegisterAddress,
+                context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Sorcha.Blueprint.Service.LegacyActions"),
+                context.RequestAborted))
+        {
+            return Results.Problem(
+                title: "Classical key wrapping not allowed",
+                detail: "This legacy endpoint wraps disclosures to recipients' classical signing keys, and register "
+                        + $"{request.RegisterAddress} wraps post-quantum only. Submit through "
+                        + "POST /api/instances/{instanceId}/actions/{actionId}/execute instead. Nothing was submitted.",
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
         // 4. Create encrypted payloads using Wallet Service
         var encryptedPayloads = await payloadResolver.CreateEncryptedPayloadsAsync(
             disclosureResults,
@@ -2779,6 +2798,31 @@ app.MapGet("/api/stats", async (
 .WithDescription("Returns aggregate counts of blueprints and instances. No authentication required.")
 .WithTags("Statistics")
 .AllowAnonymous();
+
+// SEC-016 PR 9 review: whether the legacy POST /api/actions/ path may make its classical
+// (wallet-signing-key) wraps on a register: only a DevMode register, or one whose crypto policy opts in
+// with allowClassicalKeyWrap. Unreadable is the strict reading (not allowed).
+static async Task<bool> LegacyActionsClassicalWrapAllowedAsync(
+    Sorcha.ServiceClients.Register.IRegisterServiceClient registerClient,
+    string registerId,
+    ILogger logger,
+    CancellationToken cancellationToken)
+{
+    try
+    {
+        var register = await registerClient.GetRegisterAsync(registerId, cancellationToken);
+        if (register?.DevMode == true)
+            return true;
+
+        var policy = await registerClient.GetCryptoPolicyAsync(registerId, cancellationToken);
+        return policy?.AllowClassicalKeyWrap == true;
+    }
+    catch (Exception ex) when (ex is not OperationCanceledException)
+    {
+        logger.LogWarning(ex, "Could not read register {RegisterId} DevMode / crypto policy; refusing the legacy classical wrap", registerId);
+        return false;
+    }
+}
 
 app.Run();
 
@@ -4369,3 +4413,4 @@ public record CreateInstanceRequest
     /// </summary>
     public Dictionary<string, object>? Metadata { get; init; }
 }
+

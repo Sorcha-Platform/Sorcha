@@ -52,6 +52,11 @@ public class ActionExecutionEncryptionTests
         _mockStateReconstruction = new Mock<IStateReconstructionService>();
         _mockTransactionBuilder = new Mock<ITransactionBuilderService>();
         _mockRegisterClient = new Mock<IRegisterServiceClient>();
+        // SEC-016 PR 9: these tests wrap to CLASSICAL recipient keys, which the default policy now
+        // refuses (design §3.4). They run on a register that opts in; the refusal itself is tested in
+        // EnvelopeEncryptionEndToEndTests.
+        _mockRegisterClient.Setup(x => x.GetCryptoPolicyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Sorcha.Register.Models.CryptoPolicy { AllowClassicalKeyWrap = true });
         _mockValidatorClient = new Mock<IValidatorServiceClient>();
         _mockWalletClient = new Mock<IWalletServiceClient>();
         _mockParticipantClient = new Mock<IParticipantServiceClient>();
@@ -562,9 +567,9 @@ public class ActionExecutionEncryptionTests
         _mockRegisterClient
             .Setup(x => x.ResolvePublicKeysBatchAsync(
                 registerId,
-                It.Is<BatchPublicKeyRequest>(r =>
-                    r.WalletAddresses.Contains(registerWallet) &&
-                    !r.WalletAddresses.Contains(externalWallet)),
+                // SEC-016 PR 9 review: an externally keyed wallet is now ALSO sent for resolution (a
+                // verified key must not be overridden by a supplied one); it comes back not-found.
+                It.Is<BatchPublicKeyRequest>(r => r.WalletAddresses.Contains(registerWallet)),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new BatchPublicKeyResponse
             {
@@ -580,7 +585,7 @@ public class ActionExecutionEncryptionTests
                         Status = "active"
                     }
                 },
-                NotFound = [],
+                NotFound = [externalWallet],
                 Revoked = []
             });
 

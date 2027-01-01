@@ -142,6 +142,41 @@ public class CryptoPolicyServiceTests
         result.AcceptedSignatureAlgorithms.Should().Contain("ML-DSA-65");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetActivePolicyAsync_CarriesAllowClassicalKeyWrap_FromGenesisAndFromAnUpdate(bool fromUpdate)
+    {
+        // SEC-016 PR 9: the sender reads AllowClassicalKeyWrap from this policy; it must survive the
+        // real extraction from a sealed genesis and from a sealed policy update.
+        var registerId = "abc123def456abc123def456abc123de";
+        var policy = new CryptoPolicy
+        {
+            Version = 2,
+            AcceptedSignatureAlgorithms = new[] { "ED25519" },
+            AcceptedEncryptionSchemes = new[] { "ML-KEM-768" },
+            AcceptedHashFunctions = new[] { "SHA-256" },
+            AllowClassicalKeyWrap = true
+        };
+
+        var tx = fromUpdate
+            ? CreatePolicyUpdateTx(registerId, policy, DateTime.UtcNow)
+            : CreateControlTx(registerId, Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
+                new RegisterControlRecord
+                {
+                    RegisterId = registerId, Name = "Test", CreatedAt = DateTimeOffset.UtcNow,
+                    CryptoPolicy = policy, Attestations = new List<RegisterAttestation>()
+                }))), DateTime.UtcNow.AddDays(-1));
+        _repositoryMock
+            .Setup(x => x.GetTransactionsAsync(registerId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { tx }.AsQueryable());
+
+        var result = await _sut.GetActivePolicyAsync(registerId);
+
+        result.Version.Should().Be(2);
+        result.AllowClassicalKeyWrap.Should().BeTrue();
+    }
+
     [Fact]
     public async Task GetActivePolicyAsync_PolicyUpdateExists_ReturnsLatestUpdate()
     {
@@ -409,6 +444,24 @@ public class CryptoPolicyServiceTests
         payload.GetProperty("version").GetInt32().Should().Be(2);
         payload.GetProperty("devMode").GetBoolean().Should().BeFalse();
         payload.GetProperty("acceptedSignatureAlgorithms").GetArrayLength().Should().BeGreaterThan(0);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SubmitPolicyUpdateAsync_CarriesAllowClassicalKeyWrap_OnlyWhenSet(bool optIn)
+    {
+        // SEC-016 PR 9: the opt-in is made by an ordinary policy update, through this producer. Unset, the
+        // field is absent, so an update's bytes are what they were before the field existed.
+        NoExistingTransactions(ProbeRegisterId);
+        var policy = PromotionPolicy();
+        policy.AllowClassicalKeyWrap = optIn;
+
+        await _sut.SubmitPolicyUpdateAsync(ProbeRegisterId, policy);
+
+        var payload = _captured!.Payload;
+        payload.TryGetProperty("allowClassicalKeyWrap", out var flag).Should().Be(optIn);
+        if (optIn) flag.GetBoolean().Should().BeTrue();
     }
 
     [Fact]

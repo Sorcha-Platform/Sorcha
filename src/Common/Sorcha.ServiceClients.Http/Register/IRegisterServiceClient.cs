@@ -472,6 +472,18 @@ public interface IRegisterServiceClient
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Gets a register's ACTIVE crypto policy (<c>GET /api/registers/{id}/crypto-policy</c>): the latest
+    /// sealed policy update, else the genesis policy, else the default.
+    /// </summary>
+    /// <param name="registerId">Register ID</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    /// <returns>The policy, or <c>null</c> when it cannot be read. A caller deciding a security posture
+    /// from it must treat <c>null</c> as the strictest reading (SEC-016: post-quantum key wrapping only).</returns>
+    Task<Sorcha.Register.Models.CryptoPolicy?> GetCryptoPolicyAsync(
+        string registerId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Creates a new register
     /// </summary>
     /// <param name="registerId">Unique register ID</param>

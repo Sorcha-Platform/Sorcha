@@ -184,6 +184,36 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
   the resolved set, or the submission is refused.
 - There is never a plaintext fallthrough on a non-DevMode register.
 
+**As built (PR 9):**
+- `KeyWrapEligibility` (`Sorcha.Cryptography.Utilities`) is the one rule and its wording, shared by the
+  action sender and register invitations. P-256 has its own reason, in one method
+  (`P256HasNoEnvelopeKey`), next to `EncryptionKeyBinding.CanBind`.
+- `CryptoPolicy.AllowClassicalKeyWrap` is omit-when-false, so no genesis or control payload moves. The
+  sender reads it from `GET /api/registers/{id}/crypto-policy`; unreadable means false. No validator
+  rule reads it, so it is **not** consensus-affecting.
+- Under an opt-in, a classical key is still used only if it is the recipient's own (PR 8b's
+  `IsKeyOfThisWallet`; the same rule now applies to F137 carried keys, PR 9b).
+- The policy applies to sender-supplied `ExternalRecipientKeys` too (unbound by design, but a classical
+  one is still a classical wrap).
+- #1581 itself was closed by #1802. PR 9 also closes the last plaintext route: a non-DevMode register
+  with disclosed data and no encryption result (no pipeline configured) is refused.
+- An F137 issuance checks its delivery key before minting (`VAL_RUNTIME_CRED_007`).
+- **Who may flip it (fixed in the PR 9 review).** Every route that makes the Register sign as the
+  register's governance signer — `POST …/governance/crypto-policy`, `POST …/disable-dev-mode`,
+  `POST …/governance/propose`, and the server-signed (ceremony Owner) path of
+  `POST …/governance/proposals/{id}/approve` — now requires a platform-tier administrator of the
+  signing organisation (`GovernanceSignerGate`: the caller's `org_id`, resolved to its wallet by the
+  Tenant, must be the selected roster attestation's wallet; a ceremony-owned register needs a platform
+  SystemAdmin). Before, "any authenticated user" could have the Register sign as the Owner. Not
+  covered: `POST /api/registers/{id}/blueprints/publish` also signs as the Owner but is called by the
+  Blueprint Service with a service token; it needs its own gate (the Blueprint Service's publish gate
+  checks the caller's roster role before it calls). A one-way validator rule for the flag (like
+  DevMode) remains an option; it would be consensus-affecting.
+- `ExternalRecipientKeys` no longer override a verified key (register-resolved or carried): an external
+  key for such a wallet must equal it. External keys stand in only for wallets with no resolvable entry.
+- The legacy `POST /api/actions/` path (Wallet `/encrypt`, classical wrap to the wallet's signing key,
+  no client calls it) is refused on a register that is neither DevMode nor opted in.
+
 ### 3.5 Rotation and recovery
 
 - **Rotation (settled 2026-12-31: fixed path, version in the HKDF info; see spec "Second decision").** The obvious path, key version *v* at `m/44'/0'/{v-1}'/0/110`,
@@ -337,4 +367,11 @@ Recorded in `spec.md` → "Decision outcomes" (2026-12-31).
 - **Restore derives key version 1 only.** Restore and reactivation derive only `keyVersion` 1; §3.5 says
   versions 1..n. To be settled with rotation.
 - **`ExternalRecipientKeys` are not binding-checked**, by design: they are supplied by the sender, who
-  already holds the plaintext.
+  already holds the plaintext. (PR 9 review: they are used only for recipients with no resolvable
+  entry, and must equal any verified key for the same wallet.)
+- **Known classical wraps outside the sender policy.** `RecoveryKeyService.WrapRecoveryKeyAsync`
+  (Wallet.Core) wraps a recovery key with `CryptoModule.EncryptAsync` to a caller-supplied classical key.
+  It is wallet-internal, not register-governed, and has **no production caller** today (org recovery does
+  not call it). Plan: when org recovery is built, wrap to the recipient's bound ML-KEM-768 key (wrap v2
+  with its own context) or delete the method; until then it stays under the classical-defaults ratchet.
+  `PayloadManager` (TransactionHandler) is the same shape and likewise has no register-facing caller.

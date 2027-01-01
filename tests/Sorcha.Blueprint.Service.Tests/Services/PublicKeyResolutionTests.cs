@@ -54,6 +54,11 @@ public class PublicKeyResolutionTests
         _mockStateReconstruction = new Mock<IStateReconstructionService>();
         _mockTransactionBuilder = new Mock<ITransactionBuilderService>();
         _mockRegisterClient = new Mock<IRegisterServiceClient>();
+        // SEC-016 PR 9: these tests wrap to CLASSICAL recipient keys, which the default policy now
+        // refuses (design §3.4). They run on a register that opts in; the refusal itself is tested in
+        // EnvelopeEncryptionEndToEndTests.
+        _mockRegisterClient.Setup(x => x.GetCryptoPolicyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Sorcha.Register.Models.CryptoPolicy { AllowClassicalKeyWrap = true });
         _mockValidatorClient = new Mock<IValidatorServiceClient>();
         _mockWalletClient = new Mock<IWalletServiceClient>();
         _mockParticipantClient = new Mock<IParticipantServiceClient>();
@@ -176,7 +181,7 @@ public class PublicKeyResolutionTests
     }
 
     [Fact]
-    public async Task ResolveRecipientKeys_ExternalProvidedKeys_TakePrecedenceOverRegister()
+    public async Task ResolveRecipientKeys_AnExternalKey_IsUsed_ForAWalletWithNoResolvableEntry()
     {
         // Arrange
         var service = CreateService();
@@ -223,8 +228,7 @@ public class PublicKeyResolutionTests
         SetupRoutingAndDisclosure(blueprint, action);
         SetupFullTransactionFlow(instance);
 
-        // Register also has this wallet — but it should NOT be called because
-        // the external key takes precedence (wallet is excluded from batch request)
+        // SEC-016 PR 9 review: the wallet is looked up too; it has no record, so the external key is used.
         _mockRegisterClient
             .Setup(x => x.ResolvePublicKeysBatchAsync(
                 registerId,
@@ -233,7 +237,7 @@ public class PublicKeyResolutionTests
             .ReturnsAsync(new BatchPublicKeyResponse
             {
                 Resolved = new Dictionary<string, PublicKeyResolution>(),
-                NotFound = [],
+                NotFound = [walletAddress],
                 Revoked = []
             });
 
@@ -258,12 +262,73 @@ public class PublicKeyResolutionTests
         recipient!.Source.Should().Be(KeySource.External);
         recipient.PublicKey.Should().BeEquivalentTo(externalKeyBytes);
 
-        // Verify that the batch resolution was either not called or called without the external-keyed wallet
-        _mockRegisterClient.Verify(x => x.ResolvePublicKeysBatchAsync(
-            registerId,
-            It.Is<BatchPublicKeyRequest>(r => r.WalletAddresses.Contains(walletAddress)),
-            It.IsAny<CancellationToken>()),
-            Times.Never);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ResolveRecipientKeys_AnExternalKeyForAWalletTheRegisterResolves_MustBeThatKey(bool same)
+    {
+        // SEC-016 PR 9 review: an external key no longer overrides a verified key. The same key is
+        // accepted (the register's verified recipient is used); a different one refuses the submission.
+        var service = CreateService();
+        const string instanceId = "test-instance";
+        const string registerId = "register-1";
+        var (wallet, walletKey) = Sorcha.Blueprint.Service.Tests.Helpers.RealWalletKeys.Ed25519();
+        var otherKey = new byte[32];
+        new Random(5).NextBytes(otherKey);
+
+        var instance = CreateTestInstance(instanceId, "blueprint-1", registerId,
+            new Dictionary<string, string> { ["applicant"] = wallet });
+        var blueprint = CreateTestBlueprint(wallet);
+        var action = blueprint.Actions!.First(a => a.Id == 1);
+        SetupCommonMocks(instanceId, instance, blueprint, action);
+        SetupRoutingAndDisclosure(blueprint, action);
+        SetupFullTransactionFlow(instance);
+        _mockRegisterClient
+            .Setup(x => x.ResolvePublicKeysBatchAsync(registerId, It.IsAny<BatchPublicKeyRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BatchPublicKeyResponse
+            {
+                Resolved = new Dictionary<string, PublicKeyResolution>
+                {
+                    [wallet] = new PublicKeyResolution
+                    {
+                        ParticipantId = "p", ParticipantName = "P", WalletAddress = wallet,
+                        PublicKey = Convert.ToBase64String(walletKey), Algorithm = "ED25519", Status = "active"
+                    }
+                }
+            });
+        DisclosureGroup[]? capturedGroups = null;
+        _mockEncryptionPipeline
+            .Setup(x => x.EncryptDisclosedPayloadsAsync(It.IsAny<DisclosureGroup[]>(), It.IsAny<CancellationToken>()))
+            .Callback<DisclosureGroup[], CancellationToken>((groups, _) => capturedGroups = groups)
+            .ReturnsAsync(EncryptionResult.Succeeded(CreateTestEncryptedGroups(wallet)));
+
+        var act = () => service.ExecuteAsync(instanceId, 1, new ActionSubmissionRequest
+        {
+            BlueprintId = "blueprint-1",
+            ActionId = "1",
+            SenderWallet = wallet,
+            RegisterAddress = registerId,
+            PayloadData = new Dictionary<string, object> { ["field1"] = "value1" },
+            ExternalRecipientKeys = new Dictionary<string, ExternalKeyInfo>
+            {
+                [wallet] = new ExternalKeyInfo { PublicKey = Convert.ToBase64String(same ? walletKey : otherKey), Algorithm = "ED25519" }
+            }
+        }, "test-token");
+
+        if (same)
+        {
+            await act.Should().NotThrowAsync();
+            capturedGroups!.SelectMany(g => g.Recipients).Single(r => r.WalletAddress == wallet)
+                .Source.Should().Be(KeySource.Register, "the verified key is the one used");
+        }
+        else
+        {
+            (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
+                .Contain("is not the key that wallet's published participant record");
+            capturedGroups.Should().BeNull("nothing is wrapped");
+        }
     }
 
     [Fact]
@@ -322,9 +387,9 @@ public class PublicKeyResolutionTests
         _mockRegisterClient
             .Setup(x => x.ResolvePublicKeysBatchAsync(
                 registerId,
-                It.Is<BatchPublicKeyRequest>(r =>
-                    r.WalletAddresses.Contains(registerWallet) &&
-                    !r.WalletAddresses.Contains(externalWallet)),
+                // SEC-016 PR 9 review: an externally keyed wallet is now ALSO sent for resolution (a
+                // verified key must not be overridden by a supplied one); it comes back not-found.
+                It.Is<BatchPublicKeyRequest>(r => r.WalletAddresses.Contains(registerWallet)),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new BatchPublicKeyResponse
             {
@@ -340,7 +405,7 @@ public class PublicKeyResolutionTests
                         Status = "active"
                     }
                 },
-                NotFound = [],
+                NotFound = [externalWallet],
                 Revoked = []
             });
 
@@ -757,6 +822,208 @@ public class PublicKeyResolutionTests
         recipient.Source.Should().Be(KeySource.Carried);
         recipient.Algorithm.Should().Be(WalletNetworks.ED25519);
         recipient.KeyVersion.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task SorchaLocalWallet_AClassicalCarriedKey_OnTheDefaultPolicy_IsRefusedBeforeAnythingIsMinted()
+    {
+        // SEC-016 PR 9: the wrap policy is decided BEFORE minting (VAL_RUNTIME_CRED_007), so the default
+        // policy never leaves an issued-but-undeliverable credential behind.
+        _mockRegisterClient.Setup(x => x.GetCryptoPolicyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Sorcha.Register.Models.CryptoPolicy { AllowClassicalKeyWrap = false });
+        var service = CreateService();
+        const string instanceId = "xnode-instance-default";
+        const string registerId = "register-xd";
+        var (citizenWallet, carriedKeys, _) = await RealCitizenAsync();
+        var citizen = (await _walletRepository.GetByAddressAsync(citizenWallet))!;
+        foreach (var leaf in Sorcha.Blueprint.Models.HolderKeySchemaExtension.CarriedBindingLeafNames)
+            carriedKeys.Remove(leaf);
+        carriedKeys["encryptionPublicKey"] = citizen.PublicKey!;
+        carriedKeys["algorithm"] = "ED25519";
+
+        var blueprint = CreateSorchaLocalWalletBlueprint(citizenWallet);
+        var action = blueprint.Actions!.First(a => a.Id == 1);
+        var instance = CreateTestInstance(instanceId, blueprint.Id, registerId,
+            new Dictionary<string, string> { ["citizen"] = citizenWallet });
+        SetupCommonMocks(instanceId, instance, blueprint, action);
+        SetupRoutingAndDisclosure(blueprint, action);
+        SetupFullTransactionFlow(instance);
+        _mockRegisterClient
+            .Setup(x => x.ResolvePublicKeyAsync(registerId, citizenWallet, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((PublicKeyResolution?)null);
+
+        var act = () => service.ExecuteAsync(instanceId, 1, new ActionSubmissionRequest
+        {
+            BlueprintId = blueprint.Id,
+            ActionId = "1",
+            SenderWallet = citizenWallet,
+            RegisterAddress = registerId,
+            PayloadData = new Dictionary<string, object> { ["field1"] = "value1", ["holderKeys"] = carriedKeys }
+        }, "test-token");
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
+            .Contain("VAL_RUNTIME_CRED_007").And.Contain("does not allow classical key wrapping");
+        _mockWalletClient.Verify(x => x.IssueCredentialAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(),
+            It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<List<string>?>(), It.IsAny<string?>(),
+            It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<bool>(),
+            It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<JsonElement?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()),
+            Times.Never, "nothing is minted for a delivery the policy will refuse");
+    }
+
+    [Fact]
+    public async Task SorchaLocalWallet_AnExternalKeyThatDiffersFromTheVerifiedCarriedKey_IsRefused()
+    {
+        // SEC-016 PR 9 review: a sender-supplied key cannot override the recipient's verified carried key.
+        var service = CreateService();
+        const string instanceId = "xnode-instance-override";
+        const string registerId = "register-xo";
+        var (citizenWallet, carriedKeys, _) = await RealCitizenAsync();
+        var (_, attackerKeys, _) = await RealCitizenAsync();
+
+        var blueprint = CreateSorchaLocalWalletBlueprint(citizenWallet);
+        var action = blueprint.Actions!.First(a => a.Id == 1);
+        var instance = CreateTestInstance(instanceId, blueprint.Id, registerId,
+            new Dictionary<string, string> { ["citizen"] = citizenWallet });
+        SetupCommonMocks(instanceId, instance, blueprint, action);
+        SetupRoutingAndDisclosure(blueprint, action);
+        SetupFullTransactionFlow(instance);
+        _mockRegisterClient
+            .Setup(x => x.ResolvePublicKeyAsync(registerId, citizenWallet, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((PublicKeyResolution?)null);
+        _mockWalletClient
+            .Setup(x => x.IssueCredentialAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(),
+                It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<List<string>?>(), It.IsAny<string?>(),
+                It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<bool>(),
+                It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<JsonElement?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CredentialIssuanceResult
+            {
+                CredentialId = "urn:uuid:cred-o", Type = "AssuredIdentityCredential", IssuerDid = citizenWallet,
+                SubjectDid = citizenWallet, Claims = new Dictionary<string, object>(), RawToken = "eyJ.tok.en", IssuedAt = DateTimeOffset.UtcNow
+            });
+
+        var act = () => service.ExecuteAsync(instanceId, 1, new ActionSubmissionRequest
+        {
+            BlueprintId = blueprint.Id,
+            ActionId = "1",
+            SenderWallet = citizenWallet,
+            RegisterAddress = registerId,
+            PayloadData = new Dictionary<string, object> { ["field1"] = "value1", ["holderKeys"] = carriedKeys },
+            ExternalRecipientKeys = new Dictionary<string, ExternalKeyInfo>
+            {
+                [citizenWallet] = new ExternalKeyInfo { PublicKey = (string)attackerKeys["encryptionPublicKey"], Algorithm = "ML-KEM-768" }
+            }
+        }, "test-token");
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*is not the key that wallet's published participant record*");
+    }
+
+    [Theory]
+    [InlineData(true, "unbound-published")]   // F137: a published ML-KEM key with no binding
+    [InlineData(false, "unbound-published")]  // non-F137 path, same key
+    [InlineData(false, "nothing")]            // non-F137 path: no delivery key at all
+    public async Task SorchaLocalWallet_AnUndeliverableRecipient_IsRefusedBeforeAnythingIsMinted(bool f137, string published)
+    {
+        // SEC-016 PR 9 review: VAL_RUNTIME_CRED_007 verifies the published key's binding (not just its
+        // algorithm), and applies to the non-F137 SorchaLocalWallet path too.
+        var service = CreateService();
+        const string instanceId = "xnode-instance-premint";
+        const string registerId = "register-pm";
+        var (citizenWallet, carriedKeys, kemPublicKey) = await RealCitizenAsync();
+
+        var blueprint = CreateSorchaLocalWalletBlueprint(citizenWallet);
+        var action = blueprint.Actions!.First(a => a.Id == 1);
+        if (!f137)
+            action.CredentialIssuanceConfig!.HolderKeySourceField = null;
+        var instance = CreateTestInstance(instanceId, blueprint.Id, registerId,
+            new Dictionary<string, string> { ["citizen"] = citizenWallet });
+        SetupCommonMocks(instanceId, instance, blueprint, action);
+        SetupRoutingAndDisclosure(blueprint, action);
+        SetupFullTransactionFlow(instance);
+        _mockRegisterClient
+            .Setup(x => x.ResolvePublicKeyAsync(registerId, citizenWallet, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(published == "nothing"
+                ? null
+                : new PublicKeyResolution
+                {
+                    ParticipantId = "p", ParticipantName = "P", WalletAddress = citizenWallet,
+                    PublicKey = Convert.ToBase64String(kemPublicKey), Algorithm = "ML-KEM-768", Status = "active"
+                    // no KeyVersion / Binding: not bound
+                });
+
+        var act = () => service.ExecuteAsync(instanceId, 1, new ActionSubmissionRequest
+        {
+            BlueprintId = blueprint.Id,
+            ActionId = "1",
+            SenderWallet = citizenWallet,
+            RegisterAddress = registerId,
+            PayloadData = f137
+                ? new Dictionary<string, object> { ["field1"] = "value1", ["holderKeys"] = carriedKeys }
+                : new Dictionary<string, object> { ["field1"] = "value1" }
+        }, "test-token");
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("VAL_RUNTIME_CRED_007");
+        _mockWalletClient.Verify(x => x.IssueCredentialAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(),
+            It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<List<string>?>(), It.IsAny<string?>(),
+            It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<bool>(),
+            It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<JsonElement?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task SorchaLocalWallet_NonF137_ABoundPublishedKey_PassesThePreMintCheck_AndMints()
+    {
+        var service = CreateService();
+        const string instanceId = "xnode-instance-bound";
+        const string registerId = "register-pb";
+        var (citizenWallet, carriedKeys, kemPublicKey) = await RealCitizenAsync();
+        var blueprint = CreateSorchaLocalWalletBlueprint(citizenWallet);
+        var action = blueprint.Actions!.First(a => a.Id == 1);
+        action.CredentialIssuanceConfig!.HolderKeySourceField = null;
+        var instance = CreateTestInstance(instanceId, blueprint.Id, registerId,
+            new Dictionary<string, string> { ["citizen"] = citizenWallet });
+        SetupCommonMocks(instanceId, instance, blueprint, action);
+        SetupRoutingAndDisclosure(blueprint, action);
+        SetupFullTransactionFlow(instance);
+        _mockRegisterClient
+            .Setup(x => x.ResolvePublicKeyAsync(registerId, citizenWallet, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PublicKeyResolution
+            {
+                ParticipantId = "p", ParticipantName = "P", WalletAddress = citizenWallet,
+                PublicKey = Convert.ToBase64String(kemPublicKey), Algorithm = "ML-KEM-768", Status = "active",
+                KeyVersion = 1, Binding = (string)carriedKeys["binding"],
+                SigningPublicKey = (string)carriedKeys["signingPublicKey"], SigningAlgorithm = (string)carriedKeys["signingAlgorithm"]
+            });
+        var minted = false;
+        _mockWalletClient
+            .Setup(x => x.IssueCredentialAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(),
+                It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<List<string>?>(), It.IsAny<string?>(),
+                It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<bool>(),
+                It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<JsonElement?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback(new InvocationAction(_ => minted = true))
+            .ReturnsAsync(new CredentialIssuanceResult
+            {
+                CredentialId = "urn:uuid:cred-b", Type = "AssuredIdentityCredential", IssuerDid = citizenWallet,
+                SubjectDid = citizenWallet, Claims = new Dictionary<string, object>(), RawToken = "eyJ.tok.en", IssuedAt = DateTimeOffset.UtcNow
+            });
+
+        try
+        {
+            await service.ExecuteAsync(instanceId, 1, new ActionSubmissionRequest
+            {
+                BlueprintId = blueprint.Id, ActionId = "1", SenderWallet = citizenWallet, RegisterAddress = registerId,
+                PayloadData = new Dictionary<string, object> { ["field1"] = "value1" }
+            }, "test-token");
+        }
+        catch (InvalidOperationException ex) when (!ex.Message.Contains("VAL_RUNTIME_CRED_007"))
+        {
+            // Later steps (batch resolution, encryption) are not set up here; only the pre-mint gate matters.
+        }
+
+        minted.Should().BeTrue("a bound published key passes the pre-mint check");
     }
 
     private readonly Sorcha.Wallet.Core.Repositories.Implementation.InMemoryWalletRepository _walletRepository = new();

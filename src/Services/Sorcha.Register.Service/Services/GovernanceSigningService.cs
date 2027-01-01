@@ -326,10 +326,10 @@ public class GovernanceSigningService : IGovernanceSigningService
     /// into "governance may sign at any derivation path", which would let a future subject quietly
     /// sign with a key its attestation does not record.
     /// </remarks>
-    private static bool IsGenesisSubject(string? subject)
+    internal static bool IsGenesisSubject(string? subject)
         => subject?.StartsWith(GenesisDidPrefix, StringComparison.Ordinal) == true;
 
-    private static RegisterAttestation? SelectSigner(AdminRoster roster, string? preferredSubject)
+    internal static RegisterAttestation? SelectSigner(AdminRoster roster, string? preferredSubject)
     {
         var eligible = roster.ControlRecord.Attestations
             .Where(a => a.Role is RegisterRole.Owner or RegisterRole.Admin)
@@ -349,7 +349,7 @@ public class GovernanceSigningService : IGovernanceSigningService
     /// Extracts the wallet address from a <c>did:sorcha:w:{address}</c> roster subject, or null when
     /// the subject is not wallet-bearing.
     /// </summary>
-    private static string? ExtractWalletAddress(string? subject)
+    internal static string? ExtractWalletAddress(string? subject)
     {
         if (string.IsNullOrWhiteSpace(subject) ||
             !subject.StartsWith(WalletDidPrefix, StringComparison.Ordinal))
