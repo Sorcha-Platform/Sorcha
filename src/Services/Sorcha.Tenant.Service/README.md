@@ -554,6 +554,19 @@ Seed-time only — admin UI/API toggles win on subsequent boots.
 
 **Invitation details:** 32-byte cryptographic token, configurable expiry (1-30 days, default 7). Invited users bypass domain restrictions.
 
+### Register invitations — encryption (SEC-016 PR 9)
+
+A register invitation (`/api/organizations/{orgId}/register-invitations`) is wrapped to the **target
+org wallet's bound ML-KEM-768 envelope key**, never its signing key. `RegisterInvitationService` reads
+the key with `GET /api/v1/wallets/{address}/encryption-key`, verifies its key-binding statement locally,
+and wraps the payload with wrap v2 under the reserved context `PayloadKeyWrap.RegisterInvitationContext`.
+The token is version 2 and records `alg` and `kv`; its signature covers
+`"sorcha:register-invitation:v2" 0x1F alg 0x1F kv 0x1F` followed by the encrypted payload, so neither can
+be altered. Sender and acceptor derive the wrap address with the same helper (`WrapRecipientAddress`,
+from the org DID). Only version 2 is minted. A target with no envelope key (a NIST P-256 or
+KMS-resident wallet) or an unbound key is refused with a reason (`KeyWrapEligibility`); no invitation is
+recorded. Version-1 tokens (encrypted to the signing key before this change) are still accepted.
+
 ### Domain Restrictions API (`/api/organizations/{orgId}/domain-restrictions`)
 
 | Endpoint | Method | Description |

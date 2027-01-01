@@ -212,7 +212,11 @@ public record InvitationPayload
 /// </summary>
 public record InvitationTokenEnvelope
 {
-    /// <summary>Token format version.</summary>
+    /// <summary>
+    /// Token format version. 1: encrypted to the target wallet's signing key (legacy, still accepted).
+    /// 2: wrapped to its bound ML-KEM-768 envelope key (SEC-016 PR 9), recording <see cref="Algorithm"/>
+    /// and <see cref="KeyVersion"/>.
+    /// </summary>
     [JsonPropertyName("v")]
     public int Version { get; init; } = 1;
 
@@ -227,4 +231,18 @@ public record InvitationTokenEnvelope
     /// <summary>Source org DID for signature verification.</summary>
     [JsonPropertyName("sender")]
     public required string Sender { get; init; }
+
+    /// <summary>
+    /// SEC-016 PR 9 (token version 2): the algorithm of the target org wallet's envelope-encryption key
+    /// the payload was wrapped to (<c>ML-KEM-768</c>). Absent on a version-1 token, which was encrypted
+    /// to the wallet's signing key.
+    /// </summary>
+    [JsonPropertyName("alg")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Algorithm { get; init; }
+
+    /// <summary>SEC-016 PR 9 (token version 2): the envelope-encryption key version wrapped to.</summary>
+    [JsonPropertyName("kv")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? KeyVersion { get; init; }
 }

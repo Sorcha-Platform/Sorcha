@@ -29,7 +29,11 @@ public class RegisterInvitationServiceTests : IDisposable
     private readonly Guid _userId = Guid.NewGuid();
     private const string ValidRegisterId = "abcdef0123456789abcdef0123456789";
     private const string SourceWalletAddress = "srcWalletAddr123";
-    private const string TargetWalletAddress = "tgtWalletAddr456";
+    // SEC-016 PR 9: the invitation is wrapped to the target wallet's BOUND ML-KEM-768 key, so the
+    // target is real key material: a real Ed25519 wallet address, a real KEM key and a real binding.
+    // (It was the placeholder "tgtWalletAddr456" with a string-prefix "encryption" mock.)
+    private static readonly OrgWalletKeys Target = OrgWalletKeys.Create();
+    private static readonly string TargetWalletAddress = Target.Address;
 
     public RegisterInvitationServiceTests()
     {
@@ -108,11 +112,9 @@ public class RegisterInvitationServiceTests : IDisposable
                 Tenant = _sourceOrgId.ToString()
             });
 
-        _walletClientMock.Setup(w => w.EncryptPayloadAsync(
-                TargetWalletAddress, It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, byte[] payload, CancellationToken _) =>
-                Encoding.UTF8.GetBytes("encrypted:" + Convert.ToBase64String(payload)));
+        SetupEncryptionKey(Target);
 
+        // Legacy (version 1) tokens: encrypted to the signing key, opened by the wallet's own key.
         _walletClientMock.Setup(w => w.DecryptPayloadAsync(
                 TargetWalletAddress, It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, byte[] encrypted, CancellationToken _) =>
@@ -123,8 +125,11 @@ public class RegisterInvitationServiceTests : IDisposable
                 throw new InvalidOperationException("Cannot decrypt");
             });
 
+        // The "signature" is bound to what was signed: Verify succeeds only for data Sign saw, so a test
+        // that alters a signed field of the token sees the verification fail (SEC-016 PR 9c review).
         _walletClientMock.Setup(w => w.SignDataAsync(
                 SourceWalletAddress, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<string, string, CancellationToken>((_, data, _) => _signedInputs.Add(data))
             .ReturnsAsync(new WalletSignResult
             {
                 Signature = Encoding.UTF8.GetBytes("test-signature"),
@@ -136,8 +141,60 @@ public class RegisterInvitationServiceTests : IDisposable
         _walletClientMock.Setup(w => w.VerifySignatureAsync(
                 "sourcePublicKeyBase64", It.IsAny<string>(), It.IsAny<string>(),
                 "ED25519", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
+            .ReturnsAsync((string _, string data, string _, string _, CancellationToken _) => _signedInputs.Contains(data));
     }
+
+    /// <summary>What the target's Wallet Service holds: its bound envelope key, and the real v2 unwrap.</summary>
+    private void SetupEncryptionKey(OrgWalletKeys org)
+    {
+        _walletClientMock.Setup(w => w.GetEncryptionKeyAsync(org.Address, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(org.EncryptionKeyDto);
+        _walletClientMock.Setup(w => w.DecryptWrappedKeyAsync(
+                org.Address, It.IsAny<byte[]>(), "ML-KEM-768", 1, 2, Sorcha.Cryptography.Core.PayloadKeyWrap.RegisterInvitationContext,
+                It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string address, byte[] wrapped, string? _, int? _, int? _, string? context, string? _, CancellationToken _) =>
+            {
+                var opened = Sorcha.Cryptography.Core.PayloadKeyWrap.UnwrapV2(
+                    new Sorcha.Cryptography.Core.PqcEncapsulationProvider(), wrapped, org.KemPrivateKey, context!, address);
+                return opened.IsSuccess ? opened.Value! : throw new InvalidOperationException("Cannot decrypt");
+            });
+    }
+
+    /// <summary>A real org wallet's public material: Ed25519 signing key, address, bound ML-KEM-768 key.</summary>
+    private sealed record OrgWalletKeys(string Address, string SigningPublicKey, byte[] KemPrivateKey,
+        Sorcha.Wallet.Contracts.Models.WalletEncryptionKeyDto EncryptionKeyDto)
+    {
+        public static OrgWalletKeys Create()
+        {
+            var crypto = new Sorcha.Cryptography.Core.CryptoModule();
+            Sorcha.Cryptography.Models.KeySet signing;
+            string address;
+            do
+            {
+                // SorchaDidIdentifier's org pattern is [A-Za-z1-9]+, which rejects the bech32 character
+                // '0' (a pre-existing defect, reported separately); draw until the address parses.
+                signing = crypto.GenerateKeySetAsync(Sorcha.Cryptography.Enums.WalletNetworks.ED25519).GetAwaiter().GetResult().Value!;
+                address = new Sorcha.Cryptography.Utilities.WalletUtilities()
+                    .PublicKeyToWallet(signing.PublicKey.Key!, (byte)Sorcha.Cryptography.Enums.WalletNetworks.ED25519)!;
+            } while (address.Contains('0'));
+            var kem = crypto.GenerateKeySetAsync(Sorcha.Cryptography.Enums.WalletNetworks.ML_KEM_768).GetAwaiter().GetResult().Value!;
+            var binding = Sorcha.Cryptography.Utilities.EncryptionKeyBinding.Sign(
+                address, "ED25519", signing.PrivateKey.Key!, "ML-KEM-768", 1, kem.PublicKey.Key!);
+            return new OrgWalletKeys(address, Convert.ToBase64String(signing.PublicKey.Key!), kem.PrivateKey.Key!,
+                new Sorcha.Wallet.Contracts.Models.WalletEncryptionKeyDto
+                {
+                    WalletAddress = address,
+                    Algorithm = "ML-KEM-768",
+                    KeyVersion = 1,
+                    PublicKey = Convert.ToBase64String(kem.PublicKey.Key!),
+                    SigningAlgorithm = "ED25519",
+                    SigningPublicKey = Convert.ToBase64String(signing.PublicKey.Key!),
+                    Binding = Convert.ToBase64String(binding)
+                });
+        }
+    }
+
+    private readonly HashSet<string> _signedInputs = new(StringComparer.Ordinal);
 
     public void Dispose() => _dbContext.Dispose();
 
@@ -420,6 +477,187 @@ public class RegisterInvitationServiceTests : IDisposable
             .WithMessage("*already subscribed*");
     }
 
+    // ---- SEC-016 PR 9: invitations are wrapped to the target's bound ML-KEM-768 key ----
+
+    private static InvitationTokenEnvelope DecodeToken(string token) =>
+        JsonSerializer.Deserialize<InvitationTokenEnvelope>(
+            Encoding.UTF8.GetString(Microsoft.IdentityModel.Tokens.Base64UrlEncoder.DecodeBytes(token)))!;
+
+    private static string EncodeToken(InvitationTokenEnvelope envelope) =>
+        Microsoft.IdentityModel.Tokens.Base64UrlEncoder.Encode(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(envelope)));
+
+    [Fact]
+    public async Task CreateAsync_TheTokenIsWrappedToTheTargetsBoundKemKey_AndRecordsIt()
+    {
+        SetupWalletMocks();
+
+        var invitation = await _service.CreateAsync(_sourceOrgId, new CreateRegisterInvitationRequest
+        {
+            RegisterId = ValidRegisterId,
+            TargetOrgDid = $"did:sorcha:org:{TargetWalletAddress}"
+        }, _userId);
+
+        var envelope = DecodeToken(invitation.InvitationToken);
+        envelope.Version.Should().Be(2);
+        envelope.Algorithm.Should().Be("ML-KEM-768");
+        envelope.KeyVersion.Should().Be(1);
+
+        var wrapped = Convert.FromBase64String(envelope.EncryptedPayload);
+        var kem = new Sorcha.Cryptography.Core.PqcEncapsulationProvider();
+        var opened = Sorcha.Cryptography.Core.PayloadKeyWrap.UnwrapV2(
+            kem, wrapped, Target.KemPrivateKey, Sorcha.Cryptography.Core.PayloadKeyWrap.RegisterInvitationContext, TargetWalletAddress);
+        opened.IsSuccess.Should().BeTrue("the payload is sealed to the target's envelope key, bound to the invitation context");
+        Encoding.UTF8.GetString(opened.Value!).Should().Contain(ValidRegisterId);
+
+        Sorcha.Cryptography.Core.PayloadKeyWrap.UnwrapV2(kem, wrapped, Target.KemPrivateKey, new string('a', 64), TargetWalletAddress)
+            .IsSuccess.Should().BeFalse("an invitation wrap never opens as a disclosure-group payload key");
+        _walletClientMock.Verify(w => w.EncryptPayloadAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()),
+            Times.Never, "nothing is encrypted to the signing key any more");
+    }
+
+    [Theory]
+    [InlineData("NISTP256", "*NIST P-256 wallet*")]
+    [InlineData("ED25519", "*holds no ML-KEM-768 envelope-encryption key*")]
+    public async Task CreateAsync_ATargetWithNoEnvelopeKey_IsRefusedWithAReason(string targetAlgorithm, string message)
+    {
+        SetupWalletMocks();
+        _walletClientMock.Setup(w => w.GetWalletAsync(TargetWalletAddress, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WalletInfo
+            {
+                Address = TargetWalletAddress, Name = "t", PublicKey = "k", Algorithm = targetAlgorithm,
+                Status = "Active", Owner = $"org:{_targetOrgId}", Tenant = _targetOrgId.ToString()
+            });
+        _walletClientMock.Setup(w => w.GetEncryptionKeyAsync(TargetWalletAddress, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Sorcha.Wallet.Contracts.Models.WalletEncryptionKeyDto?)null);
+
+        var act = () => _service.CreateAsync(_sourceOrgId, new CreateRegisterInvitationRequest
+        {
+            RegisterId = ValidRegisterId,
+            TargetOrgDid = $"did:sorcha:org:{TargetWalletAddress}"
+        }, _userId);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage(message);
+        _dbContext.Set<RegisterInvitationRecord>().Should().BeEmpty("no invitation is recorded when it cannot be encrypted");
+    }
+
+    [Fact]
+    public async Task CreateAsync_ASubstitutedKemKeyUnderTheTargetsBinding_IsRefused()
+    {
+        // F9 at the invitation sender: the Wallet Service answers another wallet's KEM key with the
+        // target's binding. The binding covers the key, so nothing is wrapped to it.
+        SetupWalletMocks();
+        var attacker = OrgWalletKeys.Create();
+        _walletClientMock.Setup(w => w.GetEncryptionKeyAsync(TargetWalletAddress, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Target.EncryptionKeyDto with { PublicKey = attacker.EncryptionKeyDto.PublicKey });
+
+        var act = () => _service.CreateAsync(_sourceOrgId, new CreateRegisterInvitationRequest
+        {
+            RegisterId = ValidRegisterId,
+            TargetOrgDid = $"did:sorcha:org:{TargetWalletAddress}"
+        }, _userId);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*not bound*");
+    }
+
+    [Fact]
+    public async Task AcceptAsync_ALegacyVersion1Token_IsStillAccepted()
+    {
+        // Tokens issued before SEC-016 PR 9 were encrypted to the target's signing key. They still open,
+        // through the wallet's own key (the legacy decrypt-only path).
+        SetupWalletMocks();
+        var payload = new InvitationPayload
+        {
+            RegisterId = ValidRegisterId,
+            SourceOrgDid = $"did:sorcha:org:{SourceWalletAddress}",
+            TargetOrgDid = $"did:sorcha:org:{TargetWalletAddress}",
+            InvitationId = Guid.NewGuid().ToString(),
+            ExpiresAt = DateTimeOffset.UtcNow.AddDays(7),
+            Nonce = Guid.NewGuid().ToString()
+        };
+        var legacyEncrypted = Encoding.UTF8.GetBytes(
+            "encrypted:" + Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload))));
+        _signedInputs.Add(Convert.ToHexString(legacyEncrypted).ToLowerInvariant()); // v1 signed the payload only
+        var legacyToken = EncodeToken(new InvitationTokenEnvelope
+        {
+            Version = 1,
+            Signature = Convert.ToBase64String(Encoding.UTF8.GetBytes("test-signature")),
+            EncryptedPayload = Convert.ToBase64String(legacyEncrypted),
+            Sender = payload.SourceOrgDid
+        });
+
+        var result = await _service.AcceptAsync(_targetOrgId, new AcceptInvitationRequest { InvitationToken = legacyToken }, _userId);
+
+        result.RegisterId.Should().Be(ValidRegisterId);
+    }
+
+    [Theory]
+    [InlineData("kv")]
+    [InlineData("alg")]
+    [InlineData("v")]
+    public async Task AcceptAsync_AV2TokenWhoseSignedFieldsWereAltered_FailsSignatureVerification(string field)
+    {
+        // The v2 signature covers v, alg and kv as well as the payload.
+        SetupWalletMocks();
+        var invitation = await _service.CreateAsync(_sourceOrgId, new CreateRegisterInvitationRequest
+        {
+            RegisterId = ValidRegisterId,
+            TargetOrgDid = $"did:sorcha:org:{TargetWalletAddress}"
+        }, _userId);
+        var envelope = DecodeToken(invitation.InvitationToken);
+        var altered = field switch
+        {
+            "kv" => envelope with { KeyVersion = 2 },
+            "alg" => envelope with { Algorithm = "ML_KEM_768" },
+            _ => envelope with { Version = 1 }
+        };
+
+        var act = () => _service.AcceptAsync(_targetOrgId, new AcceptInvitationRequest { InvitationToken = EncodeToken(altered) }, _userId);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*signature verification failed*");
+    }
+
+    [Fact]
+    public void WrapRecipientAddress_IsTheOrgDidsLocator_ForSenderAndAcceptorAlike()
+    {
+        var fromRequest = RegisterInvitationService.WrapRecipientAddress($"did:sorcha:org:{TargetWalletAddress}");
+        var fromAcceptor = RegisterInvitationService.WrapRecipientAddress(
+            Sorcha.Register.Models.SorchaDidIdentifier.FromOrganization(TargetWalletAddress).ToString());
+
+        fromRequest.Should().Be(TargetWalletAddress).And.Be(fromAcceptor);
+    }
+
+    [Fact]
+    public async Task AcceptAsync_AVersion2TokenThatNamesNoKeyVersion_IsRefused()
+    {
+        SetupWalletMocks();
+        var invitation = await _service.CreateAsync(_sourceOrgId, new CreateRegisterInvitationRequest
+        {
+            RegisterId = ValidRegisterId,
+            TargetOrgDid = $"did:sorcha:org:{TargetWalletAddress}"
+        }, _userId);
+        var stripped = EncodeToken(DecodeToken(invitation.InvitationToken) with { KeyVersion = null });
+
+        var act = () => _service.AcceptAsync(_targetOrgId, new AcceptInvitationRequest { InvitationToken = stripped }, _userId);
+
+        await act.Should().ThrowAsync<ArgumentException>().WithMessage("*key version*");
+    }
+
+    [Fact]
+    public async Task AcceptAsync_AVersion2TokenThatNamesNoAlgorithm_IsRefused()
+    {
+        SetupWalletMocks();
+        var invitation = await _service.CreateAsync(_sourceOrgId, new CreateRegisterInvitationRequest
+        {
+            RegisterId = ValidRegisterId,
+            TargetOrgDid = $"did:sorcha:org:{TargetWalletAddress}"
+        }, _userId);
+        var stripped = EncodeToken(DecodeToken(invitation.InvitationToken) with { Algorithm = null });
+
+        var act = () => _service.AcceptAsync(_targetOrgId, new AcceptInvitationRequest { InvitationToken = stripped }, _userId);
+
+        await act.Should().ThrowAsync<ArgumentException>().WithMessage("*must record the key algorithm*");
+    }
+
     #endregion
 
     #region ListAsync Tests
@@ -521,7 +759,8 @@ public class RegisterInvitationServiceTests : IDisposable
         SetupWalletMocks();
 
         var targetOrgIds = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() };
-        var targetWallets = new[] { "tgtA", "tgtB", "tgtC" };
+        var targetKeys = new[] { OrgWalletKeys.Create(), OrgWalletKeys.Create(), OrgWalletKeys.Create() };
+        var targetWallets = targetKeys.Select(k => k.Address).ToArray();
         for (int i = 0; i < targetOrgIds.Length; i++)
         {
             _dbContext.Organizations.Add(new Organization
@@ -544,9 +783,7 @@ public class RegisterInvitationServiceTests : IDisposable
                     Owner = $"org:{targetOrgIds[i]}",
                     Tenant = targetOrgIds[i].ToString()
                 });
-            _walletClientMock.Setup(w => w.EncryptPayloadAsync(
-                    targetWallets[i], It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new byte[] { 1, 2, 3 });
+            SetupEncryptionKey(targetKeys[i]);
         }
         await _dbContext.SaveChangesAsync();
 
