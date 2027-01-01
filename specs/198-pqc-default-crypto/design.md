@@ -240,10 +240,44 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
    - `DocketHeader` gains `proposerSignature { algorithm, publicKey, signature }`, omit-when-null.
    - Neither field is inside `TxId` or the Merkle leaf (`DocketHasher.ComputeTransactionHash(txId,
      payloadHash, timestamp)`), so no existing hash moves.
+   - **As built (PR 10a).** The entry type is `LedgerSignature` (`Sorcha.Register.Models`), shared by
+     both fields. `publicKey` and `signature` are base64url, like the legacy `Signature`; MongoDB stores
+     them as BSON Binary. `Signatures[]` is written from what the validator verified on submission (the
+     producer's `SignatureInfo`, which already carried the wallet-reported algorithm and key since
+     PR 2), with the algorithm normalised to its canonical registry name; an unresolvable label is
+     recorded as given, never replaced by a guess. Golden vectors captured on master before the change
+     pin the Merkle leaf, root, docket hash, and the JSON (canonical, Sorcha, default, web) and BSON of
+     a legacy transaction and docket.
+   - **Code differed from this section:** the docket header is reached by more hops than listed —
+     `DocketModel`, the client's private `WriteDocketRequest` and `DocketResponse`, the server's
+     `WriteDocketRequest`, and the Peer's relay copy and replica rebuild. Stored transactions are read
+     from MongoDB straight into `TransactionModel`, so `LedgerSignature` needs its own class map (the
+     key and signature are stored as Binary).
+   - **The Peer proposer check is carried, not enforced (PR 10a).** The Peer Service already had a
+     proposer-signature check (`DocketFinalizationService`) that always skipped, because no docket
+     carried one. Enforcing it now would refuse every replicated genesis docket: `GenesisManager` signs
+     docket 0 with the system wallet's **primary** key (`SignDataAsync`, no derivation path) while the
+     roster holds the docket-signing key [read]. So the ledger shape is carried to the replica and its
+     verification is deferred to PR 11, together with the genesis signer.
+   - **Deploy order for this field is Peers first.** A master-era Peer finds `proposerSignature`,
+     demands `signatureValue`, and refuses the docket. This refines §4.8 ("validators and register
+     first"): for PR 10 the order is Peers, then Register, then validators.
 2. **The sign API returns the algorithm (F4).** `SignTransactionResponse.Algorithm` uses the canonical
    name and is required. The client throws if it is absent. There is no `?? "ED25519"`.
 3. **gRPC.** `WalletAlgorithm` in both protos gains PQC values, **appended** with new tag numbers.
    `Unspecified` → error.
+   - **As built (PR 10c).** Items 2 and 3: `SignTransactionResponse.Algorithm` is a `required` member
+     whose initialiser refuses null/empty (`required` alone lets `"algorithm": null` through), so every
+     client that reads the contract type fails on a response without a usable algorithm; the last sign-path
+     guess (`CreateRegisterWizard` labelled attestations with the wallet's algorithm `?? "ED25519"`)
+     now uses the response. The proto gains `ML_DSA_65 = 4`, `SLH_DSA_128S = 5`, `SLH_DSA_192S = 6`
+     (signing algorithms only; ML-KEM-768 is never a wallet's signing algorithm). The Wallet maps
+     through the registry and refuses an algorithm it cannot carry (it used to send `Unspecified`).
+     **Code differed:** the Validator's local-signing client (`WalletIntegrationService`) casts its
+     own `WalletAlgorithm` enum straight to a `WalletNetworks` byte, and the values do not line up
+     (`ED25519 = 1` there; in `WalletNetworks`, `1` is `NISTP256` and Ed25519 is `0x00`) [read]. Its PQC values are
+     refused explicitly rather than extending that cast; fixing the cast belongs with local consensus
+     verification (PR 11).
 4. **Roster.** `ValidatorRosterEntry.Algorithm` is required on read. The validator rejects a signature
    whose claimed algorithm disagrees with the roster entry's (research K-5).
 5. **Receipts and votes.** Votes sign with slot 102 (docket-signing), not the primary key, so they are
@@ -266,6 +300,28 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
    - Hence no producer emits ML-DSA by default until every validator on the network runs the new code.
      A network-wide `MinValidatorVersion` gate is checked at producer startup against the roster's
      advertised versions [design; confirm the mechanism exists].
+9. **Submission rules (as built, PR 10b; consensus-affecting).** The signature rule resolves the
+   algorithm through the registry, fail-closed (underscore spellings now verify; `VAL_BP_002` and the
+   routing attestation resolve the same way, and `VAL_BP_002` refuses an unresolvable label instead of
+   skipping). **Code differed from §4.1's "the key must match the sender address":** several producers
+   sign with a derived purpose key and claim no address (register control, blueprint publish,
+   governance, crypto policy), so their `SenderWallet` becomes base64url of the derived key, and
+   genesis ingestion signs as `"genesis-ceremony"`. A blanket rule would refuse all of them. The anchor
+   (`VAL_SIG_004`) therefore binds the **claim**: when `SignedBy` is a `ws1`/`ws2` address, the key must
+   encode or hash to it. That is the value the engine trusts downstream (replay key, revocation
+   authority, `SenderWallet`). Recognised by prefix, because a P-256 `ws1` address is too long for
+   Bech32 decoding.
+   **Still open [read, not executed]:** a `SignedBy` that is *not* an address is still unanchored, and
+   revocation authority (`VAL_REV_005`) compares `SignedBy` to the target's stored `SenderWallet` by
+   string equality. A purpose-key producer's `SenderWallet` is base64url of its key and genesis
+   ingestion's is `"genesis-ceremony"`, so a revocation signed by any key with `SignedBy` set to one of
+   those strings would pass the original-signer test for such a target. The fix is for revocation
+   authority to compare the identity derived from the signing key, not the claim. It is also skipped entirely
+   when `SignedBy` is null or empty.
+   **Review fixes (PR 10b):** replay protection is skipped when the signature step failed, so a forged
+   claim cannot consume the named wallet's sequence number; a `SignedBy` with whitespace or
+   non-printable-ASCII characters is refused. Confirming validators do not receive `SignedBy` over
+   gRPC, so on them `VAL_SIG_004`, replay and `VAL_REV_005` see no claim — PR 10e.
 
 ## 5. Interaction with SEC-018
 

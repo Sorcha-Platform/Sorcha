@@ -168,6 +168,20 @@ enum WalletAlgorithm {
 
   // RSA with 4096-bit keys
   RSA4096 = 3;
+
+  // SEC-016 PR 10: post-quantum signing algorithms, APPENDED with new tag numbers so no existing
+  // value moves. A wallet whose algorithm has no value here is an error (never UNSPECIFIED, never a
+  // guess). ML-KEM-768 is not listed: it is a key-encapsulation algorithm, never a wallet's signing
+  // algorithm.
+
+  // ML-DSA-65 (FIPS 204)
+  ML_DSA_65 = 4;
+
+  // SLH-DSA-SHA2-128s (FIPS 205)
+  SLH_DSA_128S = 5;
+
+  // SLH-DSA-SHA2-192s (FIPS 205)
+  SLH_DSA_192S = 6;
 }
 
 //

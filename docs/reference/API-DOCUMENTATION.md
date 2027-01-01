@@ -1602,15 +1602,19 @@ POST /api/v1/wallets/{address}/sign
 }
 ```
 
-**`algorithm` (SEC-016, additive).** The canonical registry name of the algorithm that produced
+**`algorithm` (SEC-016; additive in PR 2, required since PR 10).** The canonical registry name of the algorithm that produced
 `signature` and that `publicKey` belongs to: `ED25519`, `NISTP256`, `RSA4096`, `ML-DSA-65`,
 `SLH-DSA-128s` or `SLH-DSA-192s`. It is reported on every path: the primary key, a derivation-path
 (purpose) key, a KMS-resident key and delegated organisation signing. A purpose key reports its own
 algorithm: the wallet's for slots 100-103, ES256 (`NISTP256`) for a PQC wallet's boundary co-keys. For `hybridMode` it is the **classical** half's algorithm,
 matching `publicKey`; the PQC algorithm is inside the hybrid signature JSON. Clients must treat an
 absent value as an error: `WalletServiceClient` now throws `InvalidOperationException` rather than
-assuming `ED25519` (which mislabelled every other key). Deploy the Wallet Service before services that
-use the new client.
+assuming `ED25519` (which mislabelled every other key), and since PR 10 the contract type marks it
+`required` and refuses `null`/empty, so any client that deserialises `SignTransactionResponse` fails on a
+response without a usable algorithm.
+Deploy the Wallet Service before services that use the new client. The gRPC `WalletAlgorithm` enum
+gains `ML_DSA_65 = 4`, `SLH_DSA_128S = 5` and `SLH_DSA_192S = 6`; an algorithm it cannot carry is an
+error, never `UNSPECIFIED`.
 
 **Purpose keys are stored, never derived on demand (SEC-016 D5 = A).** `derivationPath` (a `sorcha:*`
 context or its BIP44 path) selects the key the wallet stored for that context when it was created or
@@ -2106,6 +2110,35 @@ GET /api/registers/{id}/transactions/{txId}
   "status": "confirmed"
 }
 ```
+
+#### 3a. Signer identity on stored transactions and dockets (SEC-016 PR 10)
+
+A stored transaction (`TransactionModel`) and docket (`DocketHeader`, `GET .../dockets/{docketId}`)
+record **who signed**, so they can be re-verified from the register's own data:
+
+```json
+{
+  "txId": "…",
+  "senderWallet": "ws21…",
+  "signature": "<base64url>",
+  "signatures": [
+    { "algorithm": "ML-DSA-65", "publicKey": "<base64url>", "signature": "<base64url>" }
+  ]
+}
+```
+
+```json
+{ "id": 7, "hash": "…", "proposerSignature": { "algorithm": "ED25519", "publicKey": "<base64url>", "signature": "<base64url>" } }
+```
+
+- Both are **omitted when absent**: documents sealed before PR 10 are unchanged, byte for byte.
+- `signatures[0]` is the sender's and carries the same bytes as the legacy `signature`.
+- `algorithm` is the canonical registry name. A legacy document has no `signatures`; for a `ws1`
+  sender the key and algorithm come from the address itself (its network byte). A legacy `ws2`
+  (post-quantum) document cannot be re-verified, which is why the field exists.
+- Neither field is an input to the transaction id, the Merkle leaf or the docket hash.
+- The internal docket write (`POST /api/registers/{id}/dockets`, validator to register) accepts an
+  optional `proposerSignature` of the same shape.
 
 #### 4. Query Transactions
 

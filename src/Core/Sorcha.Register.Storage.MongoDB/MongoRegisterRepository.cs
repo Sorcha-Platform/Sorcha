@@ -141,6 +141,38 @@ public class MongoRegisterRepository : IRegisterRepository
                     cm.SetIgnoreExtraElements(true);
                     cm.GetMemberMap(x => x.Signature)
                         .SetSerializer(new BinaryAwareStringSerializer());
+                    // SEC-016 PR 10: omit-when-null, so a legacy-shaped document stores no new element.
+                    cm.GetMemberMap(x => x.Signatures).SetIgnoreIfNull(true);
+                });
+            }
+
+            // SEC-016 PR 10. A stored transaction keeps its signer keys and signatures as BSON Binary
+            // (MongoTransactionDocument), but reads go straight into TransactionModel, whose
+            // LedgerSignature members are strings. Read either form, like TransactionModel.Signature.
+            if (!BsonClassMap.IsClassMapRegistered(typeof(LedgerSignature)))
+            {
+                BsonClassMap.RegisterClassMap<LedgerSignature>(cm =>
+                {
+                    cm.AutoMap();
+                    cm.SetIgnoreExtraElements(true);
+                    cm.GetMemberMap(x => x.PublicKey).SetSerializer(new BinaryAwareStringSerializer());
+                    cm.GetMemberMap(x => x.Signature).SetSerializer(new BinaryAwareStringSerializer());
+                });
+            }
+
+            // SEC-016 PR 10. DocketHeader was stored through the implicit AutoMap; this is the same map
+            // plus ignore-if-null on ProposerSignature, so a legacy-shaped docket's stored bytes are
+            // unchanged (pinned by SignerIdentityBsonGoldenVectorTests) rather than gaining a null.
+            if (!BsonClassMap.IsClassMapRegistered(typeof(DocketHeader)))
+            {
+                BsonClassMap.RegisterClassMap<DocketHeader>(cm =>
+                {
+                    cm.AutoMap();
+                    // Review: tolerate elements this build does not know, so the NEXT additive docket
+                    // field does not make a rolled-back Register throw on every docket read. (A Register
+                    // from before this class map still throws on "ProposerSignature" — see the PR.)
+                    cm.SetIgnoreExtraElements(true);
+                    cm.GetMemberMap(x => x.ProposerSignature).SetIgnoreIfNull(true);
                 });
             }
 

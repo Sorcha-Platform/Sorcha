@@ -107,4 +107,28 @@ public class MongoTransactionDocument
     /// </summary>
     [BsonSerializer(typeof(Base64UrlBinarySerializer))]
     public byte[] Signature { get; set; } = [];
+
+    /// <summary>
+    /// Who signed (SEC-016 PR 10): algorithm, public key and signature per signer, stored as BSON
+    /// Binary like <see cref="Signature"/>. Ignored when null so a legacy document's stored bytes do not
+    /// change.
+    /// </summary>
+    [BsonIgnoreIfNull]
+    public List<MongoLedgerSignatureDocument>? Signatures { get; set; }
+}
+
+/// <summary>
+/// MongoDB form of <see cref="LedgerSignature"/>: the key and signature as BSON Binary rather than
+/// base64url strings (an ML-DSA-65 key and signature are about 5 KB raw, 7 KB as text).
+/// </summary>
+public class MongoLedgerSignatureDocument
+{
+    /// <summary>Canonical algorithm name.</summary>
+    public string Algorithm { get; set; } = string.Empty;
+
+    /// <summary>Signer public key bytes.</summary>
+    public byte[] PublicKey { get; set; } = [];
+
+    /// <summary>Signature bytes.</summary>
+    public byte[] Signature { get; set; } = [];
 }
