@@ -142,6 +142,33 @@ public class WalletGrpcServiceTests
     }
 
     [Fact]
+    public async Task GetWalletDetails_MlDsaWallet_ReturnsTheAppendedProtoValue()
+    {
+        // SEC-016 PR 10c: it used to go out as WALLET_ALGORITHM_UNSPECIFIED.
+        _mockRepository
+            .Setup(r => r.GetByAddressAsync("ws11qtest123", false, false, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CreateTestWallet(algorithm: "ML-DSA-65"));
+
+        var response = await _service.GetWalletDetails(new GetWalletDetailsRequest { WalletId = "ws11qtest123" }, _context);
+
+        response.Algorithm.Should().Be(WalletAlgorithm.MlDsa65);
+    }
+
+    [Fact]
+    public async Task GetWalletDetails_AlgorithmTheProtoCannotCarry_IsFailedPrecondition_NotRemapped()
+    {
+        // The mapping error must reach the caller as FailedPrecondition — not be swallowed by the
+        // handler's repository catch-all (Unavailable) and not sent as Unspecified.
+        _mockRepository
+            .Setup(r => r.GetByAddressAsync("ws11qtest123", false, false, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CreateTestWallet(algorithm: "ML-KEM-768"));
+
+        var act = async () => await _service.GetWalletDetails(new GetWalletDetailsRequest { WalletId = "ws11qtest123" }, _context);
+
+        (await act.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.FailedPrecondition);
+    }
+
+    [Fact]
     public async Task GetWalletDetails_EmptyWalletId_ThrowsInvalidArgument()
     {
         var request = new GetWalletDetailsRequest { WalletId = "" };
