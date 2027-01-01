@@ -32,6 +32,8 @@ namespace Sorcha.Peer.Service.Tests.Replication;
 public class DocketFinalizationLedgerProposerSignatureTests
 {
     private readonly Mock<IRegisterServiceClient> _registerClient = new();
+    private readonly RegisterCache _registerCache = new(new Mock<ILogger<RegisterCache>>().Object);
+    private readonly ValidatorKeyCache _keyCache = new(new Mock<ILogger<ValidatorKeyCache>>().Object);
     private readonly DocketFinalizationService _service;
     private readonly CryptoModule _crypto = new();
 
@@ -48,8 +50,8 @@ public class DocketFinalizationLedgerProposerSignatureTests
         _service = new DocketFinalizationService(
             new Mock<ILogger<DocketFinalizationService>>().Object,
             scopeFactory,
-            new ValidatorKeyCache(new Mock<ILogger<ValidatorKeyCache>>().Object),
-            new RegisterCache(new Mock<ILogger<RegisterCache>>().Object),
+            _keyCache,
+            _registerCache,
             _crypto,
             new DocketHasher(new HashProvider()));
     }
@@ -83,6 +85,33 @@ public class DocketFinalizationLedgerProposerSignatureTests
         var record = await _service.FinalizeAsync("reg-ledger-deferred", docket);
 
         record.Status.Should().Be(FinalizationStatus.Finalized, record.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task CachedLedgerShapedGenesisDocket_IsNotTakenAsTheRoster()
+    {
+        // The roster fallback (ValidatorKeyCache.ExtractFromGenesisDocket) reads docket 0's
+        // ProposerSignature. With the genesis docket cached, no control transaction, and the ledger
+        // shape present, it must neither throw nor cache docket 0's signer (the system wallet's PRIMARY
+        // key) as the roster: the next docket is then refused for want of a roster, as it was when
+        // docket 0 carried no proposer signature at all.
+        var (genesis, _) = await SignedDocketAsync("reg-genesis-cached", WalletNetworks.ED25519, tamper: false);
+        _registerCache.GetOrCreate("reg-genesis-cached").AddOrUpdateDocket(genesis);
+        var next = new CachedDocket
+        {
+            RegisterId = "reg-genesis-cached",
+            Version = 1,
+            Data = JsonSerializer.SerializeToUtf8Bytes(new { DocketNumber = 1 }),
+            DocketHash = new string('1', 64),
+            PreviousHash = genesis.DocketHash,
+            TransactionIds = [],
+        };
+
+        var record = await _service.FinalizeAsync("reg-genesis-cached", next);
+
+        _keyCache.HasKey("reg-genesis-cached").Should().BeFalse("docket 0's proposer key is not a validator roster");
+        record.Status.Should().Be(FinalizationStatus.Rejected);
+        record.ErrorMessage.Should().Contain("validator key not available");
     }
 
     [Fact]
