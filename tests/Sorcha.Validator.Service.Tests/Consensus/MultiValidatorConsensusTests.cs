@@ -52,6 +52,13 @@ namespace Sorcha.Validator.Service.Tests.Consensus;
 /// number, so every confirmer reported <c>VAL_REPLAY_001</c> on every non-exempt transaction (PR 10e probe).
 /// The proposer does not count its own approval (<c>approvals / validators</c>), so three validators are the
 /// smallest set in which two confirmers can carry a docket past the default &gt; 50 % threshold.
+/// <para>
+/// Rules ON: structure, payload hash, signatures (incl. the <c>VAL_SIG_004</c> address anchor), signed-field
+/// agreement, exemption authority (the real resolver), <b>chain</b> (predecessors served by each node's own
+/// Register double), sequence replay, timing. Rules OFF: schema, blueprint conformance, governance rights,
+/// file references, routing, crypto policy — each needs a published blueprint or governance state this
+/// harness does not build; none reads the fields carried here.
+/// </para>
 /// </remarks>
 [Trait("Category", "Docker")]
 public sealed class MultiValidatorConsensusTests : IAsyncLifetime
@@ -76,6 +83,8 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
     private AdminRoster? _sealedRoster;
 
     private IMongoClient _client = null!;
+    private readonly Dictionary<string, TransactionModel> _sealedOnEveryNode = new();
+    private bool _cDown;
     private Node _a = null!, _b = null!, _c = null!;
     private Keys _user = null!, _member = null!;
 
@@ -95,7 +104,9 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
         await HostAsync(_c);
         _a.Consensus.ChannelFactory = endpoint => GrpcChannel.ForAddress(endpoint, new GrpcChannelOptions
         {
-            HttpHandler = (endpoint == Endpoint(_b) ? _b : _c).Server!.CreateHandler(),
+            HttpHandler = endpoint == Endpoint(_c) && _cDown
+                ? new UnreachableHandler()
+                : (endpoint == Endpoint(_b) ? _b : _c).Server!.CreateHandler(),
         });
     }
 
@@ -110,7 +121,7 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
     public async Task OrdinaryDockets_AreConfirmed_AndEachValidatorsSequenceStoreStaysInStep()
     {
         var first = await UserTxAsync(sequence: 1);
-        (await _a.Engine.ValidateTransactionAsync(first)).IsValid.Should().BeTrue("the proposer validates on submission");
+        Accepted(await _a.Engine.ValidateTransactionAsync(first));
 
         var round1 = await _a.Consensus.AchieveConsensusAsync(await DocketAsync(5, first));
 
@@ -118,7 +129,7 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
         round1.Votes.Should().HaveCount(2).And.OnlyContain(v => v.Decision == VoteDecision.Approve);
 
         var second = await UserTxAsync(sequence: 2);
-        (await _a.Engine.ValidateTransactionAsync(second)).IsValid.Should().BeTrue();
+        Accepted(await _a.Engine.ValidateTransactionAsync(second));
 
         var round2 = await _a.Consensus.AchieveConsensusAsync(await DocketAsync(6, second));
 
@@ -133,7 +144,7 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
         // A retry, or RequestVote followed by ValidateDocket, re-validates the same transaction on the same
         // node. Consuming the sequence number again would refuse the docket's own transaction the second time.
         var tx = await UserTxAsync(sequence: 1);
-        (await _a.Engine.ValidateTransactionAsync(tx)).IsValid.Should().BeTrue();
+        Accepted(await _a.Engine.ValidateTransactionAsync(tx));
         var docket = await DocketAsync(5, tx);
 
         (await _a.Consensus.AchieveConsensusAsync(docket)).Achieved.Should().BeTrue();
@@ -146,7 +157,7 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
     public async Task ADifferentTransactionReusingASequenceNumber_IsRefusedByTheConfirmers()
     {
         var original = await UserTxAsync(sequence: 1);
-        (await _a.Engine.ValidateTransactionAsync(original)).IsValid.Should().BeTrue();
+        Accepted(await _a.Engine.ValidateTransactionAsync(original));
         (await _a.Consensus.AchieveConsensusAsync(await DocketAsync(5, original))).Achieved.Should().BeTrue();
 
         // A second, different signed transaction claiming the same number. (The proposer would refuse it on
@@ -173,11 +184,12 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task GenesisShapedDocket_IsConfirmed_AgainstTheRosterItCarries()
+    public async Task GenesisDocket_BuiltByTheRealGenesisManager_IsConfirmed_AgainstTheRosterItCarries()
     {
-        // Docket 0: no roster is sealed yet. The confirmers judge the proposer against the roster in the
-        // docket's own control transaction, and the register-genesis exemption is granted because no roster
-        // exists (the transaction that CREATES it).
+        // Docket 0: no roster is sealed yet. The docket is built and signed by the REAL GenesisManager (with the
+        // docket-signing key; the wallet double signs the no-path call with the primary key, which no roster
+        // holds, so a regression to it fails here). The transaction has RegisterCreationOrchestrator's shape:
+        // a ControlTransactionPayload wrapper, tx id SHA-256("genesis-{registerId}"), Metadata Type=Genesis.
         _sealedRoster = null;
         var record = new RegisterControlRecord
         {
@@ -187,12 +199,84 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
             Attestations = [Attestation(_member)],
             Validators = RosterRecord().ControlRecord.Validators,
         };
-        var genesis = await SignedAsync(_member, signedBy: null, sequence: 0,
-            payloadJson: JsonSerializer.Serialize(record), blueprintId: GenesisConstants.BlueprintId);
+        var wrapped = JsonSerializer.Serialize(
+            new ControlTransactionPayload { Version = 1, Roster = record, Operation = null },
+            RegisterSerializationOptions.Canonical);
+        var genesisTxId = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"genesis-{RegisterId}")));
+        var genesisTx = await SignedAsync(_member, signedBy: null, sequence: 0,
+            payloadJson: wrapped, blueprintId: GenesisConstants.BlueprintId, txId: genesisTxId,
+            actionId: "register-creation", createdAt: record.CreatedAt,
+            metadata: [("Type", "Genesis"), ("RegisterName", record.Name)]);
 
-        var round = await _a.Consensus.AchieveConsensusAsync(await DocketAsync(0, genesis));
+        var docket = await _a.Genesis.CreateGenesisDocketAsync(RegisterId, [genesisTx]);
+        var round = await _a.Consensus.AchieveConsensusAsync(docket);
 
         round.Achieved.Should().BeTrue(Reasons(round));
+    }
+
+    [Fact]
+    public async Task ATransactionRefusedOnSubmission_DoesNotBurnItsSequenceNumber()
+    {
+        // Review finding: the replay step claimed a number for a transaction another rule refused. That
+        // transaction never reaches a docket, so the confirmers never see it — and the wallet's NEXT number
+        // would be a permanent gap on every one of them.
+        var refused = await SignedAsync(_user, signedBy: UserAddress, sequence: 1,
+            createdAt: DateTimeOffset.UtcNow.AddHours(2)); // outside the timing window
+
+        (await _a.Engine.ValidateTransactionAsync(refused)).IsValid.Should().BeFalse();
+        (await _a.Sequences.GetSequenceNumberAsync(RegisterId, UserAddress)).Should().Be(0UL);
+
+        var genuine = await UserTxAsync(sequence: 1);
+        Accepted(await _a.Engine.ValidateTransactionAsync(genuine));
+        var round = await _a.Consensus.AchieveConsensusAsync(await DocketAsync(5, genuine));
+
+        round.Achieved.Should().BeTrue(Reasons(round));
+    }
+
+    [Fact]
+    public async Task TwoChainedTransactionsInOneDocket_AreRefusedAlike_OnTheProposerAndTheConfirmers()
+    {
+        // Chain validation now runs on confirmers (they receive previous_transaction_id). A predecessor must be
+        // SEALED: the second of two chained transactions fails VAL_CHAIN_001 on submission, and a proposer that
+        // puts both in one docket anyway is refused by the confirmers for the same reason.
+        var first = await UserTxAsync(sequence: 1);
+        var second = await UserTxAsync(sequence: 2, previous: first.TransactionId);
+        Accepted(await _a.Engine.ValidateTransactionAsync(first));
+        (await _a.Engine.ValidateTransactionAsync(second)).Errors.Should().Contain(e => e.Code == "VAL_CHAIN_001");
+
+        var round = await _a.Consensus.AchieveConsensusAsync(await DocketAsync(5, first, second));
+
+        round.Achieved.Should().BeFalse();
+        round.Votes.Should().OnlyContain(v => v.Decision == VoteDecision.Reject && v.RejectionReason!.Contains(second.TransactionId));
+    }
+
+    [Fact]
+    public async Task AConfirmerThatMissesARound_CatchesUpWhenTheDocketIsReproposed()
+    {
+        // With three validators both confirmers are needed, so a docket that one misses does not seal; when it
+        // is re-proposed the returning confirmer sees the transaction for the first time and stays in step.
+        // (With more validators a docket can seal WITHOUT a confirmer, which then stays one behind for that
+        // wallet — the documented limit of node-local sequence stores.)
+        var tx = await UserTxAsync(sequence: 1);
+        Accepted(await _a.Engine.ValidateTransactionAsync(tx));
+        var docket = await DocketAsync(5, tx);
+
+        _cDown = true;
+        (await _a.Consensus.AchieveConsensusAsync(docket)).Achieved.Should().BeFalse();
+        (await _c.Sequences.GetSequenceNumberAsync(RegisterId, UserAddress)).Should().Be(0UL);
+
+        _cDown = false;
+        var retry = await _a.Consensus.AchieveConsensusAsync(docket);
+
+        retry.Achieved.Should().BeTrue(Reasons(retry));
+        (await _c.Sequences.GetSequenceNumberAsync(RegisterId, UserAddress)).Should().Be(1UL);
+    }
+
+    /// <summary>A confirmer that is down: every call fails as unreachable.</summary>
+    private sealed class UnreachableHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            throw new HttpRequestException("validator-c is unreachable");
     }
 
     // --- the network ---
@@ -206,6 +290,7 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
         public required ValidationEngine Engine { get; init; }
         public required WalletSequenceRepository Sequences { get; init; }
         public required ConsensusEngine Consensus { get; init; }
+        public required GenesisManager Genesis { get; init; }
         public Microsoft.AspNetCore.TestHost.TestServer? Server { get; set; }
     }
 
@@ -225,12 +310,25 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
             Options.Create(new ValidatorRegistryConfiguration { MongoDatabase = $"{id}-{Guid.NewGuid():N}" }),
             NullLogger<WalletSequenceRepository>.Instance);
 
+        var register = new Mock<IRegisterServiceClient>();
+        register.Setup(r => r.GetTransactionAsync(RegisterId, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, string txId, CancellationToken _) => _sealedOnEveryNode.GetValueOrDefault(txId));
+        register.Setup(r => r.GetTransactionsByPrevTxIdAsync(
+                RegisterId, It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TransactionPage { Page = 1, PageSize = 50, Total = 0, Transactions = [] });
+        register.Setup(r => r.ReadDocketAsync(RegisterId, It.IsAny<long>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, long number, CancellationToken _) => new DocketModel
+            {
+                DocketId = "previous", RegisterId = RegisterId, DocketNumber = number, DocketHash = PreviousHash,
+                CreatedAt = DateTimeOffset.UtcNow, ProposerValidatorId = "validator-a", MerkleRoot = "m", Transactions = [],
+            });
+
         var engine = new ValidationEngine(
             Options.Create(new ValidationEngineConfiguration
             {
                 EnableSchemaValidation = false,
                 EnableSignatureVerification = true,
-                EnableChainValidation = false,
+                EnableChainValidation = true,
                 EnableBlueprintConformance = false,
                 EnableGovernanceValidation = false,
                 EnableFileReferenceValidation = false,
@@ -244,7 +342,7 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
             new HashProvider(),
             _crypto,
             new WalletUtilities(),
-            new Mock<IRegisterServiceClient>().Object,
+            register.Object,
             new Mock<IRightsEnforcementService>().Object,
             NullLogger<ValidationEngine>.Instance,
             walletSequenceRepository: sequences,
@@ -263,12 +361,15 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
                 Algorithm = "ED25519",
             });
 
-        var register = new Mock<IRegisterServiceClient>();
-        register.Setup(r => r.ReadDocketAsync(RegisterId, It.IsAny<long>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, long number, CancellationToken _) => new DocketModel
+        var primary = await KeysAsync();
+        wallet.Setup(w => w.SignDataAsync($"system-wallet-{id}", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string address, string hex, CancellationToken _) => new WalletSignResult
             {
-                DocketId = "previous", RegisterId = RegisterId, DocketNumber = number, DocketHash = PreviousHash,
-                CreatedAt = DateTimeOffset.UtcNow, ProposerValidatorId = "validator-a", MerkleRoot = "m", Transactions = [],
+                // The system wallet's PRIMARY key: on no roster. A docket signed with it must be refused.
+                Signature = (await _crypto.SignAsync(Convert.FromHexString(hex), (byte)WalletNetworks.ED25519, primary.Private)).Value!,
+                PublicKey = primary.Public,
+                SignedBy = address,
+                Algorithm = "ED25519",
             });
 
         var registry = new Mock<IValidatorRegistry>();
@@ -300,7 +401,17 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
             host.Object, NullLogger<ConsensusEngine>.Instance,
             _crypto, roster.Object, _hasher, _merkle);
 
-        return new Node { Id = id, DocketKey = docketKey, Engine = engine, Sequences = sequences, Consensus = consensus };
+        var systemWallet = new Mock<ISystemWalletProvider>();
+        systemWallet.Setup(p => p.GetSystemWalletId()).Returns($"system-wallet-{id}");
+        var genesis = new GenesisManager(
+            register.Object, wallet.Object, systemWallet.Object, _merkle, _hasher,
+            Options.Create(new ValidatorConfiguration { ValidatorId = id, SystemWalletAddress = $"system-wallet-{id}" }),
+            NullLogger<GenesisManager>.Instance);
+
+        return new Node
+        {
+            Id = id, DocketKey = docketKey, Engine = engine, Sequences = sequences, Consensus = consensus, Genesis = genesis,
+        };
     }
 
     /// <summary>Serves a confirmer's REAL <see cref="ValidatorGrpcService"/> over in-process HTTP/2.</summary>
@@ -367,10 +478,26 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
         return new Keys(set.PublicKey.Key!, set.PrivateKey.Key!);
     }
 
-    private Task<Transaction> UserTxAsync(ulong sequence) =>
-        SignedAsync(_user, signedBy: UserAddress, sequence: sequence,
-            previousTransactionId: Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)),
-            recipients: [UserAddress]);
+    /// <summary>
+    /// A user action whose predecessor is already sealed on every node (chain validation finds it on each
+    /// node's own Register), unless <paramref name="previous"/> names one.
+    /// </summary>
+    private Task<Transaction> UserTxAsync(ulong sequence, string? previous = null)
+    {
+        if (previous is null)
+        {
+            previous = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+            _sealedOnEveryNode[previous] = new TransactionModel
+            {
+                TxId = previous,
+                RegisterId = RegisterId,
+                MetaData = new TransactionMetaData { TransactionType = Sorcha.Register.Models.Enums.TransactionType.Action },
+            };
+        }
+
+        return SignedAsync(_user, signedBy: UserAddress, sequence: sequence,
+            previousTransactionId: previous, recipients: [UserAddress]);
+    }
 
     private async Task<Transaction> SignedAsync(
         Keys signer,
@@ -380,6 +507,9 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
         string blueprintId = "bp-1",
         string? previousTransactionId = null,
         List<string>? recipients = null,
+        string? txId = null,
+        string actionId = "1",
+        DateTimeOffset? createdAt = null,
         params (string Key, string Value)[] metadata)
     {
         var payload = JsonSerializer.Deserialize<JsonElement>(payloadJson ?? $$"""{"note":"{{Guid.NewGuid():N}}"}""");
@@ -387,7 +517,7 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
         // re-serialised with relaxed escaping — not GetRawText, which keeps the producer's escapes.
         var payloadHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
             JsonSerializer.Serialize(payload, CanonicalPayload))));
-        var txId = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+        txId ??= Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         var signature = (await _crypto.SignAsync(
             SHA256.HashData(Encoding.UTF8.GetBytes($"{txId}:{payloadHash}")), (byte)WalletNetworks.ED25519, signer.Private)).Value!;
 
@@ -396,10 +526,10 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
             TransactionId = txId,
             RegisterId = RegisterId,
             BlueprintId = blueprintId,
-            ActionId = "1",
+            ActionId = actionId,
             Payload = payload,
             PayloadHash = payloadHash,
-            CreatedAt = DateTimeOffset.UtcNow,
+            CreatedAt = createdAt ?? DateTimeOffset.UtcNow,
             SequenceNumber = sequence,
             PreviousTransactionId = previousTransactionId,
             RecipientsWallets = recipients,
@@ -444,6 +574,10 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
             MerkleRoot = merkleRoot,
         };
     }
+
+    private static void Accepted(ValidationEngineResult result) =>
+        result.IsValid.Should().BeTrue("the proposer validates on submission: "
+            + string.Join("; ", result.Errors.Select(e => $"{e.Code} {e.Message}")));
 
     private static string Reasons(ConsensusResult result) =>
         $"{result.FailureReason}; votes: " + string.Join(" | ",

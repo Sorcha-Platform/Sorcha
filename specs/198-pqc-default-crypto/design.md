@@ -389,8 +389,11 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
    transaction is idempotent, a different transaction reusing it is refused, a gap is refused without
    keeping a claim. **Not chosen:** deriving the expected number from the ledger (it is not persisted there)
    or committing on seal (a confirmer never learns reliably that a docket it voted on sealed).
-   **Consequence [read]:** a validator that joins late or loses its store refuses a wallet's next number as a
-   gap. Also found: the proposer does not count its own approval (`approvals / validators`), so two
+   A number is claimed only for a transaction every other rule accepted (review: a refused submission used
+   to claim it, leaving a permanent gap on every confirmer). Confirmers now also run chain validation
+   against their own Register. **Consequences:** a validator that joins late or loses its store refuses a
+   wallet's next number as a gap [read]; with more than three validators a docket can seal without a given
+   confirmer, which then stays one behind for that wallet [read; three-validator catch-up tested]. Also found: the proposer does not count its own approval (`approvals / validators`), so two
    validators can never reach the default > 50 % threshold; three is the minimum.
 
 ## 5. Interaction with SEC-018

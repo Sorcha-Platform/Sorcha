@@ -667,19 +667,33 @@ from `n-1` to `n`:
   `ValidateDocket`, a docket re-proposed after a failed round) — it used to be refused the second time;
 - a **different** transaction reusing a number is refused (`VAL_REPLAY_002`) on every node;
 - a gap is refused and releases its claim, so the rightful transaction is not later mistaken for a replay;
-- a claim whose counter did not advance (crash between the two writes) is repaired by the same transaction.
+- a claim whose counter did not advance (crash between the two writes) is repaired by the same transaction;
+- **a number is claimed only for a transaction every other rule accepted** (timing now runs before the
+  sequence step). A transaction refused on submission never reaches a docket, so confirmers never see it;
+  had it claimed its number, the wallet's next number would be a permanent gap on every confirmer.
+
+Carrying `previous_transaction_id` also switches **chain validation** on for confirmers: each checks the
+predecessor against its *own* Register. A predecessor must be sealed, so two chained transactions cannot
+share a docket — refused alike on submission and by the confirmers (`VAL_CHAIN_001`).
 
 Sealing does not commit anything further: a number consumed for a docket that fails consensus stays with
-its transaction, which passes again when re-proposed. **Known limits:** a validator that joins late, or
-loses its store, starts at 0 and refuses a wallet's next number as a gap — the ledger carries no sequence
-numbers to seed it from; and `DocketConfirmer`'s parallel validation can reorder two transactions from one
+its transaction, which passes again when re-proposed (a confirmer that missed the failed round sees it for
+the first time then). **Known limits:** a validator that joins late, or loses its store, starts at 0 and
+refuses a wallet's next number as a gap — the ledger carries no sequence numbers to seed it from; with
+more than three validators a docket can seal *without* a given confirmer, which then stays one behind for
+that wallet and refuses its later transactions; and `DocketConfirmer`'s parallel validation can reorder two transactions from one
 wallet (it is reached only by `ReceiveConfirmedDocket`, which no client calls). `SequenceNumber` is outside
 the signature (pattern 23), so this is replay protection for the *signed* transaction, not a signed order.
 
 Proven by `MultiValidatorConsensusTests` (three validators, each with a real `ValidationEngine`, a real
 Mongo store and a real `ConsensusEngine`; confirmers served by the real `ValidatorGrpcService` over
-in-process gRPC): ordinary, governance-shaped and genesis-shaped dockets seal; a replayed number is
-refused by both confirmers; the same docket voted twice seals twice.
+in-process gRPC): ordinary, governance-shaped and genesis-shaped dockets seal (docket 0 built by the real
+`GenesisManager`, transaction in `RegisterCreationOrchestrator`'s shape); a replayed number is refused by
+both confirmers; the same docket voted twice seals twice; a refused submission does not burn its number;
+a chained pair in one docket is refused alike; a confirmer that missed a failed round catches up. Rules on
+in that harness: structure, payload hash, signatures, signed-field agreement, exemption authority, chain,
+replay, timing. Off: schema, blueprint conformance, governance rights, file references, routing, crypto
+policy.
 
 **Deploy order (SEC-016 PR 10):** Peers, then Register, then validators — all validators together.
 
