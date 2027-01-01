@@ -264,7 +264,8 @@ REGISTER__EVENTPROVIDER="AspireMessaging"
 | GET | `/api/registers/{registerId}/dockets/{docketId}/transactions` | Get transactions in docket |
 
 **Signer identity (SEC-016 PR 10).** A docket stores `proposerSignature` and each transaction stores
-`signatures[]`, each `{ algorithm, publicKey, signature }` (base64url; BSON Binary in MongoDB). Both
+`signatures[]`, each `{ algorithm, publicKey, signature }` (base64url; a transaction's are stored as
+BSON Binary in MongoDB, the docket's `proposerSignature` as strings). Both
 are omit-when-null, so documents sealed before PR 10 are unchanged (pinned by golden vectors), and
 neither is inside the transaction id, the Merkle leaf or the docket hash. They exist because a
 post-quantum `ws2` address is a hash of the key: without the persisted key an ML-DSA transaction
