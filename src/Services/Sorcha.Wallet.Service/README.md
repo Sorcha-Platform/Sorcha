@@ -320,7 +320,17 @@ registry name of the key that signed (`ED25519`, `NISTP256`, `RSA4096`, `ML-DSA-
 key, derivation path (the stored purpose key's own algorithm — the wallet's for slots 100-103, ES256
 for a PQC wallet's HAIP co-key), KMS-resident and delegated organisation signing. Hybrid mode reports the classical half, matching `publicKey`. A wallet whose
 recorded algorithm is not in the registry fails to sign rather than producing an unlabelled signature.
-Callers must not default an absent value: the shared `WalletServiceClient` throws.
+Callers must not default an absent value: the shared `WalletServiceClient` throws. **Required since
+SEC-016 PR 10:** `SignTransactionResponse.Algorithm` is a `required` member of the shared contract, so
+deserialising a response without it throws (`JsonException`) in every client that reads the contract type
+(UI, CLI, Demo), not only the shared client.
+
+**gRPC `WalletAlgorithm` (SEC-016 PR 10).** The enum in `wallet_service.proto` (and its byte-identical
+copy in the Validator) gains `ML_DSA_65 = 4`, `SLH_DSA_128S = 5`, `SLH_DSA_192S = 6`, appended so no
+existing value moves. A wallet algorithm the enum cannot carry (ML-KEM-768, an unknown name) is a
+`FailedPrecondition` error; it used to be sent as `WALLET_ALGORITHM_UNSPECIFIED`. `Unspecified` or an
+unknown value on a request is `InvalidArgument`. The Validator's local-signing client refuses the PQC
+values explicitly until its local sign/verify moves to the registry (PR 11).
 
 - **Grants.** The `/access` group admits an Administrator of the owning organisation as well as the
   owner. Grants made that way must name contexts and may not grant `Owner`. Contexts must be named

@@ -18,7 +18,6 @@ src/Apps/Sorcha.Demo/Services/Execution/ParticipantManager.cs|1
 src/Apps/Sorcha.UI/Sorcha.UI.Components.User/Components/Participants/WalletLinkForm.razor|4
 src/Apps/Sorcha.UI/Sorcha.UI.Components.User/Models/User/Participants/ParticipantViewModels.cs|1
 src/Apps/Sorcha.UI/Sorcha.UI.Components.User/Services/User/Credentials/HaipLocalReceiveService.cs|2
-src/Apps/Sorcha.UI/Sorcha.UI.Core/Components/Registers/CreateRegisterWizard.razor|1
 src/Apps/Sorcha.UI/Sorcha.UI.Web.Client/Pages/Wallets/CreateWallet.razor|3
 src/Apps/Sorcha.UI/Sorcha.UI.Web.Client/Pages/Wallets/RecoverWallet.razor|4
 src/Common/Sorcha.Cryptography/Configuration/CryptographyDefaultsOptions.cs|1

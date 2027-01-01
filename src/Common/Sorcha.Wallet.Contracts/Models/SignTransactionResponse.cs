@@ -28,9 +28,10 @@ public sealed record SignTransactionResponse
     /// <see cref="PublicKey"/>; the PQC algorithm is inside the hybrid signature JSON.
     /// </summary>
     /// <remarks>
-    /// Added in SEC-016 (additive). The Wallet Service always sets it. Clients must treat an absent value
-    /// as an error, never as Ed25519: before this field existed, every caller guessed <c>"ED25519"</c>
-    /// and mislabelled any other key.
+    /// Added in SEC-016 PR 2 (additive); <b>required since SEC-016 PR 10</b>. The Wallet Service always
+    /// sets it, and deserialising a response without it throws (<c>required</c> is enforced by
+    /// System.Text.Json), so a client can never fall back to a guess. Before this field existed, every
+    /// caller guessed <c>"ED25519"</c> and mislabelled any other key.
     /// </remarks>
-    public string? Algorithm { get; init; }
+    public required string Algorithm { get; init; }
 }

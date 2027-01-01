@@ -606,9 +606,10 @@
                     return;
                 }
 
-                // Get algorithm from the wallet model
-                var signingWallet = _wallets.FirstOrDefault(w => w.Address == attestation.WalletId);
-                var algorithm = signingWallet?.Algorithm ?? "ED25519";
+                // SEC-016: the algorithm is the one the wallet reports for THIS signature (required on the
+                // response), not the wallet's primary algorithm with an Ed25519 guess: the attestation is
+                // signed at a derivation path, whose key is the one the roster will record.
+                var algorithm = signResponse.Algorithm;
 
                 signedAttestations.Add(new SignedAttestation
                 {

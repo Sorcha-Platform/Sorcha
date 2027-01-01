@@ -471,24 +471,50 @@ public class WalletGrpcService : Protos.WalletService.WalletServiceBase
         return response;
     }
 
-    private static Protos.WalletAlgorithm ConvertAlgorithmToProto(string algorithm)
+    /// <summary>
+    /// Maps a wallet's algorithm name to the proto enum (SEC-016 PR 10).
+    /// </summary>
+    /// <remarks>
+    /// Resolved through <see cref="Sorcha.Cryptography.Utilities.AlgorithmRegistry"/> (aliases and case
+    /// accepted), then mapped exhaustively. An algorithm with no proto value is an ERROR: it used to map
+    /// silently to <c>Unspecified</c>, so a caller could not tell "unknown" from "not set".
+    /// </remarks>
+    /// <exception cref="RpcException">The algorithm is unknown, or has no proto value.</exception>
+    internal static Protos.WalletAlgorithm ConvertAlgorithmToProto(string algorithm)
     {
-        return algorithm.ToUpperInvariant() switch
+        if (!Sorcha.Cryptography.Utilities.AlgorithmRegistry.TryResolveForSignature(algorithm, out var descriptor))
         {
-            "ED25519" => Protos.WalletAlgorithm.Ed25519,
-            "NISTP256" => Protos.WalletAlgorithm.Nistp256,
-            "RSA4096" => Protos.WalletAlgorithm.Rsa4096,
-            _ => Protos.WalletAlgorithm.Unspecified
+            throw new RpcException(new Status(StatusCode.FailedPrecondition,
+                $"Wallet algorithm '{algorithm}' is not a signing algorithm the gRPC contract can carry"));
+        }
+
+        return descriptor.Network switch
+        {
+            WalletNetworks.ED25519 => Protos.WalletAlgorithm.Ed25519,
+            WalletNetworks.NISTP256 => Protos.WalletAlgorithm.Nistp256,
+            WalletNetworks.RSA4096 => Protos.WalletAlgorithm.Rsa4096,
+            WalletNetworks.ML_DSA_65 => Protos.WalletAlgorithm.MlDsa65,
+            WalletNetworks.SLH_DSA_128s => Protos.WalletAlgorithm.SlhDsa128S,
+            WalletNetworks.SLH_DSA_192s => Protos.WalletAlgorithm.SlhDsa192S,
+            _ => throw new RpcException(new Status(StatusCode.FailedPrecondition,
+                $"Wallet algorithm '{descriptor.CanonicalName}' has no gRPC WalletAlgorithm value"))
         };
     }
 
-    private static WalletNetworks ConvertProtoToNetwork(Protos.WalletAlgorithm algorithm)
+    /// <summary>
+    /// Maps the proto enum to a network byte. <c>Unspecified</c> and any unknown value are errors.
+    /// </summary>
+    /// <exception cref="RpcException"><c>InvalidArgument</c> for <c>Unspecified</c> or an unknown value.</exception>
+    internal static WalletNetworks ConvertProtoToNetwork(Protos.WalletAlgorithm algorithm)
     {
         return algorithm switch
         {
             Protos.WalletAlgorithm.Ed25519 => WalletNetworks.ED25519,
             Protos.WalletAlgorithm.Nistp256 => WalletNetworks.NISTP256,
             Protos.WalletAlgorithm.Rsa4096 => WalletNetworks.RSA4096,
+            Protos.WalletAlgorithm.MlDsa65 => WalletNetworks.ML_DSA_65,
+            Protos.WalletAlgorithm.SlhDsa128S => WalletNetworks.SLH_DSA_128s,
+            Protos.WalletAlgorithm.SlhDsa192S => WalletNetworks.SLH_DSA_192s,
             _ => throw new RpcException(new Status(StatusCode.InvalidArgument,
                 $"Unsupported algorithm: {algorithm}"))
         };

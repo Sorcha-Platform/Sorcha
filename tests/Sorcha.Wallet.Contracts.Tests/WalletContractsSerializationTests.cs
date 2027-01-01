@@ -238,11 +238,25 @@ public class WalletContractsSerializationTests
             SignedBy = "ws1qexample",
             SignedAt = new DateTime(2026, 7, 12, 12, 0, 0, DateTimeKind.Utc),
             PublicKey = "cHVi",
+            Algorithm = "ML-DSA-65",
         };
 
         var json = JsonSerializer.Serialize(original, Options);
         var back = JsonSerializer.Deserialize<SignTransactionResponse>(json, Options);
 
         back.Should().BeEquivalentTo(original);
+        json.Should().Contain("\"algorithm\":\"ML-DSA-65\"");
+    }
+
+    [Fact]
+    public void SignTransactionResponse_WithoutAlgorithm_DoesNotDeserialize()
+    {
+        // SEC-016 PR 10: Algorithm is REQUIRED. A response that omits it (an old Wallet Service, or a
+        // proxy that dropped it) must fail to read rather than leave a caller to guess Ed25519.
+        const string json = """{"signature":"c2ln","signedBy":"ws1qexample","signedAt":"2026-07-12T12:00:00Z","publicKey":"cHVi"}""";
+
+        var read = () => JsonSerializer.Deserialize<SignTransactionResponse>(json, Options);
+
+        read.Should().Throw<JsonException>().WithMessage("*algorithm*");
     }
 }
