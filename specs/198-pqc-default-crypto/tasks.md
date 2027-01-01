@@ -102,6 +102,7 @@ stored document and enforces `Signatures[0]` ↔ `Signature` agreement (depends 
 | T033 | 10b | Submission rules: algorithm via `AlgorithmRegistry` (fail-closed) in the signature rule, `VAL_BP_002` (no longer skips) and routing attestation; `VAL_SIG_004` anchors a `ws1`/`ws2` `SignedBy` claim to the signing key | 🚧 #1827 |
 | T034 | 10c | `SignTransactionResponse.Algorithm` required; last sign-path `?? "ED25519"` removed; proto `WalletAlgorithm` gains PQC values (appended); unknown/`Unspecified` is an error | 🚧 #1828 |
 | T035 | 10d | Stored-document re-verifier (both shapes; legacy `ws1` by network byte; legacy `ws2` and P-256 `ws1` reported unverifiable); `Signatures[0]` must agree with `Signature` at the Register docket write | 📋 |
+| T036 | 10e | `validator.proto` `Signature.signed_by` (appended) mapped both ways, so confirming validators see the signer claim. Found: proto `Transaction` carries no sequence number / previous tx id / recipients, so confirmers report `VAL_REPLAY_001` (pre-existing) | 🚧 #1830 |
 
 PRs 11–14 get their rows here when they start.
 
