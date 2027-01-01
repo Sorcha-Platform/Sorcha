@@ -3166,6 +3166,23 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
                     continue;
                 }
 
+                // SEC-016 design 3.2: the key must belong to THIS wallet. A KEM (encryption) key is used
+                // only if it is BOUND — the wallet's signing key, which must encode or hash to the wallet
+                // address, signed it under the binding context. A signing key is used only if it encodes
+                // or hashes to the wallet address itself (review finding B). The Register applies both
+                // rules too; re-checking here means a resolver that returns another wallet's key cannot
+                // get a disclosure wrapped to it. It does NOT protect against a resolver that withholds
+                // keys or returns a different wallet's bound key for a different address — the address
+                // the wrap is recorded under is the one checked.
+                if (!IsKeyOfThisWallet(wallet, resolution, algorithm))
+                {
+                    _logger.LogWarning(
+                        "Encryption key for wallet {Wallet} from register is not bound to the wallet — treating as unresolved",
+                        wallet);
+                    skippedRecipients.Add(wallet);
+                    continue;
+                }
+
                 recipients.Add(new RecipientInfo
                 {
                     WalletAddress = wallet,
@@ -3215,6 +3232,58 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
     /// <c>ML_KEM_768</c>, <c>NISTP256</c>, <c>P-256</c>, …) and accepts it only if it can wrap a key.
     /// Unknown names and signing-only algorithms (ML-DSA, SLH-DSA) are refused, never defaulted.
     /// </summary>
+    /// <summary>
+    /// True when a resolved key belongs to <paramref name="wallet"/>: a KEM key whose binding verifies,
+    /// or a signing key that encodes or hashes to the wallet address.
+    /// </summary>
+    public static bool IsKeyOfThisWallet(string wallet, PublicKeyResolution resolution, WalletNetworks algorithm)
+    {
+        if (!string.Equals(resolution.WalletAddress, wallet, StringComparison.Ordinal))
+            return false;
+
+        var descriptor = Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(algorithm);
+        if (Sorcha.Cryptography.Utilities.EncryptionKeyBinding.IsKemOnly(descriptor))
+            return IsBoundEncryptionKey(wallet, resolution);
+
+        byte[] key;
+        try { key = Convert.FromBase64String(resolution.PublicKey); }
+        catch (FormatException) { return false; }
+        return Sorcha.Cryptography.Utilities.EncryptionKeyBinding.SigningKeyMatchesAddress(wallet, descriptor.CanonicalName, key);
+    }
+
+    /// <summary>
+    /// True when a resolved encryption key carries a key-binding statement that verifies for
+    /// <paramref name="wallet"/> (SEC-016 design §3.2). Missing or malformed fields are "not bound".
+    /// </summary>
+    public static bool IsBoundEncryptionKey(string wallet, PublicKeyResolution resolution)
+    {
+        if (resolution.KeyVersion is not { } keyVersion
+            || string.IsNullOrEmpty(resolution.Binding)
+            || string.IsNullOrEmpty(resolution.SigningPublicKey)
+            || string.IsNullOrEmpty(resolution.SigningAlgorithm)
+            || !string.Equals(resolution.WalletAddress, wallet, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        try
+        {
+            var result = Sorcha.Cryptography.Utilities.EncryptionKeyBinding.Verify(
+                wallet,
+                resolution.SigningAlgorithm,
+                Convert.FromBase64String(resolution.SigningPublicKey),
+                resolution.Algorithm,
+                keyVersion,
+                Convert.FromBase64String(resolution.PublicKey),
+                Convert.FromBase64String(resolution.Binding));
+            return result == Sorcha.Cryptography.Utilities.EncryptionKeyBindingResult.Valid;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+
     internal static bool TryResolveWrapAlgorithm(string? name, out WalletNetworks algorithm)
     {
         if (Sorcha.Cryptography.Utilities.AlgorithmRegistry.TryResolve(name, out var descriptor)

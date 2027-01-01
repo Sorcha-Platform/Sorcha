@@ -1463,10 +1463,14 @@ public class ActionExecutionServiceTests
         // Arrange
         var instanceId = "test-instance";
         var actionId = 1;
-        var request = CreateTestRequest();
+        // A real sender wallet: the recipient key the register returns for it must encode to it (PR 8 review B).
+        var (senderWallet, senderKey) = Sorcha.Blueprint.Service.Tests.Helpers.RealWalletKeys.Ed25519();
+        var request = CreateTestRequest() with { SenderWallet = senderWallet };
         var delegationToken = "test-token";
         var instance = CreateTestInstance(instanceId, "blueprint-1");
+        instance.ParticipantWallets["applicant"] = senderWallet;
         var blueprint = CreateTestBlueprint();
+        blueprint.Participants!.First(p => p.Id == "applicant").WalletAddress = senderWallet;
         var action = blueprint.Actions!.First(a => a.Id == actionId);
 
         SetupCommonMocks(instanceId, instance, blueprint, action);
@@ -1515,7 +1519,7 @@ public class ActionExecutionServiceTests
                         ParticipantId = "applicant",
                         ParticipantName = "Applicant",
                         WalletAddress = request.SenderWallet,
-                        PublicKey = Convert.ToBase64String(new byte[32]),
+                        PublicKey = Convert.ToBase64String(senderKey),
                         Algorithm = "ED25519",
                         Status = "Active",
                     }

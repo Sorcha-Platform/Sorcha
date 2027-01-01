@@ -417,7 +417,10 @@ companion, soft-deleted reactivation) and stored encrypted; the service keeps no
 - **NIST P-256 wallets hold no envelope key.** ECDSA has no context mode and signs a digest, so with
   prehashed primary-key signing open to services no P-256 binding is unforgeable. Such a wallet is
   treated like a KMS-resident wallet: no encryption key, so it cannot receive PQC-wrapped data until it
-  moves to ML-DSA-65 (the Phase 3 default) or the prehashed path is closed for it. Participant-record publication of the key and its binding is SEC-016 PR 8b.
+  moves to ML-DSA-65 (the Phase 3 default) or the prehashed path is closed for it.
+- **`GET /{address}/encryption-key`** returns the active key, its version and the stored binding
+  (`WalletEncryptionKeyDto`; public material only, same access rule as `GET /{address}`, 404 when none);
+  the Tenant Service reads it to publish v2 participant records. It signs nothing.
 - **Rotation keeps the path.** Version *n* > 1 uses the HKDF info `"…|ML-KEM-768|kv<n>"` at the same
   slot-110 path; version 1 is exactly the existing ML-KEM-768 derivation. Rotation itself (publishing a
   new version, marking the old one `DecryptOnly`) is not built yet; the schema and derivation support it.

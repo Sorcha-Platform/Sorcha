@@ -180,9 +180,8 @@ public class ActionExecutionEncryptionTests
         var instanceId = "test-instance";
         var actionId = 1;
         var registerId = "register-1";
-        var walletAddress = "wallet-participant";
-        var publicKeyBytes = new byte[32];
-        new Random(77).NextBytes(publicKeyBytes);
+        // A real address/key pair: a register-resolved signing key must encode to its wallet (PR 8 review B).
+        var (walletAddress, publicKeyBytes) = Sorcha.Blueprint.Service.Tests.Helpers.RealWalletKeys.Ed25519();
         var publicKeyBase64 = Convert.ToBase64String(publicKeyBytes);
 
         var request = new ActionSubmissionRequest
@@ -520,14 +519,13 @@ public class ActionExecutionEncryptionTests
         var actionId = 1;
         var registerId = "register-1";
         var externalWallet = "wallet-external";
-        var registerWallet = "wallet-register";
+        var (registerWallet, registerKeyBytes) = Sorcha.Blueprint.Service.Tests.Helpers.RealWalletKeys.Ed25519();
 
         var externalKeyBytes = new byte[32];
         new Random(11).NextBytes(externalKeyBytes);
         var externalKeyBase64 = Convert.ToBase64String(externalKeyBytes);
 
-        var registerKeyBytes = new byte[32];
-        new Random(22).NextBytes(registerKeyBytes);
+
         var registerKeyBase64 = Convert.ToBase64String(registerKeyBytes);
 
         var request = new ActionSubmissionRequest

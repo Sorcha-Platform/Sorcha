@@ -307,6 +307,34 @@ Manually triggers a single validation pipeline iteration (for testing/debugging)
 
 ---
 
+## Participant records: v1 and v2 (SEC-016)
+
+**Participant record v2 (SEC-016 PR 8b, consensus-affecting).** A record whose signed payload carries
+`"schemaVersion": 2` is validated against `participant-record-v2.json`; a record without it against the
+unchanged `participant-record-v1.json`, so every record already on a ledger still validates. Any other
+`schemaVersion` is refused. In v2 each `addresses[]` entry may carry
+`"encryption": { "algorithm": "ML-KEM-768", "publicKey", "keyVersion", "binding" }` — the wallet's
+envelope-encryption key and the key-binding statement its signing key made over
+`SHA-256("sorcha:encryption-key-binding:v1" ␟ walletAddress ␟ algorithm ␟ keyVersion ␟ kemPublicKey)`
+(␟ = byte `0x1F`; `EncryptionKeyBinding`).
+
+For every participant record (v1 and v2) the validator checks, per address entry:
+
+| Code | Refused when |
+|------|--------------|
+| `VAL_PARTICIPANT_001` | schema (v1 or v2) fails, or `schemaVersion` is not 2 (an `encryption` block in a v1 record fails v1's `additionalProperties: false`) |
+| `VAL_PARTICIPANT_002` | the signing `algorithm` is not an enabled signing algorithm in the registry (v2's algorithm list IS the registry's) |
+| `VAL_PARTICIPANT_003` | the signing `publicKey` does not encode (ws1) or hash (ws2) to `walletAddress` — the anchor that makes the binding mean anything. **v1 records too** (review finding B): a new v1 record naming another wallet's address with the publisher's key is refused; v1 as such is still accepted |
+| `VAL_PARTICIPANT_004` | the `encryption` block's binding does not verify (substituted KEM key, replayed binding, changed version, non-KEM algorithm, wrong key length) |
+
+Codes are Validator-internal (CLAUDE.md §16). The discriminator is the signed payload, but whether a
+transaction is a participant transaction at all is still read from `Metadata["Type"]` — on both this
+side and the Register's indexer (#1777). `DocketRegisterProjection` persists the type by exact member
+name, compared as `TransactionTypeClassifier` compares it; it no longer uses `Enum.TryParse`, which
+accepted `"3"` or `" Participant"` and let a record skip participant validation yet be indexed as one. The Register's
+resolver re-verifies the binding before it hands out a key. Guarded end to end by
+`EncryptionKeyBindingChainContractTests` (Cli.ContractTests), mutation-checked.
+
 ## Transaction-type carve-outs must come from SIGNED data
 
 `TransactionTypeClassifier` decides which transactions are exempt from certain rules. Three

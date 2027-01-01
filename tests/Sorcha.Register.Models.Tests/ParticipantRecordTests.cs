@@ -310,4 +310,75 @@ public class ParticipantRecordTests
     }
 
     #endregion
+
+    #region SEC-016 participant record v2 — canonical bytes
+
+    // The options every participant publisher signs with (Tenant ParticipantPublishingService).
+    private static readonly JsonSerializerOptions CanonicalOptions = new()
+    {
+        WriteIndented = false,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private static ParticipantRecord V1Record() => new()
+    {
+        ParticipantId = "550e8400-e29b-41d4-a716-446655440000",
+        OrganizationName = "Acme Corp",
+        ParticipantName = "Alice",
+        Status = ParticipantRecordStatus.Active,
+        Version = 1,
+        Addresses =
+        [
+            new ParticipantAddress { WalletAddress = "ws1qexample", PublicKey = "AAAA", Algorithm = "ED25519", Primary = true }
+        ]
+    };
+
+    [Fact]
+    public void V1Record_CanonicalBytes_AreUnchanged_ByTheV2Members()
+    {
+        // Ledger contract: the v2 members (schemaVersion, addresses[].encryption) are omit-when-null,
+        // so a v1 record serialises to exactly the bytes it always did and no payload hash moves.
+        JsonSerializer.Serialize(V1Record(), CanonicalOptions).Should().Be(
+            "{\"participantId\":\"550e8400-e29b-41d4-a716-446655440000\",\"organizationName\":\"Acme Corp\","
+            + "\"participantName\":\"Alice\",\"status\":\"Active\",\"version\":1,"
+            + "\"addresses\":[{\"walletAddress\":\"ws1qexample\",\"publicKey\":\"AAAA\",\"algorithm\":\"ED25519\",\"primary\":true}],"
+            + "\"metadata\":null}");
+    }
+
+    [Fact]
+    public void V2Record_CarriesSchemaVersionAndTheEncryptionBlock_AndRoundTrips()
+    {
+        var v1 = V1Record();
+        var v2 = new ParticipantRecord
+        {
+            ParticipantId = v1.ParticipantId,
+            OrganizationName = v1.OrganizationName,
+            ParticipantName = v1.ParticipantName,
+            Status = v1.Status,
+            Version = v1.Version,
+            SchemaVersion = 2,
+            Addresses =
+            [
+                new ParticipantAddress
+                {
+                    WalletAddress = "ws1qexample", PublicKey = "AAAA", Algorithm = "ED25519", Primary = true,
+                    Encryption = new ParticipantEncryptionKey { Algorithm = "ML-KEM-768", PublicKey = "BBBB", KeyVersion = 1, Binding = "CCCC" }
+                }
+            ]
+        };
+
+        var json = JsonSerializer.Serialize(v2, CanonicalOptions);
+
+        json.Should().Be(
+            "{\"participantId\":\"550e8400-e29b-41d4-a716-446655440000\",\"organizationName\":\"Acme Corp\","
+            + "\"participantName\":\"Alice\",\"status\":\"Active\",\"version\":1,"
+            + "\"addresses\":[{\"walletAddress\":\"ws1qexample\",\"publicKey\":\"AAAA\",\"algorithm\":\"ED25519\",\"primary\":true,"
+            + "\"encryption\":{\"algorithm\":\"ML-KEM-768\",\"publicKey\":\"BBBB\",\"keyVersion\":1,\"binding\":\"CCCC\"}}],"
+            + "\"metadata\":null,\"schemaVersion\":2}");
+        var back = JsonSerializer.Deserialize<ParticipantRecord>(json)!;
+        back.SchemaVersion.Should().Be(2);
+        back.Addresses[0].Encryption!.KeyVersion.Should().Be(1);
+    }
+
+    #endregion
 }

@@ -3186,6 +3186,41 @@ Content-Type: application/json
 }
 ```
 
+**SEC-016 PR 8b.** Each wallet is resolved from **its own** address entry. For a v2 participant record
+the answer is the wallet's **bound ML-KEM-768 encryption key** (`"algorithm": "ML-KEM-768"`), with
+`keyVersion`, `binding`, `signingPublicKey` and `signingAlgorithm` added (all omitted for a v1 answer)
+so the sender re-verifies the key-binding statement; an encryption key whose binding does not verify is
+reported in `notFound`, never answered with the signing key. A v1 record answers with the signing key as
+before. The `algorithm` filter accepts any registry spelling. The single-address
+`GET .../participants/by-address/{walletAddress}/public-key` follows the same rule (404 instead of
+`notFound`).
+
+### Wallet envelope-encryption key (SEC-016 PR 8b)
+
+```http
+GET /api/v1/wallets/{address}/encryption-key
+Authorization: Bearer {token}
+```
+
+**Response:** `200 OK` — `WalletEncryptionKeyDto` (`Sorcha.Wallet.Contracts`)
+```json
+{
+  "walletAddress": "ws1q...",
+  "algorithm": "ML-KEM-768",
+  "keyVersion": 1,
+  "publicKey": "base64 (1,184 bytes)",
+  "signingAlgorithm": "ED25519",
+  "signingPublicKey": "base64",
+  "binding": "base64 signature over the binding digest"
+}
+```
+
+The wallet's active slot-110 key and the binding statement its signing key made when the key was derived
+from the recovery phrase. Public material only — this call signs nothing. Same access rule as
+`GET /api/v1/wallets/{address}` (owner, ReadOnly delegate, or service token). 404 when the wallet does not
+exist or holds no envelope key (standalone ML-KEM-768 or KMS-resident wallets). The Tenant Service reads
+it to publish v2 participant records.
+
 ---
 
 ## Real-time Notifications (SignalR)
