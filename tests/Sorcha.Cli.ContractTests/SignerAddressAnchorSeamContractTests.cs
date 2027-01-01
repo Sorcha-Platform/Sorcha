@@ -120,6 +120,113 @@ public class SignerAddressAnchorSeamContractTests
         unclaimed.Errors.Should().BeEmpty("the same signature with no address claim still verifies");
     }
 
+    [Theory]
+    [MemberData(nameof(PhraseBackedAlgorithms))]
+    public async Task BlueprintSubmission_FromTheRealBuiltTransaction_PassesTheAnchor(string algorithm)
+    {
+        // The REAL Blueprint producer: BuiltTransaction.SigningData signed by the wallet, then
+        // BuiltTransaction.ToTransactionSubmission — which sets SignedBy = SenderWallet. Every caller of
+        // ToTransactionSubmission signs with the wallet it then sets as SenderWallet (read:
+        // ActionExecutionService x3, EncryptionBackgroundService, PresentationLifecycleService x3).
+        var wallet = (await _wallets.CreateWalletAsync("w", algorithm, "owner-1", "tenant-1", wordCount: 12)).Wallet;
+        var payloadBytes = Encoding.UTF8.GetBytes("""{"note":"blueprint producer"}""");
+        var built = new Sorcha.Blueprint.Service.Services.Interfaces.BuiltTransaction
+        {
+            TransactionData = payloadBytes,
+            TxId = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).ToLowerInvariant(),
+            PayloadHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payloadBytes)).ToLowerInvariant(),
+            RegisterId = "register-anchor",
+            Metadata = new Dictionary<string, object> { ["blueprintId"] = "bp-1", ["actionId"] = "1" },
+        };
+        var signResult = await SignLikeTheWalletClientAsync(wallet.Address, built.SigningData);
+        built.SenderWallet = wallet.Address;
+
+        var submission = built.ToTransactionSubmission(signResult, sequenceNumber: 1);
+
+        var result = await _validator.VerifySignaturesAsync(AsTheValidatorEndpointBuildsIt(submission));
+        result.Errors.Should().BeEmpty($"{algorithm}: the real Blueprint submission must pass VAL_SIG_004");
+    }
+
+    [Theory]
+    [MemberData(nameof(PhraseBackedAlgorithms))]
+    public async Task ParticipantPublishing_FromTheRealTenantService_PassesTheAnchor(string algorithm)
+    {
+        // The REAL Tenant producer, with its Wallet client delegating to the real WalletManager and the
+        // submission it would POST handed to the real Validator engine.
+        var wallet = (await _wallets.CreateWalletAsync("w", algorithm, "owner-1", "tenant-1", wordCount: 12)).Wallet;
+        var walletClient = new Mock<Sorcha.ServiceClients.Wallet.IWalletServiceClient>();
+        walletClient.Setup(w => w.SignTransactionAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<string?>(),
+                It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Returns((string address, byte[] data, string? path, bool preHashed, CancellationToken _) =>
+                SignLikeTheWalletClientAsync(address, data, path, preHashed));
+        var registerClient = new Mock<IRegisterServiceClient>();
+        registerClient.Setup(r => r.GetControlTransactionsAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TransactionPage { Page = 1, PageSize = 1 });
+        Sorcha.ServiceClients.Validator.TransactionSubmission? submitted = null;
+        var validatorClient = new Mock<Sorcha.ServiceClients.Validator.IValidatorServiceClient>();
+        validatorClient.Setup(v => v.SubmitTransactionAsync(It.IsAny<Sorcha.ServiceClients.Validator.TransactionSubmission>(), It.IsAny<CancellationToken>()))
+            .Callback<Sorcha.ServiceClients.Validator.TransactionSubmission, CancellationToken>((s, _) => submitted = s)
+            .ReturnsAsync(new Sorcha.ServiceClients.Validator.TransactionSubmissionResult { Success = true, TransactionId = "tx", RegisterId = "register-anchor", AddedAt = DateTimeOffset.UtcNow });
+
+        var tenant = new Sorcha.Tenant.Service.Services.ParticipantPublishingService(
+            registerClient.Object, validatorClient.Object, walletClient.Object,
+            NullLogger<Sorcha.Tenant.Service.Services.ParticipantPublishingService>.Instance);
+        await tenant.PublishParticipantAsync(new Sorcha.Tenant.Service.Services.PublishParticipantRequest
+        {
+            RegisterId = "register-anchor",
+            OrganizationName = "Acme",
+            ParticipantName = "Applicant",
+            SignerWalletAddress = wallet.Address,
+            Addresses = [new Sorcha.Tenant.Service.Services.ParticipantAddressRequest
+            {
+                WalletAddress = wallet.Address, PublicKey = wallet.PublicKey!, Algorithm = wallet.Algorithm, Primary = true
+            }]
+        });
+
+        submitted.Should().NotBeNull();
+        submitted!.Signatures.Single().SignedBy.Should().Be(wallet.Address, "the precondition: an address claim");
+        var result = await _validator.VerifySignaturesAsync(AsTheValidatorEndpointBuildsIt(submitted));
+        result.Errors.Should().BeEmpty($"{algorithm}: the real Tenant participant submission must pass VAL_SIG_004");
+    }
+
+    /// <summary>What <c>WalletServiceClient.SignTransactionAsync</c> returns, from the real wallet.</summary>
+    private async Task<Sorcha.ServiceClients.Wallet.WalletSignResult> SignLikeTheWalletClientAsync(
+        string address, byte[] data, string? derivationPath = null, bool isPreHashed = false)
+    {
+        var signed = await _wallets.SignTransactionWithAlgorithmAsync(address, data, derivationPath, isPreHashed);
+        return new Sorcha.ServiceClients.Wallet.WalletSignResult
+        {
+            Signature = signed.Signature,
+            PublicKey = signed.PublicKey,
+            SignedBy = address,
+            Algorithm = signed.Algorithm,
+        };
+    }
+
+    /// <summary>
+    /// The transport step only: <c>ValidationEndpoints.ValidateTransaction</c> decodes each
+    /// <c>SignatureInfo</c> (base64url) into a <see cref="RegisterSignature"/> and copies SignedBy.
+    /// </summary>
+    private static ValidatorTransaction AsTheValidatorEndpointBuildsIt(Sorcha.ServiceClients.Validator.TransactionSubmission s) => new()
+    {
+        TransactionId = s.TransactionId,
+        RegisterId = s.RegisterId,
+        BlueprintId = s.BlueprintId,
+        ActionId = s.ActionId,
+        Payload = s.Payload,
+        PayloadHash = s.PayloadHash,
+        CreatedAt = s.CreatedAt,
+        Signatures = s.Signatures.Select(sig => new RegisterSignature
+        {
+            PublicKey = System.Buffers.Text.Base64Url.DecodeFromChars(sig.PublicKey),
+            SignatureValue = System.Buffers.Text.Base64Url.DecodeFromChars(sig.SignatureValue),
+            Algorithm = sig.Algorithm,
+            SignedBy = sig.SignedBy,
+            SignedAt = s.CreatedAt,
+        }).ToList(),
+        Metadata = s.Metadata ?? new Dictionary<string, string>(),
+    };
+
     private static (string TxId, string PayloadHash, JsonElement Payload) Fixture()
     {
         var payload = JsonSerializer.Deserialize<JsonElement>("""{"note":"sec-016 pr 10b seam"}""");
