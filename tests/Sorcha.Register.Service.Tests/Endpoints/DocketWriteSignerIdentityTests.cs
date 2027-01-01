@@ -63,15 +63,44 @@ public class DocketWriteSignerIdentityTests : IClassFixture<RegisterServiceWebAp
     }
 
     [Fact]
-    public async Task WriteDocket_ProposerSignatureThatDoesNotVerify_IsRefused()
+    public async Task WriteDocket_ProposerSignatureThatDoesNotVerify_IsRecordedNotRefused()
     {
+        // Review: the Validator does not verify its own proposer signature before writing, so the gate
+        // must not either — a 422 after the lease is confirmed loses the batch.
         var registerId = "signerprop" + Guid.NewGuid().ToString("N")[..24];
         var (tx, proposer, _) = await SignedAsync(registerId);
 
         var write = await PostDocketAsync(registerId, tx, proposer, docketHash: new string('9', 64));
 
-        write.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
-        (await write.Content.ReadAsStringAsync()).Should().Contain("proposerSignature");
+        write.IsSuccessStatusCode.Should().BeTrue(await write.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task ReplicatedWrite_ThatDoesNotReverify_IsAcceptedNotRefused()
+    {
+        // Review: a replica refusing a historical docket stalls replication at that height forever.
+        var registerId = "signerrepl" + Guid.NewGuid().ToString("N")[..24];
+        var (tx, proposer, docketHash) = await SignedAsync(registerId);
+        tx.Signature = System.Buffers.Text.Base64Url.EncodeToString(new byte[64]);
+
+        var write = await PostDocketAsync(registerId, tx, proposer, docketHash, replicated: true);
+
+        write.IsSuccessStatusCode.Should().BeTrue(await write.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task ResentDocketAlreadyStored_GetsTheIdempotencyAnswer_Not422()
+    {
+        // A docket stored before the gate tightened (or a retry) must reach the reconciliation: a
+        // matching re-send is a success, never a 422.
+        var registerId = "signerresend" + Guid.NewGuid().ToString("N")[..24];
+        var (tx, proposer, docketHash) = await SignedAsync(registerId);
+        (await PostDocketAsync(registerId, tx, proposer, docketHash, replicated: true)).IsSuccessStatusCode.Should().BeTrue();
+        tx.Signature = System.Buffers.Text.Base64Url.EncodeToString(new byte[64]);
+
+        var resend = await PostDocketAsync(registerId, tx, proposer, docketHash);
+
+        resend.StatusCode.Should().NotBe(HttpStatusCode.UnprocessableEntity);
     }
 
     [Fact]
@@ -88,7 +117,7 @@ public class DocketWriteSignerIdentityTests : IClassFixture<RegisterServiceWebAp
     }
 
     private Task<HttpResponseMessage> PostDocketAsync(
-        string registerId, TransactionModel tx, LedgerSignature proposer, string docketHash) =>
+        string registerId, TransactionModel tx, LedgerSignature proposer, string docketHash, bool replicated = false) =>
         _client.PostAsJsonAsync($"/api/registers/{registerId}/dockets", new
         {
             DocketId = docketHash,
@@ -101,6 +130,7 @@ public class DocketWriteSignerIdentityTests : IClassFixture<RegisterServiceWebAp
             MerkleRoot = new string('c', 64),
             Transactions = new[] { tx },
             ProposerSignature = proposer,
+            ReplicatedFromPeer = replicated,
         }, SorchaJson.Options);
 
     /// <summary>A genesis-shaped transaction and docket, really signed (ML-DSA-65 sender, Ed25519 proposer).</summary>

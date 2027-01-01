@@ -913,6 +913,14 @@ public class DocketModel
     /// </remarks>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Sorcha.Register.Models.LedgerSignature? ProposerSignature { get; init; }
+
+    /// <summary>
+    /// True when the Peer Service is writing a docket replicated from another node (SEC-016 PR 10d). The
+    /// Register then verifies signer identity as history and records the verdict, never refusing.
+    /// Not serialised with the model (the Peer caches this model as JSON); sent on the write request.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ReplicatedFromPeer { get; init; }
 }
 
 /// <summary>

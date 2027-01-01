@@ -782,7 +782,10 @@ public class DocketFinalizationService
             Transactions = transactions,
             ProposerValidatorId = proposerValidatorId,
             MerkleRoot = merkleRoot,
-            ProposerSignature = proposerSignature
+            ProposerSignature = proposerSignature,
+            // SEC-016 PR 10d: the Register verifies a replicated docket's signer identity as history and
+            // records the verdict; it never refuses one (that would stall replication at this height).
+            ReplicatedFromPeer = true
         };
     }
 

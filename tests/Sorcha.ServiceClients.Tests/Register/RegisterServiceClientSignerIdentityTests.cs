@@ -67,6 +67,31 @@ public class RegisterServiceClientSignerIdentityTests
         body.Should().NotContainEquivalentOf("proposerSignature");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WriteDocketAsync_SendsReplicatedFromPeer_OnlyWhenSet(bool replicated)
+    {
+        string? body = null;
+        var client = Client(async req =>
+        {
+            body = await req.Content!.ReadAsStringAsync();
+            return new HttpResponseMessage(HttpStatusCode.Created);
+        });
+
+        await client.WriteDocketAsync(new DocketModel
+        {
+            DocketId = "d", RegisterId = "r", DocketNumber = 4, DocketHash = new string('e', 64),
+            CreatedAt = DateTimeOffset.UtcNow, Transactions = [], ProposerValidatorId = "v",
+            MerkleRoot = new string('f', 64), ReplicatedFromPeer = replicated,
+        });
+
+        if (replicated)
+            body.Should().ContainEquivalentOf("\"replicatedFromPeer\":true");
+        else
+            body.Should().NotContainEquivalentOf("replicatedFromPeer");
+    }
+
     [Fact]
     public async Task ReadDocketAsync_ReadsTheProposerSignature()
     {

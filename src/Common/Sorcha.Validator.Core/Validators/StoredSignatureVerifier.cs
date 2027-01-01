@@ -132,15 +132,23 @@ public sealed class StoredSignatureVerifier
     }
 
     /// <summary>Re-verifies a stored transaction from its own data.</summary>
+    /// <param name="transaction">The stored transaction.</param>
+    /// <param name="historical">
+    /// True to judge HISTORY: an algorithm that can sign is accepted whatever its current status
+    /// (<c>LegacyVerifyOnly</c> semantics), because a document is judged by the policy in force when it
+    /// was sealed, not today's. False (the default) applies today's policy — the rule the Validator
+    /// applies to a new submission.
+    /// </param>
+    /// <param name="cancellationToken">Cancellation.</param>
     public async Task<StoredSignatureResult> VerifyTransactionAsync(
-        TransactionModel transaction, CancellationToken cancellationToken = default)
+        TransactionModel transaction, bool historical = false, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(transaction);
 
         var payloadHash = transaction.Payloads is { Length: > 0 } ? transaction.Payloads[0].Hash : null;
 
         if (transaction.Signatures is null)
-            return await VerifyLegacyAsync(transaction, payloadHash, cancellationToken);
+            return await VerifyLegacyAsync(transaction, payloadHash, historical, cancellationToken);
 
         if (CheckAgreement(transaction) is { } disagreement)
             return disagreement;
@@ -154,7 +162,7 @@ public sealed class StoredSignatureVerifier
         for (var i = 0; i < transaction.Signatures.Count; i++)
         {
             var entry = transaction.Signatures[i];
-            if (!AlgorithmRegistry.TryResolveForSignature(entry.Algorithm, out var descriptor))
+            if (!TryResolveSigner(entry.Algorithm, historical, out var descriptor))
             {
                 return StoredSignatureResult.Invalid(UnsupportedAlgorithmCode,
                     $"signatures[{i}]: '{entry.Algorithm}' is not an enabled signing algorithm");
@@ -185,14 +193,14 @@ public sealed class StoredSignatureVerifier
     /// roster?) is the caller's question.
     /// </summary>
     public async Task<StoredSignatureResult> VerifyProposerAsync(
-        DocketHeader docket, CancellationToken cancellationToken = default)
+        DocketHeader docket, bool historical = false, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(docket);
 
         if (docket.ProposerSignature is not { } proposer)
             return StoredSignatureResult.Unverifiable("the docket carries no proposer signature (sealed before SEC-016 PR 10)");
 
-        if (!AlgorithmRegistry.TryResolveForSignature(proposer.Algorithm, out var descriptor))
+        if (!TryResolveSigner(proposer.Algorithm, historical, out var descriptor))
         {
             return StoredSignatureResult.Invalid(UnsupportedAlgorithmCode,
                 $"proposerSignature: '{proposer.Algorithm}' is not an enabled signing algorithm");
@@ -223,7 +231,7 @@ public sealed class StoredSignatureVerifier
     }
 
     private async Task<StoredSignatureResult> VerifyLegacyAsync(
-        TransactionModel transaction, string? payloadHash, CancellationToken cancellationToken)
+        TransactionModel transaction, string? payloadHash, bool historical, CancellationToken cancellationToken)
     {
         var sender = transaction.SenderWallet;
 
@@ -250,7 +258,7 @@ public sealed class StoredSignatureVerifier
         try
         {
             var byNetwork = AlgorithmRegistry.Resolve((WalletNetworks)decoded.Network);
-            AlgorithmRegistry.TryResolveForSignature(byNetwork.CanonicalName, out descriptor);
+            TryResolveSigner(byNetwork.CanonicalName, historical, out descriptor);
         }
         catch (UnknownAlgorithmException)
         {
@@ -302,6 +310,22 @@ public sealed class StoredSignatureVerifier
 
         return new StoredSignatureResult(StoredSignatureVerdict.VerifiedNotAddressAnchored, null,
             $"verifies, but the sender '{senderWallet}' is not an address or a key", descriptor.CanonicalName, publicKey);
+    }
+
+    /// <summary>
+    /// Today's policy (an ENABLED signing algorithm) for a new document; any algorithm that can sign for
+    /// history, so disabling an algorithm later never turns sealed history into a refusal.
+    /// </summary>
+    private static bool TryResolveSigner(string? name, bool historical, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out AlgorithmDescriptor? descriptor)
+    {
+        if (!historical)
+            return AlgorithmRegistry.TryResolveForSignature(name, out descriptor);
+
+        if (AlgorithmRegistry.TryResolve(name, out descriptor) && (descriptor.Purpose & AlgorithmPurpose.Sign) != 0)
+            return true;
+
+        descriptor = null;
+        return false;
     }
 
     private static byte[] SignedDigest(string txId, string payloadHash) =>

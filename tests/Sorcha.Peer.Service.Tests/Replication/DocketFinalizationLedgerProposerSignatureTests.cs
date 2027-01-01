@@ -67,7 +67,7 @@ public class DocketFinalizationLedgerProposerSignatureTests
 
         record.Status.Should().Be(FinalizationStatus.Finalized, record.ErrorMessage);
         _registerClient.Verify(c => c.WriteDocketAsync(
-            It.Is<DocketModel>(d => d.ProposerSignature != null
+            It.Is<DocketModel>(d => d.ReplicatedFromPeer && d.ProposerSignature != null
                 && d.ProposerSignature.Algorithm == AlgorithmMapper.ToAlgorithmName(network)
                 && d.ProposerSignature.Signature.Length > 0),
             It.IsAny<CancellationToken>()), Times.Once);
