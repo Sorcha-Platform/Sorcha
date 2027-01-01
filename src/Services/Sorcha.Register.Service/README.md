@@ -1095,6 +1095,19 @@ no bound ML-KEM-768 key. The Blueprint Service reads it from
 `IRegisterServiceClient.GetCryptoPolicyAsync`, and treats an unreadable policy as `false`. It is set by
 an ordinary crypto-policy update. No validator rule reads it.
 
+### Only the signing organisation may make the Register sign as it (SEC-016 PR 9 review)
+
+`POST /api/registers/{id}/governance/crypto-policy`, `POST /api/registers/{id}/disable-dev-mode` and
+`POST /api/registers/{id}/governance/propose` make the Register sign a control transaction as the
+register's governance signer (the roster Owner, at slot 100); the server-signed path of
+`POST …/governance/proposals/{id}/approve` signs as the system register's ceremony Owner. They were open
+to any authenticated caller. They now require a platform-tier `Administrator` (or `SystemAdmin`), and
+`GovernanceSignerGate` checks that the caller's organisation (JWT `org_id`, resolved to its canonical
+wallet by the Tenant Service) is the organisation in the selected roster attestation; a register
+governed by the ceremony key, and any server-signed approval, needs a platform SystemAdmin. Otherwise
+403. `POST /api/registers/{id}/blueprints/publish` also signs as the Owner and is not yet gated this way
+(it is a service-token call from the Blueprint Service); tracked in design.md §3.4.
+
 ## DevMode posture and crypto-policy updates
 
 A register's DevMode posture (plaintext payloads vs mandatory field-level encryption) is **set once at

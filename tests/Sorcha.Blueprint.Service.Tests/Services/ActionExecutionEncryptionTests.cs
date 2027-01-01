@@ -567,9 +567,9 @@ public class ActionExecutionEncryptionTests
         _mockRegisterClient
             .Setup(x => x.ResolvePublicKeysBatchAsync(
                 registerId,
-                It.Is<BatchPublicKeyRequest>(r =>
-                    r.WalletAddresses.Contains(registerWallet) &&
-                    !r.WalletAddresses.Contains(externalWallet)),
+                // SEC-016 PR 9 review: an externally keyed wallet is now ALSO sent for resolution (a
+                // verified key must not be overridden by a supplied one); it comes back not-found.
+                It.Is<BatchPublicKeyRequest>(r => r.WalletAddresses.Contains(registerWallet)),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new BatchPublicKeyResponse
             {
@@ -585,7 +585,7 @@ public class ActionExecutionEncryptionTests
                         Status = "active"
                     }
                 },
-                NotFound = [],
+                NotFound = [externalWallet],
                 Revoked = []
             });
 

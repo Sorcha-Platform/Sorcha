@@ -93,6 +93,28 @@ public class ActionApiIntegrationTests : IClassFixture<BlueprintServiceWebApplic
     #region POST /api/actions (Submit Action)
 
     [Fact]
+    public async Task SubmitAction_OnARegisterThatWrapsPostQuantumOnly_IsRefused_AndNothingIsSubmitted()
+    {
+        // SEC-016 PR 9 review: this legacy path wraps to the recipients' classical signing keys (Wallet
+        // /encrypt), so it runs only on a DevMode register or one whose policy opts in.
+        var blueprint = await CreateAndPublishBlueprint();
+        await SeedInstanceAsync("instance-pqc-only", blueprint.Id, BlueprintServiceWebApplicationFactory.PqcOnlyRegisterId);
+
+        var response = await _client.PostAsJsonAsync("/api/actions", new ActionSubmissionRequest
+        {
+            BlueprintId = blueprint.Id,
+            InstanceId = "instance-pqc-only",
+            ActionId = "1",
+            SenderWallet = "wallet-applicant",
+            RegisterAddress = BlueprintServiceWebApplicationFactory.PqcOnlyRegisterId,
+            PayloadData = new Dictionary<string, object> { ["loanAmount"] = 50000, ["purpose"] = "Home", ["applicantName"] = "J" }
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("post-quantum only");
+    }
+
+    [Fact]
     public async Task SubmitAction_WithValidRequest_ReturnsActionSubmissionResponse()
     {
         // Arrange

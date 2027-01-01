@@ -13,6 +13,7 @@ using Moq;
 using Sorcha.Register.Core.Services;
 using Sorcha.Register.Core.Storage;
 using Sorcha.Register.Models;
+using Sorcha.Register.Models.Enums;
 using Sorcha.Register.Service.Services;
 using Sorcha.Register.Service.Tests.Helpers;
 using Sorcha.ServiceClients.Validator;
@@ -41,6 +42,12 @@ public class GovernanceProposalPinStampTests : IClassFixture<GovernanceProposalP
         _factory = factory;
         _factory.Reset();
         _client = factory.CreateClient();
+        // SEC-016 PR 9 review: this test used the default (service) token, which any caller could
+        // present; proposals are now raised only by the signing organisation's platform administrator.
+        _client.DefaultRequestHeaders.Add("X-Test-Token-Type", "user");
+        _client.DefaultRequestHeaders.Add("X-Test-Tier", "platform");
+        _client.DefaultRequestHeaders.Add("X-Test-Org-Id", OwnerOrg.ToString());
+        _client.DefaultRequestHeaders.Add("X-Test-Roles", "Administrator");
         _registerId = factory.CreateTestRegisterAsync("Pin Stamp Register", "pin-stamp-tenant").Result.Id;
     }
 
@@ -131,6 +138,8 @@ public class GovernanceProposalPinStampTests : IClassFixture<GovernanceProposalP
     }
 
     /// <summary>Host with the governance collaborators faked so the propose handler runs end to end.</summary>
+    private static readonly Guid OwnerOrg = Guid.Parse("12121212-3434-5656-7878-909090909090");
+
     public class PinStampFactory : RegisterServiceWebApplicationFactory
     {
         private readonly List<TransactionSubmission> _submissions = new();
@@ -178,9 +187,18 @@ public class GovernanceProposalPinStampTests : IClassFixture<GovernanceProposalP
                 roster.Setup(r => r.GetCurrentRosterAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(new AdminRoster
                     {
-                        ControlRecord = new RegisterControlRecord(),
+                        // SEC-016 PR 9 review: the Register signs a proposal as the roster Owner, so the
+                        // caller must be that organisation's platform-tier administrator (GovernanceSignerGate).
+                        ControlRecord = new RegisterControlRecord
+                        {
+                            Attestations = [new RegisterAttestation { Role = RegisterRole.Owner, Subject = "did:sorcha:w:proposer" }]
+                        },
                         LastControlTxId = "prev-control-tx"
                     });
+                var orgInfo = new Mock<Sorcha.ServiceClients.OrgInfo.IOrgInfoClient>();
+                orgInfo.Setup(o => o.ResolveCanonicalWalletAddressAsync(OwnerOrg, It.IsAny<CancellationToken>()))
+                    .ReturnsAsync("proposer");
+                services.AddSingleton(orgInfo.Object);
                 roster.Setup(r => r.ValidateProposal(It.IsAny<AdminRoster>(), It.IsAny<GovernanceOperation>()))
                     .Returns(GovernanceValidationResult.Success());
                 roster.Setup(r => r.ValidateQuorumAsync(

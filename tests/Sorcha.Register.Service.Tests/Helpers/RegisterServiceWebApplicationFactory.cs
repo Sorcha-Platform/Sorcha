@@ -170,7 +170,7 @@ internal class TestAuthHandler : AuthenticationHandler<AuthenticationSchemeOptio
             new Claim(ClaimTypes.NameIdentifier, "test-user"),
             new Claim(ClaimTypes.Name, "Test User"),
             new Claim("sub", "test-user"),
-            new Claim("org_id", "test-org-001"),
+            new Claim("org_id", Request.Headers.TryGetValue("X-Test-Org-Id", out var org) ? org.ToString() : "test-org-001"),
             new Claim("token_type", tokenType)
         };
         if (Request.Headers.TryGetValue("X-Test-Roles", out var roles))
@@ -186,7 +186,11 @@ internal class TestAuthHandler : AuthenticationHandler<AuthenticationSchemeOptio
         var audiences = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
             .GetService<Sorcha.ServiceDefaults.Auth.SorchaAudiences>(Context.RequestServices)
             ?? new Sorcha.ServiceDefaults.Auth.SorchaAudiences(installationName: null);
-        foreach (var aud in audiences.All)
+        // X-Test-Tier (consumer|platform|service): carry only that tier's audience, as a real token does.
+        IReadOnlyList<string> tierAudiences = Request.Headers.TryGetValue("X-Test-Tier", out var tier)
+            ? new[] { audiences.For(Enum.Parse<Sorcha.ServiceDefaults.Auth.Tier>(tier.ToString(), ignoreCase: true)) }
+            : audiences.All;
+        foreach (var aud in tierAudiences)
         {
             claims.Add(new Claim("aud", aud));
         }

@@ -33,6 +33,9 @@ namespace Sorcha.Blueprint.Service.Tests.Integration;
 /// </summary>
 public class BlueprintServiceWebApplicationFactory : WebApplicationFactory<Program>
 {
+    /// <summary>The one test register whose crypto policy does NOT opt in to classical key wrapping.</summary>
+    public const string PqcOnlyRegisterId = "register-pqc-only";
+
     public Mock<HttpMessageHandler> MockWalletHttpHandler { get; } = new();
     public Mock<HttpMessageHandler> MockRegisterHttpHandler { get; } = new();
 
@@ -265,6 +268,16 @@ public class BlueprintServiceWebApplicationFactory : WebApplicationFactory<Progr
                 Id = regId,
                 Name = "Test Register",
                 Status = Sorcha.Register.Models.Enums.RegisterStatus.Online
+            });
+
+        // SEC-016 PR 9 review: the legacy POST /api/actions/ path now wraps classically only on a DevMode
+        // register or one that opts in. The pre-existing legacy-path tests wrap classically, so every
+        // test register opts in EXCEPT PqcOnlyRegisterId, on which the refusal is tested.
+        mockRegisterClient
+            .Setup(x => x.GetCryptoPolicyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string regId, CancellationToken _) => new Sorcha.Register.Models.CryptoPolicy
+            {
+                AllowClassicalKeyWrap = !string.Equals(regId, PqcOnlyRegisterId, StringComparison.Ordinal)
             });
 
         // Feature 142 — the test principal (org_id ...456) must hold a publish-governance role on

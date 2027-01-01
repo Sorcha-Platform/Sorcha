@@ -927,14 +927,10 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
                 }
 
                 // SEC-016 PR 9: decide whether the delivery key may be wrapped to BEFORE minting, so a
-                // policy refusal at step 9d never follows an issued-but-undeliverable credential.
-                await EnsureCredentialDeliveryWrappableAsync(
-                    instance.RegisterId,
-                    localWalletRecipient,
-                    publishedKey?.Algorithm
-                        ?? Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(crossNodeDeliveryKey!.Algorithm).CanonicalName,
-                    actionDef.Id,
-                    cancellationToken);
+                // refusal at step 9d never follows an issued-but-undeliverable credential.
+                await EnsureCredentialDeliverableAsync(
+                    instance.RegisterId, localWalletRecipient, publishedKey, crossNodeDeliveryKey,
+                    request.ExternalRecipientKeys, actionDef.Id, cancellationToken);
 
                 // FR-014 — the credential MUST be bound to the recipient's holder key. A configured
                 // HolderKeySourceField that resolves no holder JWK is a fail-closed condition.
@@ -945,6 +941,17 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
                         $"'{holderKeySourceField}' but no holder JWK resolved from the submission. Failing closed — the credential cannot be " +
                         $"bound to the recipient's holder key (FR-014).");
                 }
+            }
+
+            else
+            {
+                // SEC-016 PR 9 review: the non-F137 path resolves its recipient at step 9d, after minting.
+                // Resolve it here too, so the same pre-mint check applies to every SorchaLocalWallet issuance.
+                var publishedKey = await _registerClient.ResolvePublicKeyAsync(
+                    instance.RegisterId, localWalletRecipient, cancellationToken: cancellationToken);
+                await EnsureCredentialDeliverableAsync(
+                    instance.RegisterId, localWalletRecipient, publishedKey, carried: null,
+                    request.ExternalRecipientKeys, actionDef.Id, cancellationToken);
             }
 
             try
@@ -3215,10 +3222,17 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
     }
 
     /// <summary>
-    /// Resolves recipient public keys from external keys and register (US4: Automatic register resolution with external key override).
-    /// External keys take precedence over register-published keys per FR-010.
-    /// Revoked participants cause a hard failure. Not-found wallets without external keys are skipped with a warning.
+    /// Resolves recipient public keys from the register, a verified carried key, and sender-supplied
+    /// external keys. Revoked participants cause a hard failure. Unresolved wallets are returned so the
+    /// caller refuses (#1581).
     /// </summary>
+    /// <remarks>
+    /// SEC-016 PR 9 review: an external key no longer OVERRIDES a verified key. Where the register (a
+    /// bound or address-anchored key) or the carried path resolves a key for the wallet, a supplied
+    /// external key for the same wallet must equal it, or the submission is refused; external keys are
+    /// used only for wallets with no resolvable entry (not found, an entry that does not check out, or a
+    /// lookup that failed). A classical external key is still subject to the register's wrap policy.
+    /// </remarks>
     private async Task<(RecipientInfo[] Recipients, string? Error, IReadOnlyList<string> Unresolved)> ResolveRecipientKeysAsync(
         IEnumerable<string> walletAddresses,
         Dictionary<string, ExternalKeyInfo>? externalKeys,
@@ -3230,48 +3244,47 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
         var recipients = new List<RecipientInfo>();
         var skippedRecipients = new List<string>();
 
-        // Step 1: Resolve external keys first (they take precedence per FR-010)
-        // Wallet addresses are case-sensitive (a wrap and a binding name an exact string), so recipient
-        // resolution compares them Ordinal throughout (SEC-016 PR 9b review).
-        var externallyResolved = new HashSet<string>(StringComparer.Ordinal);
+        // Step 1: parse sender-supplied external keys; they are CANDIDATES, used below only where no
+        // verified key resolves. Wallet addresses are case-sensitive (a wrap and a binding name an exact
+        // string), so recipient resolution compares them Ordinal throughout (SEC-016 PR 9b review).
+        var external = new Dictionary<string, RecipientInfo>(StringComparer.Ordinal);
         if (externalKeys != null && externalKeys.Count > 0)
         {
             foreach (var wallet in allWallets)
             {
-                if (externalKeys.TryGetValue(wallet, out var keyInfo))
+                // SEC-016 (research F6): names resolve through the registry, so "ML-KEM-768" and
+                // "ML_KEM_768" both parse; a key that cannot wrap (e.g. an ML-DSA signing key) is not a
+                // recipient key, and the wallet is resolved from the register alone.
+                if (externalKeys.TryGetValue(wallet, out var keyInfo)
+                    && TryResolveWrapAlgorithm(keyInfo.Algorithm, out var algorithm))
                 {
-                    // SEC-016 (research F6): names resolve through the registry, so "ML-KEM-768" and
-                    // "ML_KEM_768" both parse; a key that cannot wrap (e.g. an ML-DSA signing key) is
-                    // not a recipient key. Either way the wallet falls through to register resolution.
-                    if (!TryResolveWrapAlgorithm(keyInfo.Algorithm, out var algorithm))
-                    {
-                        continue;
-                    }
-
-                    recipients.Add(new RecipientInfo
+                    external[wallet] = new RecipientInfo
                     {
                         WalletAddress = wallet,
                         PublicKey = Convert.FromBase64String(keyInfo.PublicKey),
                         Algorithm = algorithm,
                         Source = KeySource.External
-                    });
-                    externallyResolved.Add(wallet);
+                    };
                 }
             }
         }
 
+        var resolved = new HashSet<string>(StringComparer.Ordinal);
+
         // Step 1b (Feature 137, SEC-016 PR 9): a verified carried delivery key for the credential
-        // recipient, when no external key was supplied for that wallet.
-        if (carriedKey is not null && !externallyResolved.Contains(carriedKey.WalletAddress)
-            && allWallets.Contains(carriedKey.WalletAddress, StringComparer.Ordinal))
+        // recipient. An external key for the same wallet must be that key.
+        if (carriedKey is not null && allWallets.Contains(carriedKey.WalletAddress, StringComparer.Ordinal))
         {
+            if (ExternalKeyConflicts(external, carriedKey) is { } conflict)
+                return ([], conflict, []);
             recipients.Add(carriedKey);
-            externallyResolved.Add(carriedKey.WalletAddress);
+            resolved.Add(carriedKey.WalletAddress);
         }
 
-        // Step 2: Collect wallets that still need resolution from the register
+        // Step 2: every other wallet is resolved from the register, including those with an external key,
+        // because a key the register verifies must not be overridden by one the sender supplies.
         var walletsNeedingResolution = allWallets
-            .Where(w => !externallyResolved.Contains(w))
+            .Where(w => !resolved.Contains(w))
             .ToArray();
 
         if (walletsNeedingResolution.Length > 0)
@@ -3283,7 +3296,7 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
             };
 
             var batchResponse = await _registerClient.ResolvePublicKeysBatchAsync(
-                registerId, batchRequest, cancellationToken);
+                registerId, batchRequest, cancellationToken) ?? new BatchPublicKeyResponse();
 
             // Step 4: Handle revoked participants — hard failure
             if (batchResponse.Revoked.Length > 0)
@@ -3321,7 +3334,7 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
                     continue;
                 }
 
-                recipients.Add(new RecipientInfo
+                var verified = new RecipientInfo
                 {
                     WalletAddress = wallet,
                     PublicKey = Convert.FromBase64String(resolution.PublicKey),
@@ -3330,7 +3343,11 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
                     // A bound KEM key's version is recorded on its v2 wrap (SEC-016 design §3.3), so the
                     // recipient opens it with that version of its envelope-encryption key.
                     KeyVersion = algorithm == WalletNetworks.ML_KEM_768 ? resolution.KeyVersion : null
-                });
+                };
+                if (ExternalKeyConflicts(external, verified) is { } conflict)
+                    return ([], conflict, []);
+                recipients.Add(verified);
+                resolved.Add(wallet);
             }
 
             // Step 6: Handle not-found wallets — skip with warning
@@ -3339,7 +3356,7 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
                 foreach (var wallet in batchResponse.NotFound)
                 {
                     _logger.LogWarning(
-                        "Public key not found on register for wallet {Wallet} — recipient skipped (no external key provided)",
+                        "Public key not found on register for wallet {Wallet}",
                         wallet);
                     skippedRecipients.Add(wallet);
                 }
@@ -3365,20 +3382,50 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
             }
         }
 
+        // Step 8: an external key stands in only for a wallet no verified key resolved.
+        foreach (var (wallet, candidate) in external)
+        {
+            if (resolved.Contains(wallet))
+                continue;
+            recipients.Add(candidate);
+            skippedRecipients.RemoveAll(w => string.Equals(w, wallet, StringComparison.Ordinal));
+        }
+
         return (recipients.ToArray(), null, skippedRecipients);
     }
 
     /// <summary>
-    /// SEC-016 PR 9: refuses a SorchaLocalWallet issuance whose delivery key the register's wrap policy
-    /// would refuse at step 9d, before anything is minted (<c>VAL_RUNTIME_CRED_007</c>). A post-quantum
-    /// key needs nothing read; a DevMode register wraps nothing, so it is not refused.
+    /// The refusal for an external key that differs from the verified key resolved for the same wallet,
+    /// or null when there is no external key or it is the same key (SEC-016 PR 9 review).
     /// </summary>
-    private async Task EnsureCredentialDeliveryWrappableAsync(
-        string registerId, string recipientWallet, string keyAlgorithm, int actionId, CancellationToken cancellationToken)
+    private static string? ExternalKeyConflicts(IReadOnlyDictionary<string, RecipientInfo> external, RecipientInfo verified)
     {
-        if (Sorcha.Cryptography.Utilities.KeyWrapEligibility.RefusalFor(recipientWallet, keyAlgorithm, allowClassicalKeyWrap: false) is null)
-            return;
+        if (!external.TryGetValue(verified.WalletAddress, out var supplied))
+            return null;
 
+        return supplied.Algorithm == verified.Algorithm && supplied.PublicKey.AsSpan().SequenceEqual(verified.PublicKey)
+            ? null
+            : $"The external key supplied for recipient {verified.WalletAddress} is not the key that wallet's "
+              + "published participant record (or carried delivery key) binds. An external key is used only for a "
+              + "recipient with no resolvable key. Nothing was submitted.";
+    }
+
+    /// <summary>
+    /// SEC-016 PR 9: refuses a SorchaLocalWallet issuance, BEFORE anything is minted
+    /// (<c>VAL_RUNTIME_CRED_007</c>), whose delivery key step 9d would refuse: no key at all, a published
+    /// key that is not the recipient's own (an unbound ML-KEM key, or a signing key that does not encode
+    /// to the address), or a key the register's wrap policy does not admit. A DevMode register wraps
+    /// nothing, so it is not refused.
+    /// </summary>
+    private async Task EnsureCredentialDeliverableAsync(
+        string registerId,
+        string recipientWallet,
+        PublicKeyResolution? published,
+        RecipientInfo? carried,
+        Dictionary<string, ExternalKeyInfo>? externalKeys,
+        int actionId,
+        CancellationToken cancellationToken)
+    {
         try
         {
             var register = await _registerClient.GetRegisterAsync(registerId, cancellationToken);
@@ -3391,14 +3438,41 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
             _logger.LogWarning(ex, "Failed to check register DevMode for {RegisterId}; treating it as encrypted", registerId);
         }
 
-        var reason = Sorcha.Cryptography.Utilities.KeyWrapEligibility.RefusalFor(
-            recipientWallet, keyAlgorithm, await ReadAllowClassicalKeyWrapAsync(registerId, cancellationToken));
-        if (reason is not null)
+        string? keyAlgorithm;
+        if (carried is not null)
         {
-            throw new InvalidOperationException(
-                $"[VAL_RUNTIME_CRED_007] SorchaLocalWallet issuance for action {actionId}: the credential could not be delivered "
-                + $"encrypted. {reason}. Failing closed without issuing a credential.");
+            keyAlgorithm = Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(carried.Algorithm).CanonicalName;
         }
+        else if (published is not null)
+        {
+            if (!TryResolveWrapAlgorithm(published.Algorithm, out var network)
+                || !IsKeyOfThisWallet(recipientWallet, published, network))
+            {
+                throw Refused($"the key published for recipient '{recipientWallet}' is not that wallet's own "
+                    + "(an ML-KEM-768 key must carry a key-binding statement that verifies; a signing key must encode or hash to the address)");
+            }
+
+            keyAlgorithm = published.Algorithm;
+        }
+        else if (externalKeys is not null && externalKeys.TryGetValue(recipientWallet, out var supplied))
+        {
+            keyAlgorithm = supplied.Algorithm;
+        }
+        else
+        {
+            throw Refused($"no delivery key resolves for recipient '{recipientWallet}' (no participant record on "
+                + "this register, no carried key and no external key)");
+        }
+
+        var reason = Sorcha.Cryptography.Utilities.KeyWrapEligibility.RefusalFor(recipientWallet, keyAlgorithm ?? string.Empty, allowClassicalKeyWrap: false);
+        if (reason is not null && await ReadAllowClassicalKeyWrapAsync(registerId, cancellationToken))
+            reason = Sorcha.Cryptography.Utilities.KeyWrapEligibility.RefusalFor(recipientWallet, keyAlgorithm ?? string.Empty, allowClassicalKeyWrap: true);
+        if (reason is not null)
+            throw Refused(reason);
+
+        InvalidOperationException Refused(string why) => new(
+            $"[VAL_RUNTIME_CRED_007] SorchaLocalWallet issuance for action {actionId}: the credential could not be delivered "
+            + $"encrypted. {why}. Failing closed without issuing a credential.");
     }
 
     /// <summary>

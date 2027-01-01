@@ -89,8 +89,11 @@ public class CryptoPolicy
     /// submission with any such recipient is refused, naming each one (never written in plaintext).
     /// </summary>
     /// <remarks>
-    /// <para>Opting in is a governed crypto-policy change, visible on the ledger. A classical key is still
-    /// used only if it is provably the recipient's own (it encodes or hashes to the wallet address).</para>
+    /// <para>Opting in is a crypto-policy update, visible on the ledger, which only the register's signing
+    /// organisation's platform administrator can submit (the Register signs it as the roster Owner). A
+    /// register-resolved or carried classical key is used only if it is provably the recipient's own (it
+    /// encodes or hashes to the wallet address). A sender-supplied external key is used only for a
+    /// recipient with no resolvable entry, and must equal any verified key resolved for that wallet.</para>
     /// <para>Omitted from the serialised policy when <c>false</c>, so every genesis and control payload
     /// written before this property existed keeps its exact bytes. Read only by senders; no validator
     /// rule consults it.</para>

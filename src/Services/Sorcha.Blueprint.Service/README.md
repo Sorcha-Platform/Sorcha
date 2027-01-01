@@ -682,7 +682,12 @@ Disclosed data on a non-DevMode register never reaches the plaintext transaction
 encryption block did not run (for example no pipeline is configured), the submission is refused. An
 F137 SorchaLocalWallet issuance checks its delivery key against the same rule **before minting**
 (`VAL_RUNTIME_CRED_007`), so a refusal never leaves an issued-but-undeliverable credential. The policy is
-read only when some recipient's key is classical.
+read only when some recipient's key is classical. An `ExternalRecipientKeys` entry never overrides a
+verified key: for a wallet whose register entry (or carried key) resolves, the supplied key must equal it
+or the submission is refused; external keys stand in only for wallets with no resolvable entry. The
+legacy `POST /api/actions/` path, which wraps to recipients' own signing keys through the Wallet
+Service's `/encrypt`, runs only on a DevMode register or one that opts in (409 otherwise); the supported
+route is `POST /api/instances/{id}/actions/{actionId}/execute`.
 
 ## Integration with Other Services
 
