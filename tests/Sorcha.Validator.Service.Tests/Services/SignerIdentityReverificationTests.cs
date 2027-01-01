@@ -65,6 +65,78 @@ public class SignerIdentityReverificationTests
             .Should().Be(StoredSignatureVerdict.Verified);
     }
 
+    public static TheoryData<string?, bool> SenderShapes() => new()
+    {
+        // SignedBy as the producers set it: none (purpose-key producers), the genesis-ingestion label
+        // (its ceremony artefact is standard base64), and a wallet address.
+        { null, false },
+        { "genesis-ceremony", true },
+        { "<address>", false },
+    };
+
+    [Theory]
+    [MemberData(nameof(SenderShapes))]
+    public async Task WhatTheEngineAccepts_TheDocketWriteGateNeverRefuses(string? signedBy, bool standardBase64Input)
+    {
+        // The Register's docket-write gate (PR 10d) must agree with the Validator's signature rule:
+        // a mismatch would be a 422 on every docket and sealing would stop. Drive the REAL engine, the
+        // REAL projection, the JSON wire and the REAL verifier on each sender shape.
+        var (docket, address) = await SealedDocketAsync(WalletNetworks.ED25519);
+        var sig = docket.Transactions[0].Signatures[0];
+        var claimed = signedBy == "<address>" ? address : signedBy;
+        var submitted = AsSubmitted(sig, claimed, standardBase64Input);
+        var tx = docket.Transactions[0];
+        var resubmitted = new Transaction
+        {
+            TransactionId = tx.TransactionId,
+            RegisterId = tx.RegisterId,
+            Payload = tx.Payload,
+            PayloadHash = tx.PayloadHash,
+            CreatedAt = tx.CreatedAt,
+            Signatures = [submitted],
+        };
+        var sealedDocket = new Docket
+        {
+            DocketId = docket.DocketId, RegisterId = docket.RegisterId, DocketNumber = docket.DocketNumber,
+            DocketHash = docket.DocketHash, CreatedAt = docket.CreatedAt, ProposerValidatorId = docket.ProposerValidatorId,
+            MerkleRoot = docket.MerkleRoot, ProposerSignature = docket.ProposerSignature, Transactions = [resubmitted],
+        };
+
+        var engine = new ValidationEngine(
+            Microsoft.Extensions.Options.Options.Create(new Sorcha.Validator.Service.Configuration.ValidationEngineConfiguration { EnableSignatureVerification = true }),
+            new Moq.Mock<Sorcha.Validator.Service.Services.Interfaces.IBlueprintCache>().Object,
+            new HashProvider(), _crypto, new WalletUtilities(),
+            new Moq.Mock<Sorcha.ServiceClients.Register.IRegisterServiceClient>().Object,
+            new Moq.Mock<Sorcha.Validator.Service.Services.Interfaces.IRightsEnforcementService>().Object,
+            new Moq.Mock<Microsoft.Extensions.Logging.ILogger<ValidationEngine>>().Object);
+        (await engine.VerifySignaturesAsync(resubmitted)).Errors.Should().BeEmpty("the precondition: the engine accepts it");
+
+        var stored = ThroughTheWire(DocketRegisterProjection.ToDocketModel(sealedDocket)).Transactions.Single();
+        var result = await new StoredSignatureVerifier(_crypto).VerifyTransactionAsync(stored);
+
+        result.IsRefusal.Should().BeFalse($"SignedBy={claimed ?? "<none>"}: {result.Code} {result.Reason}");
+    }
+
+    /// <summary>The Validator endpoint's decode of a submitted SignatureInfo (base64url, then standard).</summary>
+    private static RegisterSignature AsSubmitted(RegisterSignature sig, string? signedBy, bool standardBase64)
+    {
+        string Encode(byte[] b) => standardBase64 ? Convert.ToBase64String(b) : System.Buffers.Text.Base64Url.EncodeToString(b);
+        byte[] Decode(string v)
+        {
+            try { return System.Buffers.Text.Base64Url.DecodeFromChars(v); }
+            catch (FormatException) { return Convert.FromBase64String(v); }
+        }
+
+        return new RegisterSignature
+        {
+            PublicKey = Decode(Encode(sig.PublicKey)),
+            SignatureValue = Decode(Encode(sig.SignatureValue)),
+            Algorithm = sig.Algorithm,
+            SignedAt = sig.SignedAt,
+            SignedBy = signedBy,
+        };
+    }
+
     private static Sorcha.ServiceClients.Register.DocketModel ThroughTheWire(Sorcha.ServiceClients.Register.DocketModel model) =>
         JsonSerializer.Deserialize<Sorcha.ServiceClients.Register.DocketModel>(
             JsonSerializer.Serialize(model, SorchaJson.Options), SorchaJson.Options)!;
