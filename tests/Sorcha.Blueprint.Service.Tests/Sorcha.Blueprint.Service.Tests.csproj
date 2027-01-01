@@ -32,6 +32,9 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Services\Sorcha.Blueprint.Service\Sorcha.Blueprint.Service.csproj" />
     <ProjectReference Include="..\..\src\Common\Sorcha.ServiceClients\Sorcha.ServiceClients.csproj" />
+    <!-- SEC-016 PR 8: the encrypt-then-decrypt round trip runs the REAL Wallet decrypt path (WalletManager),
+         not a mock of it. Wallet.Core only: referencing Wallet.Service would bring a second Program. -->
+    <ProjectReference Include="..\..\src\Core\Sorcha.Wallet.Core\Sorcha.Wallet.Core.csproj" />
   </ItemGroup>
 
   <ItemGroup>

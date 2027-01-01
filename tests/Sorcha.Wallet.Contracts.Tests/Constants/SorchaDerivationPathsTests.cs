@@ -108,6 +108,15 @@ public class SorchaDerivationPathsTests
     }
 
     [Fact]
+    public void ResolvePath_EnvelopeEncryption_ReturnsSlot110()
+    {
+        // SEC-016 design 3.1: the encryption key is pinned at slot 110 for every key version
+        // (the version lives in the HKDF info, never in the path).
+        SorchaDerivationPaths.EnvelopeEncryption.Should().Be("sorcha:envelope-encryption");
+        SorchaDerivationPaths.ResolvePath("sorcha:envelope-encryption").Should().Be("m/44'/0'/0'/0/110");
+    }
+
+    [Fact]
     public void CitizenHolderPath_IsDistinctFromAllOtherSlots()
     {
         // Guard against accidental collision; citizen-holder must not equal any prior slot.

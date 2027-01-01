@@ -195,4 +195,24 @@ public interface IWalletRepository
     Task AddDerivedKeysAsync(
         IEnumerable<WalletDerivedKey> keys,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Gets every stored envelope-encryption key of a wallet (SEC-016), every version and status,
+    /// ordered by version.
+    /// </summary>
+    /// <param name="walletAddress">The owning wallet.</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    Task<IReadOnlyList<WalletEncryptionKey>> GetEncryptionKeysAsync(
+        string walletAddress,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Stores an envelope-encryption key for an EXISTING wallet (a new wallet saves its key through
+    /// <see cref="AddAsync"/>). Refuses a version the wallet already holds.
+    /// </summary>
+    /// <param name="key">The key to add.</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    Task AddEncryptionKeyAsync(
+        WalletEncryptionKey key,
+        CancellationToken cancellationToken = default);
 }

@@ -390,7 +390,14 @@ public sealed class InboundCredentialDetector : IInboundCredentialDetector
             byte[] symmetricKey;
             try
             {
-                symmetricKey = await _walletManager.DecryptPayloadAsync(walletAddress, encryptedKey, ct);
+                // SEC-016: the wrap's recorded algorithm chooses the private key.
+                symmetricKey = await _walletManager.DecryptPayloadAsync(
+                    walletAddress, encryptedKey,
+                    wk.TryGetProperty("algorithm", out var algEl) && algEl.ValueKind == JsonValueKind.String
+                        ? algEl.GetString() : null,
+                    wk.TryGetProperty("keyVersion", out var kvEl) && kvEl.ValueKind == JsonValueKind.Number
+                        ? kvEl.GetInt32() : null,
+                    ct);
             }
             catch (Exception ex)
             {

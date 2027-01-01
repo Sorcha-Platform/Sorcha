@@ -51,6 +51,12 @@ public class WalletDbContext : DbContext
     public DbSet<WalletDerivedKey> WalletDerivedKeys => Set<WalletDerivedKey>();
 
     /// <summary>
+    /// Envelope-encryption (ML-KEM-768, slot 110) keys derived from the BIP39 seed at create / restore
+    /// and stored encrypted, one row per key version (SEC-016 design §3.1).
+    /// </summary>
+    public DbSet<WalletEncryptionKey> WalletEncryptionKeys => Set<WalletEncryptionKey>();
+
+    /// <summary>
     /// Recovery audit log (immutable trail of recovery operations)
     /// </summary>
     public DbSet<RecoveryAuditLog> RecoveryAuditLogs => Set<RecoveryAuditLog>();
@@ -144,6 +150,7 @@ public class WalletDbContext : DbContext
         ConfigureCredential(modelBuilder);
         ConfigureRecoveryKeyWrap(modelBuilder);
         ConfigureWalletDerivedKey(modelBuilder);
+        ConfigureWalletEncryptionKey(modelBuilder);
         ConfigureRecoveryAuditLog(modelBuilder);
         ConfigureOrgMasterKey(modelBuilder);
         ConfigureDerivedKeyRecord(modelBuilder);
@@ -772,6 +779,77 @@ public class WalletDbContext : DbContext
             entity.HasIndex(e => new { e.WalletAddress, e.DerivationPath })
                 .IsUnique()
                 .HasDatabaseName("IX_WalletDerivedKeys_Wallet_Path");
+        });
+    }
+
+    // SEC-016 design 3.1: a wallet's envelope-encryption keys, one row per key version. Every version
+    // sits at slot 110 (the version is in the HKDF info), so uniqueness is (wallet, version), not
+    // (wallet, path). Lengths: ML-KEM-768 public key 1,184 bytes, private key 2,400 bytes (~3.3 KB once
+    // wrapped and base64'd); the binding signature is at most an SLH-DSA-192s signature (16,224 bytes,
+    // ~21.6 KB base64), hence text.
+    private static void ConfigureWalletEncryptionKey(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<WalletEncryptionKey>(entity =>
+        {
+            entity.ToTable("WalletEncryptionKeys");
+
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id)
+                .HasDefaultValueSql("gen_random_uuid()");
+
+            entity.Property(e => e.WalletAddress)
+                .IsRequired()
+                .HasColumnType("text");
+
+            entity.Property(e => e.Algorithm)
+                .IsRequired()
+                .HasMaxLength(50);
+
+            entity.Property(e => e.KeyVersion)
+                .IsRequired();
+
+            entity.Property(e => e.DerivationPath)
+                .IsRequired()
+                .HasMaxLength(256);
+
+            entity.Property(e => e.PublicKey)
+                .IsRequired()
+                .HasMaxLength(8192);
+
+            entity.Property(e => e.EncryptedPrivateKey)
+                .IsRequired()
+                .HasMaxLength(16384);
+
+            entity.Property(e => e.EncryptionKeyId)
+                .IsRequired()
+                .HasMaxLength(512);
+
+            entity.Property(e => e.BindingSigningAlgorithm)
+                .IsRequired()
+                .HasMaxLength(50);
+
+            entity.Property(e => e.BindingSignature)
+                .IsRequired()
+                .HasColumnType("text");
+
+            // No database default: Active is the CLR default (0), so a store default would be an EF
+            // sentinel trap (an explicit Active indistinguishable from "unset"). Code always sets it.
+            entity.Property(e => e.Status)
+                .HasConversion<string>()
+                .HasMaxLength(50)
+                .IsRequired();
+
+            entity.Property(e => e.CreatedAt)
+                .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+            entity.HasOne(e => e.Wallet)
+                .WithMany(w => w.EncryptionKeys)
+                .HasForeignKey(e => e.WalletAddress)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(e => new { e.WalletAddress, e.KeyVersion })
+                .IsUnique()
+                .HasDatabaseName("IX_WalletEncryptionKeys_Wallet_Version");
         });
     }
 

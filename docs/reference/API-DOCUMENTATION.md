@@ -1691,6 +1691,15 @@ POST /api/wallets/{id}/decrypt
 }
 ```
 
+**SEC-016 PR 8: decrypt routes by the wrap's recorded algorithm.** The live route is
+`POST /api/v1/wallets/{address}/decrypt` with `encryptedPayload` (base64) and two optional fields:
+`algorithm` — the `wrappedKeys[].algorithm` the wrap records (`ML_KEM_768`, `ML-KEM-768`, `ED25519`,
+`NISTP256`, …) — and `keyVersion` (default 1). A key-encapsulation algorithm opens with the wallet's
+slot-110 envelope-encryption key (409 if the wallet holds no key at that version); the wallet's own
+signing algorithm, or no algorithm, opens with the wallet's own key (legacy); any other signing
+algorithm, or an unknown name, is 400. `POST /api/v1/wallets/{address}/decapsulate` always uses the
+envelope key and accepts the same optional `keyVersion`.
+
 #### 5. Provision Org Master Key (Feature 083)
 
 ```http

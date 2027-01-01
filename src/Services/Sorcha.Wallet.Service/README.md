@@ -27,6 +27,7 @@ This service acts as the cryptographic foundation for:
 - **Every wallet algorithm is recoverable from its phrase (#1689)**: key generation for a derived key is a function of the BIP32-derived seed for every algorithm. ML-DSA and ML-KEM use their standard FIPS 204 / FIPS 203 seed-based key generation; SLH-DSA drives FIPS 205 key generation from exactly its three seeds; each PQC seed is HKDF-expanded per algorithm so no two algorithms share key material. **RSA-4096 is refused for wallets** (400) — it has no standard deterministic key generation, so an RSA wallet could never be recovered. RSA remains available for signature *verification*. Guarded by `DerivationDeterminismTests`, which uses the real crypto module across every algorithm.
 - **Hybrid wallets (#1756)**: `enableHybrid` + `pqcAlgorithm` (ML-DSA-65, SLH-DSA-128s or SLH-DSA-192s — not ML-KEM, which cannot sign) derives the PQC half from the **same recovery phrase** and stores it as a linked wallet (`HybridPqcAddress` / `HybridClassicalAddress` metadata). Recover it by recovering the phrase with the PQC algorithm. Hybrid signing pairs a wallet **only with its own linked PQC half** (403 otherwise, service callers included) — the ownership check covers the classical address only, so without the link a caller could obtain a signature from someone else's PQC wallet.
 - **Purpose keys derived at creation, never from the primary key (SEC-016 D5 = A)**: see [Purpose keys](#purpose-keys-sec-016-d5--a) below.
+- **A separate ML-KEM-768 envelope-encryption key per wallet (SEC-016 PR 8)**: see [Envelope-encryption key](#envelope-encryption-key-sec-016-pr-8) below.
 - **Transaction Signing**: Cryptographically sign transactions for blockchain submission
 - **Payload Encryption/Decryption**: Selective data disclosure with asymmetric encryption
 - **Access Delegation**: Grant read/write access to other identities (Owner, ReadWrite, ReadOnly roles)
@@ -390,6 +391,59 @@ it (tests, hosts other than this service) stores slots 100-103 only.
   `WalletDerivedKeyPostgresTests` (Wallet.Service.IntegrationTests, Testcontainers, needs Docker) runs
   the real `EfCoreWalletRepository` on a `MigrateAsync`-applied schema: single write, restore,
   reactivation, uniqueness, cascade and no-seed.
+
+### Envelope-encryption key (SEC-016 PR 8)
+
+Every wallet that can sign also holds an **ML-KEM-768 envelope-encryption key** — the key payload keys
+are wrapped to — at context `sorcha:envelope-encryption` (slot 110, `m/44'/0'/0'/0/110`). Like the
+purpose keys it is derived from the BIP39 seed while the phrase is in hand (create, restore, hybrid
+companion, soft-deleted reactivation) and stored encrypted; the service keeps no seed.
+
+- **Separate from the signing key by construction**: a different slot, a different algorithm, and a
+  different HKDF info string (`"Sorcha PQC key generation v1|ML-KEM-768"`). It lives in its **own table**,
+  `WalletEncryptionKeys` (wallet, algorithm, key version, path, public key, encrypted private key,
+  encryption key id, binding signing algorithm, binding signature, status `Active` / `DecryptOnly` /
+  `Revoked`, created-at; unique on (wallet, key version)). It is not a `WalletDerivedKeys` row because
+  every key version sits at the same path (see rotation) and because no sign path may reach it: signing
+  at `sorcha:envelope-encryption` is a 409, and the registry refuses ML-KEM-768 as a signer.
+- **Binding statement, signed once, under a signing context.** At derivation the primary key signs
+  `SHA-256("sorcha:encryption-key-binding:v1" ␟ walletAddress ␟ "ML-KEM-768" ␟ keyVersion ␟ kemPublicKey)`
+  (␟ = byte `0x1F`; `EncryptionKeyBinding` in `Sorcha.Cryptography`) and the signature is stored with
+  the key. It is signed as **Ed25519ctx** or with a **FIPS 204 / 205 context** (`"sorcha:encryption-key-binding:v1"`),
+  never as an ordinary signature: `POST /{address}/sign` signs arbitrary bytes, prehashed or not, with a
+  wallet's primary key for service tokens, so an ordinary-signature binding would be forgeable through it
+  (review finding A, kept as `BindingForgeryOracleTests`). That endpoint signs pure Ed25519 and
+  empty-context ML-DSA / SLH-DSA, which can never verify as a context signature.
+- **NIST P-256 wallets hold no envelope key.** ECDSA has no context mode and signs a digest, so with
+  prehashed primary-key signing open to services no P-256 binding is unforgeable. Such a wallet is
+  treated like a KMS-resident wallet: no encryption key, so it cannot receive PQC-wrapped data until it
+  moves to ML-DSA-65 (the Phase 3 default) or the prehashed path is closed for it. Participant-record publication of the key and its binding is SEC-016 PR 8b.
+- **Rotation keeps the path.** Version *n* > 1 uses the HKDF info `"…|ML-KEM-768|kv<n>"` at the same
+  slot-110 path; version 1 is exactly the existing ML-KEM-768 derivation. Rotation itself (publishing a
+  new version, marking the old one `DecryptOnly`) is not built yet; the schema and derivation support it.
+- **Who has none**: a standalone ML-KEM-768 wallet (its own key already is a KEM key, and it cannot sign a
+  binding) and KMS-resident wallets (no phrase). A missing key is never replaced with a random one.
+- **Decrypt routes by the algorithm the wrap records.** `POST /{address}/decrypt` takes optional
+  `algorithm` (the `wrappedKeys[].algorithm` value, any registry spelling: `ML_KEM_768`, `ML-KEM-768`,
+  `ED25519`, `NISTP256`, `P-256`, …) and `keyVersion` (default 1):
+
+  | Recorded algorithm | Private key used |
+  |---|---|
+  | absent | the wallet's own key (legacy, unchanged) |
+  | `ML_KEM_768` / `ML-KEM-768` | the slot-110 envelope key at `keyVersion` (409 if not held); a standalone ML-KEM-768 wallet uses its own key |
+  | the wallet's own signing algorithm | the wallet's own key (legacy X25519 / ECIES wraps, decrypt forever) |
+  | another signing algorithm | 400 — a legacy wrap can only have been made to the wallet's own key |
+  | unknown | 400 — never defaulted |
+
+  The in-service readers (`FileReassemblyService`, `InboundCredentialDetector`) and the Blueprint
+  Service's `StateReconstructionService` (via `IWalletServiceClient.DecryptWrappedKeyAsync`) pass the
+  recorded algorithm. `POST /{address}/decapsulate` always opens with the envelope key (optional
+  `keyVersion`). Private keys and the decapsulated shared secret are zeroed after use.
+- **Tests**: `EnvelopeEncryptionKeyTests` (Wallet.Service.Tests), `WalletEncryptionKeyPostgresTests`
+  (Wallet.Service.IntegrationTests, Testcontainers), the decrypt-routing cases in `WalletServiceApiTests`,
+  and `EnvelopeEncryptionEndToEndTests` (Blueprint.Service.Tests: real `ActionExecutionService` +
+  `EncryptionPipelineService` wrap → real `WalletManager` unwrap).
+- **Schema.** Folded into `InitialCreate` (CLAUDE.md #19): an existing database must be recreated.
 
 ### Citizen Wallet — Server-Custody KB-JWT Signing (#1195 Phase 2)
 

@@ -363,6 +363,36 @@ namespace Sorcha.Wallet.Core.Migrations
                 });
 
             migrationBuilder.CreateTable(
+                name: "WalletEncryptionKeys",
+                schema: "wallet",
+                columns: table => new
+                {
+                    Id = table.Column<Guid>(type: "uuid", nullable: false, defaultValueSql: "gen_random_uuid()"),
+                    WalletAddress = table.Column<string>(type: "text", nullable: false),
+                    Algorithm = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: false),
+                    KeyVersion = table.Column<int>(type: "integer", nullable: false),
+                    DerivationPath = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: false),
+                    PublicKey = table.Column<string>(type: "character varying(8192)", maxLength: 8192, nullable: false),
+                    EncryptedPrivateKey = table.Column<string>(type: "character varying(16384)", maxLength: 16384, nullable: false),
+                    EncryptionKeyId = table.Column<string>(type: "character varying(512)", maxLength: 512, nullable: false),
+                    BindingSigningAlgorithm = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: false),
+                    BindingSignature = table.Column<string>(type: "text", nullable: false),
+                    Status = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: false),
+                    CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false, defaultValueSql: "CURRENT_TIMESTAMP")
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_WalletEncryptionKeys", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_WalletEncryptionKeys_Wallets_WalletAddress",
+                        column: x => x.WalletAddress,
+                        principalSchema: "wallet",
+                        principalTable: "Wallets",
+                        principalColumn: "Address",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
                 name: "WalletAccess",
                 schema: "wallet",
                 columns: table => new
@@ -583,6 +613,13 @@ namespace Sorcha.Wallet.Core.Migrations
                 schema: "wallet",
                 table: "WalletDerivedKeys",
                 columns: new[] { "WalletAddress", "DerivationPath" },
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_WalletEncryptionKeys_Wallet_Version",
+                schema: "wallet",
+                table: "WalletEncryptionKeys",
+                columns: new[] { "WalletAddress", "KeyVersion" },
                 unique: true);
 
             migrationBuilder.CreateIndex(
@@ -859,6 +896,10 @@ namespace Sorcha.Wallet.Core.Migrations
 
             migrationBuilder.DropTable(
                 name: "WalletDerivedKeys",
+                schema: "wallet");
+
+            migrationBuilder.DropTable(
+                name: "WalletEncryptionKeys",
                 schema: "wallet");
 
             migrationBuilder.DropTable(

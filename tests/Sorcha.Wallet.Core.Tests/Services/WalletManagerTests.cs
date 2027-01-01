@@ -55,10 +55,11 @@ public class WalletManagerTests
             recoveryKeyServiceMock.Object);
     }
 
-    private void SetupKeyManagementForCreate()
+    private byte[] SetupKeyManagementForCreate()
     {
         var masterKey = new byte[32];
-        var privateKey = new byte[32];
+        // Non-zero, so zeroing is observable (SEC-016 PR 8 review, finding D).
+        var privateKey = Enumerable.Repeat((byte)0x5A, 32).ToArray();
         var publicKey = new byte[32];
 
         _keyManagementMock.Setup(k => k.DeriveMasterKeyAsync(It.IsAny<Mnemonic>(), It.IsAny<string?>()))
@@ -67,8 +68,16 @@ public class WalletManagerTests
             .ReturnsAsync((privateKey, publicKey));
         _keyManagementMock.Setup(k => k.GenerateAddressAsync(publicKey, TestAlgorithm))
             .ReturnsAsync(TestAddress);
+        // SEC-016 PR 8: creation also derives the slot-110 envelope-encryption key and encrypts it (the
+        // binding is a real Ed25519ctx signature by the 32-byte test key). The generic encrypt setup
+        // comes first so the primary key's specific setup below still wins for it.
+        _keyManagementMock.Setup(k => k.DeriveEnvelopeKeyAtPathAsync(It.IsAny<byte[]>(), It.IsAny<DerivationPath>(), 1))
+            .ReturnsAsync((new byte[2400], new byte[1184]));
+        _keyManagementMock.Setup(k => k.EncryptPrivateKeyAsync(It.IsAny<byte[]>(), It.IsAny<string>()))
+            .ReturnsAsync(("encrypted-envelope-key", "key-id"));
         _keyManagementMock.Setup(k => k.EncryptPrivateKeyAsync(privateKey, It.IsAny<string>()))
             .ReturnsAsync(("encrypted-key", "key-id"));
+        return privateKey;
     }
 
     private static WalletEntity CreateWallet(
@@ -124,6 +133,41 @@ public class WalletManagerTests
                 evt.Tenant == TestTenant &&
                 evt.Algorithm == TestAlgorithm),
             It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task CreateWalletAsync_ZeroesThePrimaryPrivateKey()
+    {
+        var privateKey = SetupKeyManagementForCreate();
+
+        await _sut.CreateWalletAsync("My Wallet", TestAlgorithm, TestOwner, TestTenant);
+
+        privateKey.Should().OnlyContain(b => b == 0, "the primary private key is zeroed once used");
+    }
+
+    [Fact]
+    public async Task RecoverWalletAsync_NewWallet_ZeroesThePrimaryPrivateKey()
+    {
+        var privateKey = SetupKeyManagementForCreate();
+        _repositoryMock.Setup(r => r.GetByAddressAsync(TestAddress, false, false, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((WalletEntity?)null);
+
+        await _sut.RecoverWalletAsync(Mnemonic.Generate(12), "Recovered", TestAlgorithm, TestOwner, TestTenant);
+
+        privateKey.Should().OnlyContain(b => b == 0, "a recovered wallet's primary private key is zeroed too");
+    }
+
+    [Fact]
+    public async Task RecoverWalletAsync_AlreadyActive_StillZeroesThePrimaryPrivateKey()
+    {
+        var privateKey = SetupKeyManagementForCreate();
+        _repositoryMock.Setup(r => r.GetByAddressAsync(TestAddress, false, false, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CreateWallet());
+
+        var act = () => _sut.RecoverWalletAsync(Mnemonic.Generate(12), "Recovered", TestAlgorithm, TestOwner, TestTenant);
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        privateKey.Should().OnlyContain(b => b == 0, "the key is zeroed on the refusal path as well");
     }
 
     [Fact]

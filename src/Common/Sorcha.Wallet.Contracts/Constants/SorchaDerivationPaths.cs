@@ -240,6 +240,31 @@ public static class SorchaDerivationPaths
     public const string CitizenStatusSigningPath = "m/44'/0'/0'/0/109";
 
     /// <summary>
+    /// Derivation context for a wallet's <b>envelope-encryption key</b> (SEC-016): the ML-KEM-768 key
+    /// that payload keys are wrapped to.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Derived from the BIP39 seed while the recovery phrase is in hand (create or restore) and stored
+    /// encrypted, like every purpose key (SEC-016 D5 = A). It is separate from the wallet's signing key
+    /// by construction: a different slot, a different algorithm, and a different HKDF info string.
+    /// The signing key never encrypts and this key never signs.
+    /// </para>
+    /// <para>
+    /// <b>Rotation stays at this path.</b> Key version 1 uses the HKDF info
+    /// <c>"Sorcha PQC key generation v1|ML-KEM-768"</c>; version <i>n</i> &gt; 1 appends
+    /// <c>"|kv&lt;n&gt;"</c>. The version is never encoded in the path.
+    /// </para>
+    /// Maps to: m/44'/0'/0'/0/110
+    /// </remarks>
+    public const string EnvelopeEncryption = "sorcha:envelope-encryption";
+
+    /// <summary>
+    /// BIP44 path for the envelope-encryption key (every key version).
+    /// </summary>
+    public const string EnvelopeEncryptionPath = "m/44'/0'/0'/0/110";
+
+    /// <summary>
     /// Resolves a Sorcha system path to its corresponding BIP44 path
     /// </summary>
     /// <param name="systemPath">Sorcha system path (e.g., "sorcha:register-attestation")</param>
@@ -267,6 +292,7 @@ public static class SorchaDerivationPaths
             TenantCaSigning => TenantCaSigningPath,
             CitizenHolder => CitizenHolderPath,
             CitizenStatusSigning => CitizenStatusSigningPath,
+            EnvelopeEncryption => EnvelopeEncryptionPath,
             _ => throw new ArgumentException($"Unknown Sorcha system path: {systemPath}", nameof(systemPath))
         };
     }

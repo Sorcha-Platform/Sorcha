@@ -13,4 +13,10 @@ public class DecapsulateRequest
     /// Contains KEM ciphertext + nonce + symmetric ciphertext.
     /// </summary>
     public required string Ciphertext { get; set; }
+
+    /// <summary>
+    /// The envelope-encryption key version the ciphertext was encapsulated to (SEC-016). Omitted
+    /// means version 1. A standalone ML-KEM-768 wallet decapsulates with its own key.
+    /// </summary>
+    public int? KeyVersion { get; set; }
 }

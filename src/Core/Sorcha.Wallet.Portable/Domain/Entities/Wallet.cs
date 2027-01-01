@@ -118,6 +118,13 @@ public class Wallet
     public ICollection<WalletDerivedKey> DerivedKeys { get; set; } = new List<WalletDerivedKey>();
 
     /// <summary>
+    /// Envelope-encryption keys (slot 110, every version) derived while the phrase was in hand
+    /// (SEC-016 design §3.1). Populated for a new wallet before it is first saved, so the wallet and
+    /// its keys are written together; read them through the repository, not this navigation.
+    /// </summary>
+    public ICollection<WalletEncryptionKey> EncryptionKeys { get; set; } = new List<WalletEncryptionKey>();
+
+    /// <summary>
     /// Master key encrypted with recovery key (AES-256-GCM, Base64).
     /// Null for wallets created before recovery feature.
     /// </summary>

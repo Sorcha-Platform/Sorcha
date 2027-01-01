@@ -77,6 +77,14 @@ public class WalletManagerTests : IDisposable
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync((WalletNetworks network, byte[] seed, CancellationToken ct) =>
             {
+                // SEC-016 PR 8: a PQC wallet's creation signs its encryption-key binding under an
+                // ML-DSA / SLH-DSA context, which needs a REAL key of that algorithm. The fake 32-byte
+                // key below is only good for algorithms whose stand-in the test never signs with.
+                if (network is WalletNetworks.ML_DSA_65 or WalletNetworks.SLH_DSA_128s or WalletNetworks.SLH_DSA_192s)
+                {
+                    return new Sorcha.Cryptography.Core.CryptoModule().GenerateKeySetAsync(network, seed, ct).GetAwaiter().GetResult();
+                }
+
                 // Generate deterministic keys from seed
                 // Use seed hash to create consistent but unique keys
                 var privateKey = new byte[32];
