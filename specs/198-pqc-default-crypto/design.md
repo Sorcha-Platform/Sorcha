@@ -240,6 +240,28 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
    - `DocketHeader` gains `proposerSignature { algorithm, publicKey, signature }`, omit-when-null.
    - Neither field is inside `TxId` or the Merkle leaf (`DocketHasher.ComputeTransactionHash(txId,
      payloadHash, timestamp)`), so no existing hash moves.
+   - **As built (PR 10a).** The entry type is `LedgerSignature` (`Sorcha.Register.Models`), shared by
+     both fields. `publicKey` and `signature` are base64url, like the legacy `Signature`; MongoDB stores
+     them as BSON Binary. `Signatures[]` is written from what the validator verified on submission (the
+     producer's `SignatureInfo`, which already carried the wallet-reported algorithm and key since
+     PR 2), with the algorithm normalised to its canonical registry name; an unresolvable label is
+     recorded as given, never replaced by a guess. Golden vectors captured on master before the change
+     pin the Merkle leaf, root, docket hash, and the JSON (canonical, Sorcha, default, web) and BSON of
+     a legacy transaction and docket.
+   - **Code differed from this section:** the docket header is reached by more hops than listed —
+     `DocketModel`, the client's private `WriteDocketRequest` and `DocketResponse`, the server's
+     `WriteDocketRequest`, and the Peer's relay copy and replica rebuild. Stored transactions are read
+     from MongoDB straight into `TransactionModel`, so `LedgerSignature` needs its own class map (the
+     key and signature are stored as Binary).
+   - **The Peer proposer check is carried, not enforced (PR 10a).** The Peer Service already had a
+     proposer-signature check (`DocketFinalizationService`) that always skipped, because no docket
+     carried one. Enforcing it now would refuse every replicated genesis docket: `GenesisManager` signs
+     docket 0 with the system wallet's **primary** key (`SignDataAsync`, no derivation path) while the
+     roster holds the docket-signing key [read]. So the ledger shape is carried to the replica and its
+     verification is deferred to PR 11, together with the genesis signer.
+   - **Deploy order for this field is Peers first.** A master-era Peer finds `proposerSignature`,
+     demands `signatureValue`, and refuses the docket. This refines §4.8 ("validators and register
+     first"): for PR 10 the order is Peers, then Register, then validators.
 2. **The sign API returns the algorithm (F4).** `SignTransactionResponse.Algorithm` uses the canonical
    name and is required. The client throws if it is absent. There is no `?? "ED25519"`.
 3. **gRPC.** `WalletAlgorithm` in both protos gains PQC values, **appended** with new tag numbers.

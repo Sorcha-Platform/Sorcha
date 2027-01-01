@@ -395,7 +395,9 @@ public class RelayMessageHandler
                         CreatedAt = docket.CreatedAt,
                         Transactions = hydratedTxs,
                         ProposerValidatorId = docket.ProposerValidatorId,
-                        MerkleRoot = docket.MerkleRoot
+                        MerkleRoot = docket.MerkleRoot,
+                        // SEC-016 PR 10: keep the proposer signature on the relayed docket.
+                        ProposerSignature = docket.ProposerSignature
                     };
                 }
 
