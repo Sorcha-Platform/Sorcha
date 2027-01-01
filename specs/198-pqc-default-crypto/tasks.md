@@ -61,11 +61,31 @@ PRs 7, 8 and 9 run one after another: each amends Wallet `InitialCreate` (CLAUDE
 
 | ID | PR | Task | Status |
 |---|---|---|---|
-| T020 | — | `SLH_DSA_192s` appended to `SignatureAlgorithm`; `register-governance-v1` approval schema updated; contract test and blueprint golden vector regenerated knowingly | 📋 |
-| T021 | 7 | Failing test first for F3 (original and restored wallets derive different purpose keys); retract if it passes. Then derive-at-creation `WalletDerivedKey` (D5 = A), fixing F2/F3; the stored seed is no longer written on restore | 📋 |
-| T022 | 8 | Encryption key (slot 110, `sorcha:envelope-encryption`), storage, participant-record v2 with key-binding statement, resolver, holder-keys | 📋 |
-| T023 | 9 | Wrap v2, decrypt dispatch on recorded algorithm, `LegacyEnvelopeDecryptor`, refusal policy | 📋 |
-| T024 | — | Local Docker: core suite + `EncryptionAtRest` with recreated databases (not n1) | 📋 |
+| T020 | — | `SLH_DSA_192s` appended to `SignatureAlgorithm`; `register-governance-v1` approval schema updated; contract test and blueprint golden vector regenerated knowingly | ✅ #1813 |
+| T021 | 7 | Failing test first for F3 (original and restored wallets derive different purpose keys); retract if it passes. Then derive-at-creation `WalletDerivedKey` (D5 = A), fixing F2/F3; the stored seed is no longer written on restore | ✅ #1814 |
+| T022 | 8 | Encryption key (slot 110, `sorcha:envelope-encryption`), storage, participant-record v2 with key-binding statement, resolver | ✅ #1816 (key, storage, decrypt routing), #1818 (record v2, validator binding checks — consensus-affecting). Holder keys moved to T023 (#1820) |
+| T023 | 9 | Wrap v2, decrypt dispatch on recorded algorithm, `LegacyEnvelopeDecryptor`, refusal policy | ✅ #1819 (wrap v2), #1820 (F137 holder keys carry the bound KEM key), #1821 (invitations wrap to the org's KEM key, token v2), #1822 (refusal policy + governance signer gate) |
+| T024 | — | Local Docker: core suite + `EncryptionAtRest` with recreated databases (not n1) | 🚧 |
+
+### Phase 2 — review findings and what remains
+
+Both independent reviews found real holes before merge; all were fixed in the same PRs:
+- **Binding forgery (#1816):** the raw-digest sign endpoint could sign a binding digest. The binding is now a
+  context signature (Ed25519ctx, FIPS 204/205 context), which no sign endpoint produces.
+  **P-256 cannot bind** (ECDSA has no context mode), so P-256 wallets hold no envelope key and, under the
+  default policy, cannot receive wrapped payloads — pending Stuart's confirmation.
+- **v1 downgrade (#1818):** a v1 record could name another wallet's address with the publisher's key.
+  `VAL_PARTICIPANT_003` (key must encode or hash to the address) now applies to v1 as well.
+- **Governance confused deputy (#1822):** crypto-policy, disable-dev-mode, propose and server-signed
+  approve made the Register sign as Owner for any authenticated caller. Now gated to an Administrator of
+  the owning org (`GovernanceSignerGate`).
+- **Legacy `POST /api/actions/` (#1822):** wrapped classically with no policy check; now refused unless the
+  register is DevMode or opts in.
+
+Still open: `POST /api/registers/{id}/blueprints/publish` signs as Owner without the gate; binding
+replay / key-version rollback and restore deriving only key version 1 (settle with rotation);
+`RecoveryKeyService` / `PayloadManager` classical wraps (no production caller); #1815 (P-256 co-key)
+blocks F137 for ML-DSA and P-256 wallets; org-DID pattern rejects `0` in addresses (needs an issue).
 
 ## Phases 3–5
 
