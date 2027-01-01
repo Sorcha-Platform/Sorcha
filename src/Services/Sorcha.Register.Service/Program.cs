@@ -3230,8 +3230,8 @@ cryptoPolicyGroup.MapGet("/", async (
 })
 .WithName("GetActiveCryptoPolicy")
 .WithSummary("Get active crypto policy")
-.WithDescription("Returns the active cryptographic policy for this register. If no explicit policy has been set, returns the default permissive policy accepting all algorithms.")
-.Produces<object>(StatusCodes.Status200OK)
+.WithDescription("Returns the active cryptographic policy for this register. If no explicit policy has been set, returns the default permissive policy accepting all algorithms. SEC-016: `allowClassicalKeyWrap` (omitted when false) is read by senders; false means payload keys are wrapped post-quantum only.")
+.Produces<Sorcha.Register.Models.CryptoPolicy>(StatusCodes.Status200OK)
 .Produces(StatusCodes.Status401Unauthorized);
 
 // <summary>

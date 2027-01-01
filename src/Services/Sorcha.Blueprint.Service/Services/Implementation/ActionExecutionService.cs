@@ -1117,6 +1117,26 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
                 }
             }
 
+            // SEC-016 design §3.4 — REFUSAL, NOT DOWNGRADE. A recipient whose only resolvable key is
+            // classical (no bound ML-KEM-768 key) is refused unless the register's policy opts in with
+            // AllowClassicalKeyWrap; a P-256 recipient gets its own reason. The rule and its wording are
+            // KeyWrapEligibility's. This runs before the async offload, so the caller gets the refusal,
+            // not a 202 that later fails; and nothing is submitted, in plaintext or otherwise.
+            var allowClassicalKeyWrap = await ReadAllowClassicalKeyWrapAsync(instance.RegisterId, cancellationToken);
+            var refusals = recipients
+                .Select(r => Sorcha.Cryptography.Utilities.KeyWrapEligibility.RefusalFor(
+                    r.WalletAddress,
+                    Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(r.Algorithm).CanonicalName,
+                    allowClassicalKeyWrap))
+                .Where(reason => reason is not null)
+                .ToList();
+            if (refusals.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    "This register wraps disclosures to post-quantum (ML-KEM-768) keys only, and "
+                    + $"{refusals.Count} recipient(s) cannot be wrapped to: {string.Join("; ", refusals)}. Nothing was submitted.");
+            }
+
             // T008: Populate DisplayName on RecipientInfo for UI progress events
             // Build wallet→name reverse lookup from blueprint participants + instance bindings
             var walletToName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -1296,7 +1316,18 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
         }
         else
         {
-            // Legacy plaintext path (no encryption pipeline or empty payload)
+            // #1581 / SEC-016 design §3.4: "there is never a plaintext fallthrough on a non-DevMode
+            // register". Disclosed data reaching the plaintext builder on an encrypted register means the
+            // encryption block did not run (no pipeline configured) or produced nothing; refuse rather
+            // than write the register's protected data in the clear.
+            if (!registerDevMode && disclosedPayloads.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    "This register stores data encrypted, but the disclosed payloads were not encrypted. "
+                    + "Nothing was submitted.");
+            }
+
+            // Legacy plaintext path (DevMode register, or nothing disclosed)
             transaction = await _transactionBuilder.BuildActionTransactionAsync(
                 blueprint, instance, actionDef,
                 payloadWithCalculations,
@@ -3317,6 +3348,32 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
         }
 
         return (recipients.ToArray(), null, skippedRecipients);
+    }
+
+    /// <summary>
+    /// Reads the register's <c>CryptoPolicy.AllowClassicalKeyWrap</c> (SEC-016 design §3.4). Fails closed:
+    /// a policy that cannot be read is the strictest reading, post-quantum key wrapping only.
+    /// </summary>
+    private async Task<bool> ReadAllowClassicalKeyWrapAsync(string registerId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var policy = await _registerClient.GetCryptoPolicyAsync(registerId, cancellationToken);
+            if (policy is null)
+            {
+                _logger.LogWarning(
+                    "Crypto policy of register {RegisterId} could not be read; wrapping post-quantum only", registerId);
+                return false;
+            }
+
+            return policy.AllowClassicalKeyWrap;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex,
+                "Crypto policy of register {RegisterId} could not be read; wrapping post-quantum only", registerId);
+            return false;
+        }
     }
 
     /// <summary>

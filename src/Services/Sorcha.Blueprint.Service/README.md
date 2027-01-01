@@ -670,6 +670,17 @@ Open `coverage/index.html` in your browser.
 
 ---
 
+## Payload-key wrapping: refusal, not downgrade (SEC-016 PR 9)
+
+On an encrypted (non-DevMode) register, `ActionExecutionService` wraps each disclosure's payload key to
+the recipient's **bound ML-KEM-768 key** (wrap v2). A recipient whose only resolvable key is classical is
+**refused, naming each one**, unless the register's `CryptoPolicy.allowClassicalKeyWrap` is `true`; a
+NIST P-256 recipient gets its own reason (P-256 wallets hold no envelope key). The rule and its wording
+live in `Sorcha.Cryptography.Utilities.KeyWrapEligibility`. The check runs before the async encryption
+offload, so the caller gets the refusal, not a 202. An unreadable policy is read as post-quantum only.
+Disclosed data on a non-DevMode register never reaches the plaintext transaction builder: if the
+encryption block did not run (for example no pipeline is configured), the submission is refused.
+
 ## Integration with Other Services
 
 ### Wallet Service Integration

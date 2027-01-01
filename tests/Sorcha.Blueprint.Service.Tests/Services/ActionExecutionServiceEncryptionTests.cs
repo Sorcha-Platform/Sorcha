@@ -51,6 +51,11 @@ public class ActionExecutionServiceEncryptionTests
         _mockStateReconstruction = new Mock<IStateReconstructionService>();
         _mockTransactionBuilder = new Mock<ITransactionBuilderService>();
         _mockRegisterClient = new Mock<IRegisterServiceClient>();
+        // SEC-016 PR 9: these tests wrap to CLASSICAL recipient keys, which the default policy now
+        // refuses (design §3.4). They run on a register that opts in; the refusal itself is tested in
+        // EnvelopeEncryptionEndToEndTests.
+        _mockRegisterClient.Setup(x => x.GetCryptoPolicyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Sorcha.Register.Models.CryptoPolicy { AllowClassicalKeyWrap = true });
         _mockValidatorClient = new Mock<IValidatorServiceClient>();
         _mockWalletClient = new Mock<IWalletServiceClient>();
         _mockParticipantClient = new Mock<IParticipantServiceClient>();
@@ -232,9 +237,35 @@ public class ActionExecutionServiceEncryptionTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_WithNullEncryptionPipeline_UsesLegacyPlaintextPath()
+    public async Task ExecuteAsync_WithNullEncryptionPipeline_OnAnEncryptedRegister_RefusesRatherThanWritePlaintext()
     {
-        // Arrange - service created WITHOUT encryption pipeline
+        // SEC-016 PR 9 / #1581: this test used to assert the plaintext path was TAKEN here. The register
+        // is not DevMode (GetRegisterAsync answers nothing, so DevMode is false), so that was the
+        // fail-open design §3.4 forbids: "never a plaintext fallthrough on a non-DevMode register".
+        var service = CreateServiceWithoutEncryption();
+        var instanceId = "test-instance";
+        var actionId = 1;
+        var request = CreateTestRequestWithExternalKeys(Convert.ToBase64String(new byte[32]));
+        var instance = CreateTestInstance(instanceId, "blueprint-1");
+        var blueprint = CreateTestBlueprint();
+        var action = blueprint.Actions!.First(a => a.Id == actionId);
+
+        SetupCommonMocks(instanceId, instance, blueprint, action);
+        SetupRoutingAndDisclosure(blueprint, action);
+        SetupFullTransactionFlow(instance);
+
+        var act = () => service.ExecuteAsync(instanceId, actionId, request, "test-token");
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*were not encrypted*Nothing was submitted*");
+        _mockValidatorClient.Verify(x => x.SubmitTransactionAsync(It.IsAny<TransactionSubmission>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WithNullEncryptionPipeline_OnADevModeRegister_UsesThePlaintextPath()
+    {
+        // Arrange - service created WITHOUT encryption pipeline, on a DevMode register
+        _mockRegisterClient.Setup(x => x.GetRegisterAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Sorcha.Register.Models.Register { Id = "register-1", Name = "dev", DevMode = true });
         var service = CreateServiceWithoutEncryption();
         var instanceId = "test-instance";
         var actionId = 1;

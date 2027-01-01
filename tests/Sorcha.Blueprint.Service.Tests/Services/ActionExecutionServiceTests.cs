@@ -1465,6 +1465,10 @@ public class ActionExecutionServiceTests
         var actionId = 1;
         // A real sender wallet: the recipient key the register returns for it must encode to it (PR 8 review B).
         var (senderWallet, senderKey) = Sorcha.Blueprint.Service.Tests.Helpers.RealWalletKeys.Ed25519();
+        // SEC-016 PR 9: the recipient key here is classical, which the default policy refuses; this test
+        // is about the async work item, so it runs on a register that opts in to classical key wrap.
+        _mockRegisterClient.Setup(x => x.GetCryptoPolicyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Sorcha.Register.Models.CryptoPolicy { AllowClassicalKeyWrap = true });
         var request = CreateTestRequest() with { SenderWallet = senderWallet };
         var delegationToken = "test-token";
         var instance = CreateTestInstance(instanceId, "blueprint-1");

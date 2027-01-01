@@ -1085,6 +1085,16 @@ Recovery runs as a `BackgroundService` and reports status via the `/health/sync`
 
 ---
 
+## Classical key wrapping is opt-in (SEC-016 PR 9)
+
+`CryptoPolicy.allowClassicalKeyWrap` (default `false`, omitted from the serialised policy when false, so
+no existing genesis or control payload changes bytes) decides whether a **sender** may wrap a disclosure's
+payload key to a recipient's classical key (Ed25519 via X25519, P-256 via ECIES) when the recipient has
+no bound ML-KEM-768 key. The Blueprint Service reads it from
+`GET /api/registers/{id}/crypto-policy` (now declared `.Produces<CryptoPolicy>`) through
+`IRegisterServiceClient.GetCryptoPolicyAsync`, and treats an unreadable policy as `false`. It is set by
+an ordinary crypto-policy update. No validator rule reads it.
+
 ## DevMode posture and crypto-policy updates
 
 A register's DevMode posture (plaintext payloads vs mandatory field-level encryption) is **set once at

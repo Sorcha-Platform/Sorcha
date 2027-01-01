@@ -145,10 +145,12 @@ public class EnvelopeEncryptionEndToEndTests
     }
 
     [Fact]
-    public async Task ALegacyEd25519SigningKey_IsStillWrappedTo_AndStillOpens()
+    public async Task ALegacyEd25519SigningKey_IsStillWrappedTo_OnARegisterThatOptsIn_AndStillOpens()
     {
         // FR-006: a v1 participant record publishes the Ed25519 signing key, which is wrapped to via the
-        // X25519 conversion and opened with the wallet's own key. PR 9 adds the refusal policy.
+        // X25519 conversion and opened with the wallet's own key. SEC-016 PR 9: only on a register whose
+        // policy opts in (AllowClassicalKeyWrap); this test previously ran on the default policy.
+        OptInToClassicalKeyWrap();
         var (wallet, _) = await _walletManager.CreateWalletAsync("legacy", "ED25519", "owner-1", "tenant-1", wordCount: 12);
 
         var submission = await SubmitAsync(wallet.Address, wallet.PublicKey!, "ED25519");
@@ -160,6 +162,78 @@ public class EnvelopeEncryptionEndToEndTests
         var disclosed = await OpenAsync(submission, wrappedKey, wallet.Address);
         disclosed.GetProperty("field1").GetString().Should().Be("value1");
     }
+
+    // ---- SEC-016 PR 9, design §3.4: refusal, not downgrade ----
+
+    [Fact]
+    public async Task AClassicalRecipientKey_IsRefusedByDefault_NamingTheRecipient_AndNothingIsSubmitted()
+    {
+        // The recipient's own Ed25519 key (it encodes to the address, so it IS theirs), but no bound
+        // KEM key: under the default policy it is never wrapped to classically, and never in plaintext.
+        var (wallet, _) = await _walletManager.CreateWalletAsync("legacy", "ED25519", "owner-1", "tenant-1", wordCount: 12);
+
+        var act = () => SubmitAsync(wallet.Address, wallet.PublicKey!, "ED25519");
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
+            .Contain(wallet.Address).And.Contain("does not allow classical key wrapping").And.Contain("Nothing was submitted");
+        _validatorClient.Verify(x => x.SubmitTransactionAsync(It.IsAny<TransactionSubmission>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AP256Recipient_IsRefusedByDefault_WithTheP256Reason()
+    {
+        // Requirement 7: a P-256 wallet holds no envelope key, so it can only be wrapped to classically.
+        var (wallet, _) = await _walletManager.CreateWalletAsync("p256", "NISTP256", "owner-1", "tenant-1", wordCount: 12);
+        (await _walletRepository.GetEncryptionKeysAsync(wallet.Address)).Should().BeEmpty("P-256 cannot bind a KEM key");
+
+        var act = () => SubmitAsync(wallet.Address, wallet.PublicKey!, "NISTP256");
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
+            .Contain(Sorcha.Cryptography.Utilities.KeyWrapEligibility.P256HasNoEnvelopeKey(wallet.Address));
+        _validatorClient.Verify(x => x.SubmitTransactionAsync(It.IsAny<TransactionSubmission>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task APolicyThatCannotBeRead_IsTheStrictestReading()
+    {
+        // Fail closed: an unreadable policy never opts a register in to classical wrapping.
+        _registerClient.Setup(x => x.GetCryptoPolicyAsync(RegisterId, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("register unavailable"));
+        var (wallet, _) = await _walletManager.CreateWalletAsync("legacy", "ED25519", "owner-1", "tenant-1", wordCount: 12);
+
+        var act = () => SubmitAsync(wallet.Address, wallet.PublicKey!, "ED25519");
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*does not allow classical key wrapping*");
+    }
+
+    [Fact]
+    public async Task AClassicalExternalKey_IsRefusedByDefault()
+    {
+        // Sender-supplied keys are unbound by design, but the wrap policy still applies to them.
+        var (wallet, _) = await _walletManager.CreateWalletAsync("legacy", "ED25519", "owner-1", "tenant-1", wordCount: 12);
+
+        var act = () => SubmitAsync(wallet.Address, wallet.PublicKey!, "ED25519",
+            externalKey: new ExternalKeyInfo { PublicKey = wallet.PublicKey!, Algorithm = "ED25519" });
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*does not allow classical key wrapping*");
+    }
+
+    [Fact]
+    public async Task AKemRecipient_IsWrappedTo_OnARegisterThatOptsIn_Too()
+    {
+        // Opting in admits classical keys; it never demotes a recipient who has a bound KEM key.
+        OptInToClassicalKeyWrap();
+        var (wallet, _) = await _walletManager.CreateWalletAsync("recipient", "ED25519", "owner-1", "tenant-1", wordCount: 12);
+        var kem = (await _walletRepository.GetEncryptionKeysAsync(wallet.Address)).Single();
+
+        var submission = await SubmitAsync(wallet.Address, kem.PublicKey, "ML-KEM-768", Bound(wallet, kem.BindingSignature));
+
+        SingleWrappedKey(submission).GetProperty("wrapVersion").GetInt32().Should().Be(2);
+    }
+
+    private void OptInToClassicalKeyWrap() =>
+        _registerClient.Setup(x => x.GetCryptoPolicyAsync(RegisterId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Sorcha.Register.Models.CryptoPolicy { AllowClassicalKeyWrap = true });
 
     [Fact]
     public async Task AnMlDsaSigningKeyFromTheRegister_IsNeverWrappedTo_AndNothingIsSubmitted()
@@ -192,10 +266,12 @@ public class EnvelopeEncryptionEndToEndTests
     }
 
     [Fact]
-    public async Task ASigningKeyThatIsNotTheRecipientsOwn_IsNeverWrappedTo()
+    public async Task ASigningKeyThatIsNotTheRecipientsOwn_IsNeverWrappedTo_EvenOnARegisterThatOptsIn()
     {
         // Review finding B at the sender: the resolver answers the victim's wallet with the ATTACKER's
         // Ed25519 key (a v1 answer). It does not encode to the victim's address, so it is unresolved.
+        // SEC-016 PR 9: on a register that opts in to classical wrapping, this check is what applies.
+        OptInToClassicalKeyWrap();
         var (victim, _) = await _walletManager.CreateWalletAsync("victim", "ED25519", "owner-1", "tenant-1", wordCount: 12);
         var (attacker, _) = await _walletManager.CreateWalletAsync("attacker", "ED25519", "owner-2", "tenant-1", wordCount: 12);
 
@@ -259,7 +335,8 @@ public class EnvelopeEncryptionEndToEndTests
 
     private async Task<TransactionSubmission> SubmitAsync(
         string walletAddress, string resolvedKey, string resolvedAlgorithm,
-        (int KeyVersion, string Binding, string SigningPublicKey, string SigningAlgorithm)? binding = null)
+        (int KeyVersion, string Binding, string SigningPublicKey, string SigningAlgorithm)? binding = null,
+        ExternalKeyInfo? externalKey = null)
     {
         var instance = new Instance
         {
@@ -348,7 +425,10 @@ public class EnvelopeEncryptionEndToEndTests
             ActionId = "1",
             SenderWallet = walletAddress,
             RegisterAddress = RegisterId,
-            PayloadData = new Dictionary<string, object> { ["field1"] = "value1" }
+            PayloadData = new Dictionary<string, object> { ["field1"] = "value1" },
+            ExternalRecipientKeys = externalKey is null
+                ? null
+                : new Dictionary<string, ExternalKeyInfo> { [walletAddress] = externalKey }
         };
 
         await CreateService().ExecuteAsync(InstanceId, 1, request, "test-token");

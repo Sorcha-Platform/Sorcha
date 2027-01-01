@@ -83,6 +83,23 @@ public class CryptoPolicy
     public bool DevMode { get; set; }
 
     /// <summary>
+    /// SEC-016 design §3.4: when <c>true</c>, a sender may wrap a disclosure's payload key to a recipient's
+    /// CLASSICAL key (an Ed25519 signing key via X25519, a P-256 key via ECIES) when the recipient has no
+    /// bound ML-KEM-768 encryption key. Default <c>false</c>: post-quantum key wrapping only, and a
+    /// submission with any such recipient is refused, naming each one (never written in plaintext).
+    /// </summary>
+    /// <remarks>
+    /// <para>Opting in is a governed crypto-policy change, visible on the ledger. A classical key is still
+    /// used only if it is provably the recipient's own (it encodes or hashes to the wallet address).</para>
+    /// <para>Omitted from the serialised policy when <c>false</c>, so every genesis and control payload
+    /// written before this property existed keeps its exact bytes. Read only by senders; no validator
+    /// rule consults it.</para>
+    /// </remarks>
+    [JsonPropertyName("allowClassicalKeyWrap")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AllowClassicalKeyWrap { get; set; }
+
+    /// <summary>
     /// Creates the default crypto policy for new registers.
     /// Accepts all algorithms, requires none, permissive enforcement.
     /// </summary>

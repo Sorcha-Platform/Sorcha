@@ -184,6 +184,20 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
   the resolved set, or the submission is refused.
 - There is never a plaintext fallthrough on a non-DevMode register.
 
+**As built (PR 9):**
+- `KeyWrapEligibility` (`Sorcha.Cryptography.Utilities`) is the one rule and its wording, shared by the
+  action sender and register invitations. P-256 has its own reason, in one method
+  (`P256HasNoEnvelopeKey`), next to `EncryptionKeyBinding.CanBind`.
+- `CryptoPolicy.AllowClassicalKeyWrap` is omit-when-false, so no genesis or control payload moves. The
+  sender reads it from `GET /api/registers/{id}/crypto-policy`; unreadable means false. No validator
+  rule reads it, so it is **not** consensus-affecting.
+- Under an opt-in, a classical key is still used only if it is the recipient's own (PR 8b's
+  `IsKeyOfThisWallet`; the same rule now applies to F137 carried keys, PR 9b).
+- The policy applies to sender-supplied `ExternalRecipientKeys` too (unbound by design, but a classical
+  one is still a classical wrap).
+- #1581 itself was closed by #1802. PR 9 also closes the last plaintext route: a non-DevMode register
+  with disclosed data and no encryption result (no pipeline configured) is refused.
+
 ### 3.5 Rotation and recovery
 
 - **Rotation (settled 2026-12-31: fixed path, version in the HKDF info; see spec "Second decision").** The obvious path, key version *v* at `m/44'/0'/{v-1}'/0/110`,

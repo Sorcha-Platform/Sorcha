@@ -2513,6 +2513,11 @@ enactment changes the roster.
 | POST | `/proposals/{proposalId}/approve` | `CanSubmitTransactions` | Submit a detached approval |
 | GET/POST | `/crypto-policy` | `CanReadTransactions` / `CanSubmitTransactions` | Read or change the encryption posture |
 
+**SEC-016 PR 9:** the policy carries `allowClassicalKeyWrap` (omitted when `false`). With it `false`, the
+default, a sender refuses a disclosure to any recipient that has no bound ML-KEM-768 key, naming each one
+(a NIST P-256 recipient with its own reason); with it `true`, such a recipient's own classical key may
+still be wrapped to. `GET /api/registers/{id}/crypto-policy` now declares its response as `CryptoPolicy`.
+
 > **`200`/`202` means accepted, never enacted.** A governance change takes effect when its transaction
 > seals into a docket. Check the docket and the validator verdict, not the response body.
 

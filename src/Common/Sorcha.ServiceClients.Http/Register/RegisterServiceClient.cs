@@ -1162,6 +1162,35 @@ public class RegisterServiceClient : IRegisterServiceClient
         }
     }
 
+    public async Task<Sorcha.Register.Models.CryptoPolicy?> GetCryptoPolicyAsync(
+        string registerId,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await SetAuthHeaderAsync(cancellationToken);
+
+            var response = await _httpClient.GetAsync(
+                $"api/registers/{Uri.EscapeDataString(registerId)}/crypto-policy",
+                cancellationToken);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning(
+                    "Failed to read the crypto policy of register {RegisterId}: {StatusCode}",
+                    registerId, response.StatusCode);
+                return null;
+            }
+
+            return await response.Content.ReadFromJsonAsync<Sorcha.Register.Models.CryptoPolicy>(SorchaJson.Options, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Failed to read the crypto policy of register {RegisterId}", registerId);
+            return null;
+        }
+    }
+
     public async Task<Sorcha.Register.Models.Register> CreateRegisterAsync(
         string registerId,
         string name,

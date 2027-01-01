@@ -52,6 +52,11 @@ public class ActionExecutionEncryptionTests
         _mockStateReconstruction = new Mock<IStateReconstructionService>();
         _mockTransactionBuilder = new Mock<ITransactionBuilderService>();
         _mockRegisterClient = new Mock<IRegisterServiceClient>();
+        // SEC-016 PR 9: these tests wrap to CLASSICAL recipient keys, which the default policy now
+        // refuses (design §3.4). They run on a register that opts in; the refusal itself is tested in
+        // EnvelopeEncryptionEndToEndTests.
+        _mockRegisterClient.Setup(x => x.GetCryptoPolicyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Sorcha.Register.Models.CryptoPolicy { AllowClassicalKeyWrap = true });
         _mockValidatorClient = new Mock<IValidatorServiceClient>();
         _mockWalletClient = new Mock<IWalletServiceClient>();
         _mockParticipantClient = new Mock<IParticipantServiceClient>();
