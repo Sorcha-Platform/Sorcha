@@ -42,7 +42,13 @@ public static class MongoDocumentMapper
             MetaData = transaction.MetaData,
             PayloadCount = transaction.PayloadCount,
             Payloads = transaction.Payloads?.Select(ToMongoPayload).ToArray() ?? [],
-            Signature = DecodeBase64Auto(transaction.Signature)
+            Signature = DecodeBase64Auto(transaction.Signature),
+            Signatures = transaction.Signatures?.Select(s => new MongoLedgerSignatureDocument
+            {
+                Algorithm = s.Algorithm,
+                PublicKey = DecodeBase64Auto(s.PublicKey),
+                Signature = DecodeBase64Auto(s.Signature)
+            }).ToList()
         };
     }
 
@@ -70,7 +76,13 @@ public static class MongoDocumentMapper
             MetaData = document.MetaData,
             PayloadCount = document.PayloadCount,
             Payloads = document.Payloads?.Select(ToPayloadModel).ToArray() ?? [],
-            Signature = Base64Url.EncodeToString(document.Signature)
+            Signature = Base64Url.EncodeToString(document.Signature),
+            Signatures = document.Signatures?.Select(s => new LedgerSignature
+            {
+                Algorithm = s.Algorithm,
+                PublicKey = Base64Url.EncodeToString(s.PublicKey),
+                Signature = Base64Url.EncodeToString(s.Signature)
+            }).ToList()
         };
     }
 

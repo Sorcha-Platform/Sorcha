@@ -574,8 +574,9 @@ public class DocketFinalizationService
             using var doc = JsonDocument.Parse(docket.Data);
             var root = doc.RootElement;
 
-            if (!root.TryGetProperty("ProposerSignature", out var sigElement) &&
-                !root.TryGetProperty("proposerSignature", out sigElement))
+            if ((!root.TryGetProperty("ProposerSignature", out var sigElement) &&
+                 !root.TryGetProperty("proposerSignature", out sigElement))
+                || sigElement.ValueKind != JsonValueKind.Object)
             {
                 // ProposerSignature is not carried through DocketModel serialization
                 // (the Register Service API docket response doesn't include it).
@@ -591,6 +592,28 @@ public class DocketFinalizationService
             byte[]? publicKeyBytes = null;
             byte[]? signatureBytes = null;
             string? algorithm = null;
+
+            // SEC-016 PR 10: the LEDGER shape (DocketModel/DocketHeader.ProposerSignature, a
+            // LedgerSignature with `signature` in base64url) is CARRIED but deliberately NOT enforced
+            // here yet. Before PR 10 no docket the Peer saw carried a proposer signature, so this check
+            // always skipped; turning it on now would refuse real dockets. The genesis docket is
+            // signed by the system wallet's PRIMARY key (GenesisManager -> SignDataAsync, no
+            // derivation path) while the roster holds the docket-signing key, so IsAuthorizedSigner
+            // would fail every replicated genesis docket. Enforcement moves with consensus
+            // verification in SEC-016 PR 11. A master-era Peer (which demands SignatureValue) would
+            // refuse this shape, so Peers upgrade before validators start emitting it.
+            var isLedgerShape =
+                (sigElement.TryGetProperty("Signature", out _) || sigElement.TryGetProperty("signature", out _))
+                && !sigElement.TryGetProperty("SignatureValue", out _)
+                && !sigElement.TryGetProperty("signatureValue", out _);
+            if (isLedgerShape)
+            {
+                _logger.LogDebug(
+                    "Docket {DocketNumber} for register {RegisterId} carries a ledger-shaped proposer signature; " +
+                    "carried to the replica, verification deferred to SEC-016 PR 11",
+                    docket.Version, registerId);
+                return true;
+            }
 
             if (sigElement.TryGetProperty("PublicKey", out var pkElement) ||
                 sigElement.TryGetProperty("publicKey", out pkElement))
@@ -667,12 +690,15 @@ public class DocketFinalizationService
         }
     }
 
+    private static readonly JsonSerializerOptions CaseInsensitiveJson = new() { PropertyNameCaseInsensitive = true };
+
     private DocketModel BuildDocketModel(string registerId, CachedDocket docket)
     {
         // Extract proposer validator ID and other metadata from docket data
         var proposerValidatorId = "unknown";
         var merkleRoot = string.Empty;
         string? docketId = null;
+        Sorcha.Register.Models.LedgerSignature? proposerSignature = null;
 
         try
         {
@@ -683,6 +709,17 @@ public class DocketFinalizationService
                                   ?? "unknown";
             merkleRoot = GetStringProperty(root, "MerkleRoot", "merkleRoot") ?? string.Empty;
             docketId = GetStringProperty(root, "DocketId", "docketId");
+            // SEC-016 PR 10: carry the proposer signature onto the replica's docket so it stays
+            // re-verifiable there. Only the ledger shape (LedgerSignature) is carried.
+            if ((root.TryGetProperty("ProposerSignature", out var proposerElement)
+                 || root.TryGetProperty("proposerSignature", out proposerElement))
+                && proposerElement.ValueKind == JsonValueKind.Object)
+            {
+                var carried = proposerElement.Deserialize<Sorcha.Register.Models.LedgerSignature>(
+                    CaseInsensitiveJson);
+                if (carried is { Algorithm.Length: > 0, PublicKey.Length: > 0, Signature.Length: > 0 })
+                    proposerSignature = carried;
+            }
         }
         catch (JsonException)
         {
@@ -744,7 +781,8 @@ public class DocketFinalizationService
             CreatedAt = docket.CreatedAt,
             Transactions = transactions,
             ProposerValidatorId = proposerValidatorId,
-            MerkleRoot = merkleRoot
+            MerkleRoot = merkleRoot,
+            ProposerSignature = proposerSignature
         };
     }
 

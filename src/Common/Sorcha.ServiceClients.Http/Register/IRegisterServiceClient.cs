@@ -901,6 +901,18 @@ public class DocketModel
     /// evidence could not reach the ledger even though the validator held it.
     /// </remarks>
     public List<Sorcha.Register.Models.ConsensusVote> Votes { get; init; } = new();
+
+    /// <summary>
+    /// The proposing validator's signature over <see cref="DocketHash"/>, with algorithm and public key
+    /// (SEC-016 PR 10). Persisted as <see cref="Sorcha.Register.Models.DocketHeader.ProposerSignature"/>.
+    /// Null on a docket read from a register that predates it.
+    /// </summary>
+    /// <remarks>
+    /// Omitted from JSON when null. The Peer Service serialises this model into its docket cache and
+    /// reads <c>ProposerSignature</c> back to verify it, so a present-but-null element must not appear.
+    /// </remarks>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Sorcha.Register.Models.LedgerSignature? ProposerSignature { get; init; }
 }
 
 /// <summary>

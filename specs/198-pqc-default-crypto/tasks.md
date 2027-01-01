@@ -87,8 +87,27 @@ replay / key-version rollback and restore deriving only key version 1 (settle wi
 `RecoveryKeyService` / `PayloadManager` classical wraps (no production caller); #1815 (P-256 co-key)
 blocks F137 for ML-DSA and P-256 wallets; org-DID pattern rejects `0` in addresses (needs an issue).
 
-## Phases 3–5
+## Phase 3 — signatures
 
-Tracked in `design.md` §8 (PRs 10–16). Each phase gets its own task block here when it starts.
+PR 10 is split so each part is one reviewable concern: **10a** persists signer identity (additive, no
+rule changes); **10b** changes the submission rules (consensus-affecting, based on master); **10c**
+makes the sign API and the gRPC enum carry every algorithm (based on master); **10d** re-verifies a
+stored document and enforces `Signatures[0]` ↔ `Signature` agreement (depends on 10a).
+
+| ID | PR | Task | Status |
+|---|---|---|---|
+| T030 | 10a | Golden vectors captured on master first: Merkle leaf / root and docket hash through the real projection; legacy transaction and docket JSON under every options set in use; legacy BSON from the real mapper and class maps | 🚧 #1826 |
+| T031 | 10a | `LedgerSignature { algorithm, publicKey, signature }`; `TransactionModel.Signatures[]` and `DocketHeader.ProposerSignature`, omit-when-null (JSON attribute, Mongo `BsonIgnoreIfNull` / class map) | 🚧 #1826 |
+| T032 | 10a | Every hop: validator projection (canonical algorithm name), `DocketModel`, client and server `WriteDocketRequest`, `new DocketHeader`, client `DocketResponse`, Mongo document + mapper + `LedgerSignature` class map, Peer relay copy and replica `BuildDocketModel`. The Peer carries the ledger-shaped proposer signature but does not enforce it (genesis docket is signed by the primary key; PR 11), and its genesis-docket roster fallback ignores the ledger shape. Peers deploy first | 🚧 #1826 |
+| T033 | 10b | Submission rules: algorithm via `AlgorithmRegistry` (fail-closed) in the signature rule, `VAL_BP_002` (no longer skips) and routing attestation; `VAL_SIG_004` anchors a `ws1`/`ws2` `SignedBy` claim to the signing key | 🚧 #1827 |
+| T034 | 10c | `SignTransactionResponse.Algorithm` required; last sign-path `?? "ED25519"` removed; proto `WalletAlgorithm` gains PQC values (appended); unknown/`Unspecified` is an error | 🚧 #1828 |
+| T035 | 10d | Stored-document re-verifier (both shapes; legacy `ws1` by network byte; legacy `ws2` and P-256 `ws1` reported unverifiable); `Signatures[0]` must agree with `Signature` at the Register docket write | 📋 |
+| T036 | 10e | `validator.proto` `Signature.signed_by` (appended) mapped both ways, so confirming validators see the signer claim. Found: proto `Transaction` carries no sequence number / previous tx id / recipients, so confirmers report `VAL_REPLAY_001` (pre-existing) | 🚧 #1830 |
+
+PRs 11–14 get their rows here when they start.
+
+## Phases 4–5
+
+Tracked in `design.md` §8 (PRs 15–16). Each phase gets its own task block here when it starts.
 Before PR 12 flips the default, prove a real ML-DSA transaction's stored label survives the converter
 and verification end to end (underscore names fail `AlgorithmMapper` today).
