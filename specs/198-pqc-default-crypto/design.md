@@ -282,7 +282,12 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
    string equality. A purpose-key producer's `SenderWallet` is base64url of its key and genesis
    ingestion's is `"genesis-ceremony"`, so a revocation signed by any key with `SignedBy` set to one of
    those strings would pass the original-signer test for such a target. The fix is for revocation
-   authority to compare the identity derived from the signing key, not the claim.
+   authority to compare the identity derived from the signing key, not the claim. It is also skipped entirely
+   when `SignedBy` is null or empty.
+   **Review fixes (PR 10b):** replay protection is skipped when the signature step failed, so a forged
+   claim cannot consume the named wallet's sequence number; a `SignedBy` with whitespace or
+   non-printable-ASCII characters is refused. Confirming validators do not receive `SignedBy` over
+   gRPC, so on them `VAL_SIG_004`, replay and `VAL_REV_005` see no claim — PR 10e.
 
 ## 5. Interaction with SEC-018
 

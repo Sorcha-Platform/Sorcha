@@ -56,6 +56,26 @@ public class ValidationEngine : IValidationEngine
         !string.IsNullOrWhiteSpace(signedBy)
         && (signedBy.StartsWith("ws1", StringComparison.OrdinalIgnoreCase)
             || signedBy.StartsWith("ws2", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// True when a present <c>SignedBy</c> is not plain printable ASCII with no surrounding whitespace
+    /// (SEC-016 PR 10b review). Classification is by prefix, so <c>" ws11…"</c> or a zero-width-space
+    /// prefix would otherwise escape the address anchor while still naming the wallet to anything that
+    /// trims or renders it. No producer emits such a value; refuse rather than normalise.
+    /// </summary>
+    internal static bool IsMalformedSignerClaim(string? signedBy)
+    {
+        if (string.IsNullOrEmpty(signedBy))
+            return false;
+
+        foreach (var c in signedBy)
+        {
+            if (c < (char)0x21 || c > (char)0x7E)
+                return true;
+        }
+
+        return false;
+    }
     private readonly IRegisterServiceClient _registerClient;
     private readonly IChainTransactionCache? _chainTxCache;
     private readonly IRightsEnforcementService _rightsEnforcementService;
@@ -198,11 +218,13 @@ public class ValidationEngine : IValidationEngine
             }
 
             // 4. Verify signatures (if enabled)
+            var signaturesFailed = false;
             if (_config.EnableSignatureVerification)
             {
                 var sigResult = await VerifySignaturesAsync(transaction, ct);
                 if (!sigResult.IsValid)
                 {
+                    signaturesFailed = true;
                     errors.AddRange(sigResult.Errors);
                 }
             }
@@ -282,7 +304,12 @@ public class ValidationEngine : IValidationEngine
             }
 
             // 5b. Validate sequence number for replay protection (SEC-AUDIT 4.2)
-            if (_walletSequenceRepository != null && !exemption.Granted)
+            // SEC-016 PR 10b review: the sequence is keyed on SignedBy and ValidateAndIncrementAsync
+            // CONSUMES a number. When the signature step failed (a bad signature, or a SignedBy claim
+            // the signing key does not own — VAL_SIG_004), SignedBy is unproven, so incrementing here
+            // would let a forged claim burn the named wallet's next sequence number (VAL_REPLAY_002 DoS
+            // on the victim). The transaction is already refused; skip the replay step entirely.
+            if (_walletSequenceRepository != null && !exemption.Granted && !signaturesFailed)
             {
                 using var _replayScope = RuleTelemetry.TimeSection("SequenceReplay");
                 try
@@ -961,6 +988,15 @@ public class ValidationEngine : IValidationEngine
                     // A SignedBy that is not a Sorcha address (absent for the purpose-key producers,
                     // "genesis-ceremony") is not an address claim, so it is not anchored here; nothing
                     // is waived for it either.
+                    if (IsMalformedSignerClaim(signature.SignedBy))
+                    {
+                        errors.Add(CreateError("VAL_SIG_004",
+                            "Signer identity contains whitespace or characters outside printable ASCII",
+                            ValidationErrorCategory.Cryptographic,
+                            "Signatures.SignedBy"));
+                        continue;
+                    }
+
                     if (IsWalletAddressClaim(signature.SignedBy)
                         && !EncryptionKeyBinding.SigningKeyMatchesAddress(
                             signature.SignedBy, descriptor.CanonicalName, signature.PublicKey))

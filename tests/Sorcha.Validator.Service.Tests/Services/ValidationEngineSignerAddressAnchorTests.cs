@@ -144,6 +144,98 @@ public class ValidationEngineSignerAddressAnchorTests
         result.Errors.Should().Contain(e => e.Code == "VAL_SIG_002");
     }
 
+    [Theory]
+    [InlineData(" ")]
+    [InlineData("\u200B")]
+    [InlineData("\t")]
+    public async Task AddressClaimWithALeadingInvisibleCharacter_IsRefused(string prefix)
+    {
+        // Classification is by prefix; " ws11…" or a zero-width space would otherwise escape the anchor.
+        var attacker = await KeysAsync(WalletNetworks.ED25519);
+        var victim = await KeysAsync(WalletNetworks.ED25519);
+        var disguised = prefix + Addresses.PublicKeyToWallet(victim.Public, (byte)WalletNetworks.ED25519);
+        var tx = await SignedAsync(attacker, WalletNetworks.ED25519, signedBy: disguised);
+
+        (await Engine().VerifySignaturesAsync(tx)).Errors.Should().Contain(e => e.Code == "VAL_SIG_004");
+    }
+
+    [Fact]
+    public async Task AddressClaimWithTrailingWhitespace_IsRefused()
+    {
+        var signer = await KeysAsync(WalletNetworks.ED25519);
+        var own = Addresses.PublicKeyToWallet(signer.Public, (byte)WalletNetworks.ED25519) + " ";
+        var tx = await SignedAsync(signer, WalletNetworks.ED25519, signedBy: own);
+
+        (await Engine().VerifySignaturesAsync(tx)).Errors.Should().Contain(e => e.Code == "VAL_SIG_004");
+    }
+
+    [Fact]
+    public async Task ForgedAddressClaim_DoesNotBurnTheVictimsSequenceNumber()
+    {
+        // Review finding (confirmed by probe): replay protection ran after a failed signature step and
+        // consumed the NAMED wallet's next sequence number, so a forged claim was a VAL_REPLAY_002 DoS on
+        // the victim. Through the real engine, with the sequence store's contract.
+        var sequences = new CountingSequenceStore();
+        var attacker = await KeysAsync(WalletNetworks.ED25519);
+        var victim = await KeysAsync(WalletNetworks.ED25519);
+        var victimAddress = Addresses.PublicKeyToWallet(victim.Public, (byte)WalletNetworks.ED25519)!;
+
+        var forged = await SignedAsync(attacker, WalletNetworks.ED25519, signedBy: victimAddress, sequence: 1);
+        var forgedResult = await FullEngine(sequences).ValidateTransactionAsync(forged);
+
+        forgedResult.Errors.Should().Contain(e => e.Code == "VAL_SIG_004");
+        sequences.Last("test-register", victimAddress).Should().Be(0, "an unproven SignedBy must not consume a sequence number");
+
+        var genuine = await SignedAsync(victim, WalletNetworks.ED25519, signedBy: victimAddress, sequence: 1);
+        var genuineResult = await FullEngine(sequences).ValidateTransactionAsync(genuine);
+
+        genuineResult.Errors.Should().NotContain(e => e.Code.StartsWith("VAL_REPLAY"));
+        sequences.Last("test-register", victimAddress).Should().Be(1);
+    }
+
+    /// <summary>The <see cref="IWalletSequenceRepository"/> contract: atomic compare-and-increment.</summary>
+    private sealed class CountingSequenceStore : IWalletSequenceRepository
+    {
+        private readonly Dictionary<(string, string), ulong> _last = new();
+
+        public ulong Last(string registerId, string wallet) => _last.GetValueOrDefault((registerId, wallet));
+
+        public Task<ulong> GetSequenceNumberAsync(string registerId, string walletAddress, CancellationToken ct = default) =>
+            Task.FromResult(Last(registerId, walletAddress));
+
+        public Task<bool> ValidateAndIncrementAsync(string registerId, string walletAddress, ulong expectedSequence, CancellationToken ct = default)
+        {
+            if (expectedSequence == 0 || Last(registerId, walletAddress) != expectedSequence - 1)
+                return Task.FromResult(false);
+            _last[(registerId, walletAddress)] = expectedSequence;
+            return Task.FromResult(true);
+        }
+    }
+
+    private ValidationEngine FullEngine(IWalletSequenceRepository sequences) => new(
+        Options.Create(new ValidationEngineConfiguration
+        {
+            EnableSchemaValidation = false,
+            EnableSignatureVerification = true,
+            EnableChainValidation = false,
+            EnableBlueprintConformance = false,
+            EnableGovernanceValidation = false,
+            EnableFileReferenceValidation = false,
+            EnableRoutingValidation = false,
+            EnableCryptoPolicyValidation = false,
+            EnableParallelValidation = false,
+            MaxClockSkew = TimeSpan.FromMinutes(5),
+            MaxTransactionAge = TimeSpan.FromHours(1),
+        }),
+        new Mock<IBlueprintCache>().Object,
+        new HashProvider(),
+        _crypto,
+        new WalletUtilities(),
+        new Mock<IRegisterServiceClient>().Object,
+        new Mock<IRightsEnforcementService>().Object,
+        new Mock<ILogger<ValidationEngine>>().Object,
+        walletSequenceRepository: sequences);
+
     private sealed record Keys(byte[] Public, byte[] Private);
 
     private async Task<Keys> KeysAsync(WalletNetworks network)
@@ -153,7 +245,7 @@ public class ValidationEngineSignerAddressAnchorTests
         return new Keys(set.Value!.PublicKey.Key!, set.Value.PrivateKey.Key!);
     }
 
-    private async Task<Transaction> SignedAsync(Keys keys, WalletNetworks network, string? signedBy)
+    private async Task<Transaction> SignedAsync(Keys keys, WalletNetworks network, string? signedBy, ulong sequence = 0)
     {
         var payload = JsonSerializer.Deserialize<JsonElement>("""{"note":"sec-016 pr 10b"}""");
         var payloadHash = Convert.ToHexString(
@@ -167,6 +259,9 @@ public class ValidationEngineSignerAddressAnchorTests
         {
             TransactionId = txId,
             RegisterId = "test-register",
+            BlueprintId = "bp-1",
+            ActionId = "1",
+            SequenceNumber = sequence,
             Payload = payload,
             PayloadHash = payloadHash,
             CreatedAt = DateTimeOffset.UtcNow,

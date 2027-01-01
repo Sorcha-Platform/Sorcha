@@ -355,13 +355,24 @@ resolver re-verifies the binding before it hands out a key. Guarded end to end b
   90-character limit and `WalletToPublicKey` cannot decode it. A `SignedBy` that is not an address
   (absent for the purpose-key producers, `"genesis-ceremony"`) is not anchored and is not exempted from
   verification either.
+- **A malformed claim is refused** (`VAL_SIG_004`): a `SignedBy` with whitespace, control, format or
+  non-ASCII characters (e.g. `" ws11…"`, a zero-width-space prefix), which would otherwise escape
+  prefix classification while still naming a wallet.
+- **A failed signature step no longer consumes a sequence number.** Replay protection
+  (`ValidateAndIncrementAsync`, keyed on `SignedBy`) is skipped when signature verification failed, so
+  a forged claim cannot burn the named wallet's next sequence number (a `VAL_REPLAY_002` DoS on the
+  victim). With the anchor, only the holder of an address's key can advance that address's sequence —
+  **on the submitting validator.** Confirming validators do not yet receive `SignedBy` over gRPC
+  (SEC-016 PR 10e).
 
 Guarded by `ValidationEngineSignerAddressAnchorTests` (real crypto) and
 `SignerAddressAnchorSeamContractTests` (Cli.ContractTests: the real `WalletManager` sign path for
 Ed25519, P-256, ML-DSA-65, SLH-DSA-128s and SLH-DSA-192s), mutation-checked. `VAL_SIG_004` is
 Validator-internal (CLAUDE.md §16). Deploy every validator together before mixed nodes see it.
 
-**Not closed by this:** a `SignedBy` that is not an address (base64url of a purpose key, `"genesis-ceremony"`) is still unanchored, and revocation authority (`VAL_REV_005`) compares `SignedBy` to the target's `SenderWallet` by string. A revocation by any key claiming such a string would pass the original-signer test for that target [read]. Revocation authority should compare the key-derived identity.
+**Not closed by this:** a `SignedBy` that is not an address (base64url of a purpose key, `"genesis-ceremony"`) is still unanchored, and revocation authority (`VAL_REV_005`) compares `SignedBy` to the target's `SenderWallet` by string. A revocation by any key claiming such a string would pass the original-signer test for that target [read]. `VAL_REV_005` is also **skipped entirely** when `SignedBy` is null or empty [read]. Revocation authority should compare the key-derived identity.
+
+**Deploy order (SEC-016 PR 10):** Peers, then Register, then validators — and all validators together.
 
 ## Transaction-type carve-outs must come from SIGNED data
 
