@@ -377,7 +377,7 @@ namespace Sorcha.Wallet.Core.Migrations
                     EncryptionKeyId = table.Column<string>(type: "character varying(512)", maxLength: 512, nullable: false),
                     BindingSigningAlgorithm = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: false),
                     BindingSignature = table.Column<string>(type: "text", nullable: false),
-                    Status = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: false, defaultValue: "Active"),
+                    Status = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: false),
                     CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false, defaultValueSql: "CURRENT_TIMESTAMP")
                 },
                 constraints: table =>

@@ -475,6 +475,40 @@ public class WalletServiceApiTests
             .Should().Equal(payloadKey);
     }
 
+    private sealed class ForwardCallerToken : Sorcha.ServiceClients.Auth.IServiceAuthClient
+    {
+        public bool HasNoCredentialsConfigured => true; // leave the test client's bearer in place
+        public Task<string?> GetTokenAsync(System.Threading.CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
+
+    }
+
+    [Theory]
+    [InlineData("ML_KEM_768", null)]
+    [InlineData("ML_KEM_768", 1)]
+    [InlineData("ML-KEM-768", null)]
+    public async Task TheRealBlueprintWalletClient_UnwrapsAKemWrap_ThroughTheRealDecryptEndpoint(string recorded, int? keyVersion)
+    {
+        // Review finding H: the request JSON the shared client (the one the Blueprint Service's
+        // StateReconstructionService uses) sends must bind to the endpoint's algorithm / keyVersion.
+        var (address, kem) = await CreateWalletWithEncryptionKeyAsync();
+        var payloadKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        var wrap = await new Sorcha.Cryptography.Core.CryptoModule().EncryptAsync(
+            payloadKey, (byte)Sorcha.Cryptography.Enums.WalletNetworks.ML_KEM_768, kem);
+
+        var client = new Sorcha.ServiceClients.Wallet.WalletServiceClient(
+            _factory.CreateAuthenticatedClient(), new ForwardCallerToken(),
+            new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Sorcha.ServiceClients.Wallet.WalletServiceClient>.Instance);
+
+        (await client.DecryptWrappedKeyAsync(address, wrap.Value!, recorded, keyVersion, delegationToken: "ignored"))
+            .Should().Equal(payloadKey);
+
+        // And the counterfactual: without the recorded algorithm the same request takes the legacy
+        // path, which cannot open a KEM wrap. If the fields did not bind, the call above would fail too.
+        var legacy = () => client.DecryptWrappedKeyAsync(address, wrap.Value!, wrapAlgorithm: null, keyVersion: null);
+        await legacy.Should().ThrowAsync<HttpRequestException>();
+    }
+
     [Fact]
     public async Task Decrypt_AKemWrapAtAVersionTheWalletDoesNotHold_Is409()
     {
@@ -484,6 +518,19 @@ public class WalletServiceApiTests
             new DecryptPayloadRequest { EncryptedPayload = Convert.ToBase64String(new byte[1200]), Algorithm = "ML-KEM-768", KeyVersion = 2 });
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Theory]
+    [InlineData("ED25519", 1)]
+    [InlineData(null, 1)]
+    public async Task Decrypt_AKeyVersionOnANonKemWrap_Is400(string? recorded, int keyVersion)
+    {
+        var (address, _) = await CreateWalletWithEncryptionKeyAsync();
+
+        var response = await _client.PostAsJsonAsync($"/api/v1/wallets/{address}/decrypt",
+            new DecryptPayloadRequest { EncryptedPayload = Convert.ToBase64String(new byte[80]), Algorithm = recorded, KeyVersion = keyVersion });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     [Theory]

@@ -51,9 +51,9 @@ public interface IEnvelopeKeyCustodian
     /// The seed and the KEM private key are zeroed; <paramref name="walletPrivateKey"/> is the caller's.
     /// </summary>
     /// <returns>
-    /// The row to store, or <c>null</c> when the wallet cannot hold one: its primary algorithm cannot
-    /// sign (a standalone ML-KEM-768 wallet, whose own key already is its encryption key and which
-    /// could not sign a binding).
+    /// The row to store, or <c>null</c> when the wallet cannot make a binding statement: a standalone
+    /// ML-KEM-768 wallet (it cannot sign; its own key already is its encryption key) or a NIST P-256
+    /// wallet (no context-signature mode; see <c>EncryptionKeyBinding.CanBind</c>).
     /// </returns>
     Task<WalletEncryptionKey?> DeriveAsync(
         string walletAddress,

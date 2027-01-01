@@ -124,6 +124,8 @@ A wallet holds **one signing key** (as today) **plus one encryption key**:
     binding, whoever publishes a participant record could substitute their own KEM key and read that
     wallet's disclosures. Each `encryption` block therefore carries a **key-binding statement**:
     `sign_wallet(SHA-256("sorcha:encryption-key-binding:v1" ␟ walletAddress ␟ algorithm ␟ keyVersion ␟ kemPublicKey))`.
+    The signature is made under the signing context `"sorcha:encryption-key-binding:v1"` (Ed25519ctx /
+    FIPS 204 / 205 context); NIST P-256 cannot bind. See §10.
     The validator verifies it against the address's signing key and refuses the record otherwise.
     Senders and the resolver use only a bound key. F137 carried keys must carry the same statement, or
     they are refused.
@@ -302,3 +304,22 @@ ES256 co-key signs only X.509 certificates (#1699, `CERT_KEY_MISMATCH`).
 ## 9. Decisions
 
 Recorded in `spec.md` → "Decision outcomes" (2026-12-31).
+
+## 10. Open items (recorded from the PR 8 review, 2027-01-01)
+
+- **Binding signature scheme (settled in PR 8).** The key-binding statement is signed under a
+  signing context, `"sorcha:encryption-key-binding:v1"`: Ed25519ctx for Ed25519, and the FIPS 204 / 205
+  context for ML-DSA-65 and SLH-DSA-128s / -192s. A tag in the preimage alone is not enough:
+  `POST /api/v1/wallets/{address}/sign` signs arbitrary bytes, prehashed or not, with a wallet's primary
+  key for service tokens, so an ordinary signature over the digest was forgeable through it (review
+  finding A). **NIST P-256 cannot bind.** ECDSA has no context mode, and prehashed primary-key signing
+  is used by services today (invitations, consensus votes, genesis), so a P-256 wallet holds no envelope
+  key. Revisit if prehashed primary-key signing is closed for P-256, or when ML-DSA-87 is added
+  (PR 16 must add its context mode to `ContextSignatures`).
+- **Binding replay / key-version rollback.** Nothing requires a published `keyVersion` to be ≥ the
+  previously published one, so an older, still-valid binding could be republished. To be settled with
+  rotation (§3.5).
+- **Restore derives key version 1 only.** Restore and reactivation derive only `keyVersion` 1; §3.5 says
+  versions 1..n. To be settled with rotation.
+- **`ExternalRecipientKeys` are not binding-checked**, by design: they are supplied by the sender, who
+  already holds the plaintext.

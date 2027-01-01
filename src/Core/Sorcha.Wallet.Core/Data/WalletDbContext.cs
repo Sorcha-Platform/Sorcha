@@ -832,10 +832,12 @@ public class WalletDbContext : DbContext
                 .IsRequired()
                 .HasColumnType("text");
 
+            // No database default: Active is the CLR default (0), so a store default would be an EF
+            // sentinel trap (an explicit Active indistinguishable from "unset"). Code always sets it.
             entity.Property(e => e.Status)
                 .HasConversion<string>()
                 .HasMaxLength(50)
-                .HasDefaultValue(EncryptionKeyStatus.Active);
+                .IsRequired();
 
             entity.Property(e => e.CreatedAt)
                 .HasDefaultValueSql("CURRENT_TIMESTAMP");

@@ -81,7 +81,7 @@ public class WalletManager : IWalletService
         _keyManagementOptions = keyManagementOptions?.Value ?? new WalletKeyManagementOptions();
         _purposeKeys = purposeKeyCustodian ?? new PurposeKeyCustodian(_keyManagement, _repository);
         _envelopeKeys = envelopeKeyCustodian
-            ?? new EnvelopeKeyCustodian(_keyManagement, _repository, _transactionService);
+            ?? new EnvelopeKeyCustodian(_keyManagement, _repository);
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -386,71 +386,79 @@ public class WalletManager : IWalletService
                 masterKey, primaryPath, algorithm);
 
             var address = await _keyManagement.GenerateAddressAsync(primaryPublicKey, algorithm);
-
-            // Check if wallet already exists
-            var existing = await _repository.GetByAddressAsync(address, false, false, false, cancellationToken);
-            if (existing != null && existing.Status != WalletStatus.Deleted)
+            try
             {
-                throw new InvalidOperationException($"Wallet {address} already exists and is not deleted");
-            }
 
-            // If wallet was soft-deleted, reactivate it instead of creating a new one
-            if (existing != null && existing.Status == WalletStatus.Deleted)
-            {
-                // The phrase is in hand: store any purpose key this wallet does not hold yet (one added
-                // to the plan after it was created). A key it already holds is left untouched. Done
-                // BEFORE reactivating: if it failed afterwards, recover would refuse the now-active
-                // address and the missing keys could never be added.
-                await AddMissingPurposeKeysAsync(existing, mnemonic, passphrase, cancellationToken);
-                await AddMissingEnvelopeKeyAsync(existing, primaryPrivateKey, mnemonic, passphrase, cancellationToken);
+                // Check if wallet already exists
+                var existing = await _repository.GetByAddressAsync(address, false, false, false, cancellationToken);
+                if (existing != null && existing.Status != WalletStatus.Deleted)
+                {
+                    throw new InvalidOperationException($"Wallet {address} already exists and is not deleted");
+                }
 
-                existing.Status = WalletStatus.Active;
-                existing.Name = name;
-                existing.UpdatedAt = DateTime.UtcNow;
-                existing.LastAccessedAt = DateTime.UtcNow;
-                existing.DeletedAt = null;
-                existing.Metadata["Recovered"] = "true";
-                existing.Metadata["RecoveredAt"] = DateTime.UtcNow.ToString("O");
+                // If wallet was soft-deleted, reactivate it instead of creating a new one
+                if (existing != null && existing.Status == WalletStatus.Deleted)
+                {
+                    // The phrase is in hand: store any purpose key this wallet does not hold yet (one added
+                    // to the plan after it was created). A key it already holds is left untouched. Done
+                    // BEFORE reactivating: if it failed afterwards, recover would refuse the now-active
+                    // address and the missing keys could never be added.
+                    await AddMissingPurposeKeysAsync(existing, mnemonic, passphrase, cancellationToken);
+                    await AddMissingEnvelopeKeyAsync(existing, primaryPrivateKey, mnemonic, passphrase, cancellationToken);
 
-                await _repository.UpdateAsync(existing, cancellationToken);
+                    existing.Status = WalletStatus.Active;
+                    existing.Name = name;
+                    existing.UpdatedAt = DateTime.UtcNow;
+                    existing.LastAccessedAt = DateTime.UtcNow;
+                    existing.DeletedAt = null;
+                    existing.Metadata["Recovered"] = "true";
+                    existing.Metadata["RecoveredAt"] = DateTime.UtcNow.ToString("O");
 
-                // Publish reactivation event
+                    await _repository.UpdateAsync(existing, cancellationToken);
+
+                    // Publish reactivation event
+                    await _eventPublisher.PublishAsync(new WalletRecoveredEvent
+                    {
+                        WalletAddress = existing.Address,
+                        OccurredAt = DateTime.UtcNow,
+                        Owner = existing.Owner,
+                        Tenant = existing.Tenant,
+                        Algorithm = existing.Algorithm
+                    }, cancellationToken);
+
+                    _logger.LogInformation("Reactivated soft-deleted wallet {Address} for owner {Owner}",
+                        existing.Address, owner);
+                    return existing;
+                }
+
+                var wallet = await PersistMnemonicWalletAsync(
+                    address, primaryPrivateKey, primaryPublicKey, mnemonic, passphrase,
+                    algorithm, owner, tenant, name,
+                    new Dictionary<string, string>
+                    {
+                        ["WordCount"] = mnemonic.WordCount.ToString(),
+                        ["Recovered"] = "true"
+                    },
+                    cancellationToken);
+
+                // Publish event
                 await _eventPublisher.PublishAsync(new WalletRecoveredEvent
                 {
-                    WalletAddress = existing.Address,
-                    OccurredAt = DateTime.UtcNow,
-                    Owner = existing.Owner,
-                    Tenant = existing.Tenant,
-                    Algorithm = existing.Algorithm
+                    WalletAddress = wallet.Address,
+                    OccurredAt = wallet.CreatedAt,
+                    Owner = wallet.Owner,
+                    Tenant = wallet.Tenant,
+                    Algorithm = wallet.Algorithm
                 }, cancellationToken);
 
-                _logger.LogInformation("Reactivated soft-deleted wallet {Address} for owner {Owner}",
-                    existing.Address, owner);
-                return existing;
+                _logger.LogInformation("Recovered wallet {Address} for owner {Owner}", wallet.Address, owner);
+                return wallet;
             }
-
-            var wallet = await PersistMnemonicWalletAsync(
-                address, primaryPrivateKey, primaryPublicKey, mnemonic, passphrase,
-                algorithm, owner, tenant, name,
-                new Dictionary<string, string>
-                {
-                    ["WordCount"] = mnemonic.WordCount.ToString(),
-                    ["Recovered"] = "true"
-                },
-                cancellationToken);
-
-            // Publish event
-            await _eventPublisher.PublishAsync(new WalletRecoveredEvent
+            finally
             {
-                WalletAddress = wallet.Address,
-                OccurredAt = wallet.CreatedAt,
-                Owner = wallet.Owner,
-                Tenant = wallet.Tenant,
-                Algorithm = wallet.Algorithm
-            }, cancellationToken);
-
-            _logger.LogInformation("Recovered wallet {Address} for owner {Owner}", wallet.Address, owner);
-            return wallet;
+                // SEC-016 PR 8 review (D): the primary private key is zeroed on every path.
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(primaryPrivateKey);
+            }
         }
         catch (Exception ex)
         {
@@ -510,15 +518,23 @@ public class WalletManager : IWalletService
             masterKey, DerivationPath.CreateBip44(0, 0, 0, 0), pqcAlgorithm);
         var address = await _keyManagement.GenerateAddressAsync(publicKey, pqcAlgorithm);
 
-        var companion = await PersistMnemonicWalletAsync(
-            address, privateKey, publicKey, mnemonic, passphrase,
-            pqcAlgorithm, classical.Owner, classical.Tenant, $"{classical.Name} (PQC)",
-            new Dictionary<string, string>
-            {
-                ["WordCount"] = mnemonic.WordCount.ToString(),
-                [HybridClassicalAddressKey] = classical.Address
-            },
-            cancellationToken);
+        WalletEntity companion;
+        try
+        {
+            companion = await PersistMnemonicWalletAsync(
+                address, privateKey, publicKey, mnemonic, passphrase,
+                pqcAlgorithm, classical.Owner, classical.Tenant, $"{classical.Name} (PQC)",
+                new Dictionary<string, string>
+                {
+                    ["WordCount"] = mnemonic.WordCount.ToString(),
+                    [HybridClassicalAddressKey] = classical.Address
+                },
+                cancellationToken);
+        }
+        finally
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(privateKey);
+        }
 
         classical.Metadata[HybridPqcAddressKey] = companion.Address;
         classical.UpdatedAt = DateTime.UtcNow;
@@ -547,43 +563,51 @@ public class WalletManager : IWalletService
         Dictionary<string, string> metadata,
         CancellationToken cancellationToken)
     {
-        // Encrypt private key
-        var (encryptedKey, keyId) = await _keyManagement.EncryptPrivateKeyAsync(
-            primaryPrivateKey, string.Empty);
-
-        // SEC-016 D5 = A: derive and store the purpose keys from the BIP39 seed now, exactly as
-        // creation does, so the original and the restored wallet hold the same keys (F3). The seed
-        // itself is NOT stored: until this change it was written to EncryptedMasterKeyBlob (#471),
-        // which was mnemonic-equivalent custody, and only restored wallets carried it.
-        var derivedKeys = await _purposeKeys.DeriveAsync(
-            address, algorithm, mnemonic, passphrase, keyId, cancellationToken);
-
-        // SEC-016 design 3.1: the slot-110 envelope-encryption key and its binding, as creation does.
-        // A hybrid companion derives the same KEM key as its classical half (same phrase, same path,
-        // same HKDF info); each half carries its own binding, to its own address.
-        var envelopeKey = await _envelopeKeys.DeriveAsync(
-            address, algorithm, primaryPrivateKey, mnemonic, passphrase, keyId, keyVersion: 1, cancellationToken);
-
-        var wallet = new WalletEntity
+        // The primary private key is consumed here and zeroed when this method returns, on every path.
+        try
         {
-            Address = address,
-            PublicKey = Convert.ToBase64String(primaryPublicKey),
-            EncryptedPrivateKey = encryptedKey,
-            EncryptionKeyId = keyId,
-            DerivedKeys = derivedKeys.ToList(),
-            EncryptionKeys = envelopeKey is null ? new List<WalletEncryptionKey>() : [envelopeKey],
-            Algorithm = algorithm,
-            Owner = owner,
-            Tenant = tenant,
-            Name = name,
-            Status = WalletStatus.Active,
-            CreatedAt = DateTime.UtcNow,
-            LastAccessedAt = DateTime.UtcNow,
-            Metadata = metadata
-        };
+            // Encrypt private key
+            var (encryptedKey, keyId) = await _keyManagement.EncryptPrivateKeyAsync(
+                primaryPrivateKey, string.Empty);
 
-        await _repository.AddAsync(wallet, cancellationToken);
-        return wallet;
+            // SEC-016 D5 = A: derive and store the purpose keys from the BIP39 seed now, exactly as
+            // creation does, so the original and the restored wallet hold the same keys (F3). The seed
+            // itself is NOT stored: until this change it was written to EncryptedMasterKeyBlob (#471),
+            // which was mnemonic-equivalent custody, and only restored wallets carried it.
+            var derivedKeys = await _purposeKeys.DeriveAsync(
+                address, algorithm, mnemonic, passphrase, keyId, cancellationToken);
+
+            // SEC-016 design 3.1: the slot-110 envelope-encryption key and its binding, as creation does.
+            // A hybrid companion derives the same KEM key as its classical half (same phrase, same path,
+            // same HKDF info); each half carries its own binding, to its own address.
+            var envelopeKey = await _envelopeKeys.DeriveAsync(
+                address, algorithm, primaryPrivateKey, mnemonic, passphrase, keyId, keyVersion: 1, cancellationToken);
+
+            var wallet = new WalletEntity
+            {
+                Address = address,
+                PublicKey = Convert.ToBase64String(primaryPublicKey),
+                EncryptedPrivateKey = encryptedKey,
+                EncryptionKeyId = keyId,
+                DerivedKeys = derivedKeys.ToList(),
+                EncryptionKeys = envelopeKey is null ? new List<WalletEncryptionKey>() : [envelopeKey],
+                Algorithm = algorithm,
+                Owner = owner,
+                Tenant = tenant,
+                Name = name,
+                Status = WalletStatus.Active,
+                CreatedAt = DateTime.UtcNow,
+                LastAccessedAt = DateTime.UtcNow,
+                Metadata = metadata
+            };
+
+            await _repository.AddAsync(wallet, cancellationToken);
+            return wallet;
+        }
+        finally
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(primaryPrivateKey);
+        }
     }
 
     /// <summary>
@@ -1158,7 +1182,7 @@ public class WalletManager : IWalletService
 
             byte[] privateKey;
             string algorithm;
-            if (wrapAlgorithm is not null && UsesEnvelopeKey(wallet, wrapAlgorithm))
+            if (UsesEnvelopeKey(wallet, wrapAlgorithm, keyVersion))
             {
                 var key = await _envelopeKeys.GetPrivateAsync(wallet.Address, keyVersion ?? 1, cancellationToken);
                 privateKey = key.PrivateKey;
@@ -1196,8 +1220,17 @@ public class WalletManager : IWalletService
     /// True when a wrap recorded as <paramref name="wrapAlgorithm"/> is opened with the wallet's
     /// envelope-encryption key rather than its primary key. See <see cref="DecryptPayloadAsync(string, byte[], string?, int?, CancellationToken)"/>.
     /// </summary>
-    internal static bool UsesEnvelopeKey(WalletEntity wallet, string wrapAlgorithm)
+    internal static bool UsesEnvelopeKey(WalletEntity wallet, string? wrapAlgorithm, int? keyVersion)
     {
+        if (wrapAlgorithm is null)
+        {
+            // Legacy: no recorded algorithm means the wallet's own key. A key version names an
+            // envelope-encryption key, which a legacy request cannot be asking for.
+            if (keyVersion is not null)
+                throw new ArgumentException("A key version applies only to a key-encapsulation wrap.", nameof(keyVersion));
+            return false;
+        }
+
         var recorded = Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(wrapAlgorithm);
         var own = Sorcha.Cryptography.Utilities.AlgorithmRegistry.Resolve(wallet.Algorithm);
 
@@ -1206,6 +1239,16 @@ public class WalletManager : IWalletService
             // A standalone KEM wallet: its primary key is the key the wrap was made to.
             return !(own.Network == recorded.Network);
         }
+
+        // Not a KEM wrap: refuse a key version rather than ignore it.
+        if (keyVersion is not null)
+            throw new ArgumentException(
+                $"A key version applies only to a key-encapsulation wrap, not '{wrapAlgorithm}'.", nameof(keyVersion));
+
+        // A signing-only algorithm (ML-DSA, SLH-DSA) cannot have wrapped anything, even the wallet's own.
+        if ((recorded.Purpose & Sorcha.Cryptography.Utilities.AlgorithmPurpose.KeyEncapsulation) == 0)
+            throw new ArgumentException(
+                $"'{wrapAlgorithm}' is a signature algorithm; no payload key can be wrapped to it.", nameof(wrapAlgorithm));
 
         if (recorded.Network != own.Network)
         {

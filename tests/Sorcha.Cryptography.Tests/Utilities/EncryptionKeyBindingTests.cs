@@ -20,8 +20,8 @@ public class EncryptionKeyBindingTests
     public static TheoryData<WalletNetworks> Signers() => new()
     {
         WalletNetworks.ED25519,
-        WalletNetworks.NISTP256,
         WalletNetworks.ML_DSA_65,
+        WalletNetworks.SLH_DSA_128s,
     };
 
     private sealed record Party(string Address, WalletNetworks Network, byte[] SigningPrivate, byte[] SigningPublic, byte[] Kem);
@@ -35,13 +35,13 @@ public class EncryptionKeyBindingTests
     }
 
     private static Task<byte[]> SignAsync(Party signer, string address, byte[] kem, int keyVersion = 1) =>
-        EncryptionKeyBinding.SignAsync(Crypto, address, AlgorithmMapper.ToAlgorithmName(signer.Network),
-            signer.SigningPrivate, "ML-KEM-768", keyVersion, kem);
+        Task.FromResult(EncryptionKeyBinding.Sign(address, AlgorithmMapper.ToAlgorithmName(signer.Network),
+            signer.SigningPrivate, "ML-KEM-768", keyVersion, kem));
 
     private static Task<EncryptionKeyBindingResult> VerifyAsync(
         string address, Party signer, byte[] kem, byte[] signature, int keyVersion = 1, string encryptionAlgorithm = "ML-KEM-768") =>
-        EncryptionKeyBinding.VerifyAsync(Crypto, address, AlgorithmMapper.ToAlgorithmName(signer.Network),
-            signer.SigningPublic, encryptionAlgorithm, keyVersion, kem, signature);
+        Task.FromResult(EncryptionKeyBinding.Verify(address, AlgorithmMapper.ToAlgorithmName(signer.Network),
+            signer.SigningPublic, encryptionAlgorithm, keyVersion, kem, signature));
 
     // ── The construction is pinned ────────────────────────────────────────────────────────────────
 
@@ -179,8 +179,8 @@ public class EncryptionKeyBindingTests
     {
         var victim = await NewPartyAsync(WalletNetworks.ED25519);
 
-        (await EncryptionKeyBinding.VerifyAsync(Crypto, victim.Address, "ML-KEM-768", victim.SigningPublic,
-                "ML-KEM-768", 1, victim.Kem, new byte[64]))
+        EncryptionKeyBinding.Verify(victim.Address, "ML-KEM-768", victim.SigningPublic,
+                "ML-KEM-768", 1, victim.Kem, new byte[64])
             .Should().Be(EncryptionKeyBindingResult.SigningAlgorithmNotAccepted);
     }
 
@@ -193,6 +193,53 @@ public class EncryptionKeyBindingTests
 
         (await VerifyAsync(victim.Address, victim, victim.Kem, new byte[64], keyVersion: keyVersion))
             .Should().Be(EncryptionKeyBindingResult.Malformed);
+    }
+
+    // ── Review finding A: an ordinary signature over the digest must never verify as a binding ─────
+
+    [Theory]
+    [MemberData(nameof(Signers))]
+    public async Task AGenericSignatureOverTheDigestOrItsPreimage_DoesNotVerifyAsABinding(WalletNetworks network)
+    {
+        // What any sign endpoint produces: the crypto module's ordinary signature, over the digest
+        // (prehashed) or over SHA-256 of the preimage (not prehashed: the digest again).
+        var victim = await NewPartyAsync(network);
+        var attacker = await NewPartyAsync(network);
+        var digest = EncryptionKeyBinding.ComputeDigest(victim.Address, "ML-KEM-768", 1, attacker.Kem);
+
+        var generic = (await Crypto.SignAsync(digest, (byte)network, victim.SigningPrivate)).Value!;
+
+        (await VerifyAsync(victim.Address, victim, attacker.Kem, generic))
+            .Should().Be(EncryptionKeyBindingResult.SignatureInvalid, "only a context signature is a binding");
+    }
+
+    [Fact]
+    public async Task ANistP256Wallet_CannotBind()
+    {
+        var p256 = await NewPartyAsync(WalletNetworks.NISTP256);
+
+        EncryptionKeyBinding.CanBind(AlgorithmRegistry.Resolve("NISTP256")).Should().BeFalse();
+        var sign = () => EncryptionKeyBinding.Sign(p256.Address, "NISTP256", p256.SigningPrivate, "ML-KEM-768", 1, p256.Kem);
+        sign.Should().Throw<ArgumentException>();
+        (await VerifyAsync(p256.Address, p256, p256.Kem, new byte[64]))
+            .Should().Be(EncryptionKeyBindingResult.SigningAlgorithmNotAccepted);
+    }
+
+    [Fact]
+    public void ContextSignatures_Ed25519ctx_MatchesRfc8032TestVector()
+    {
+        // RFC 8032 §7.2, Ed25519ctx, context "foo": an independent check that Ed25519 binding
+        // signatures are genuine Ed25519ctx, not pure Ed25519.
+        var seed = Convert.FromHexString("0305334e381af78f141cb666f6199f57bc3495335a256a95bd2a55bf546663f6");
+        var publicKey = Convert.FromHexString("dfc9425e4f968f7f0c29f0259cf5f9aed6851c2bb4ad8bfb860cfee0ab248292");
+        var message = Convert.FromHexString("f726936d19c800494e3fdaff20b276a8");
+        var expected = Convert.FromHexString(
+            "55a4cc2f70a54e04288c5f4cd1e45a7bb520b36292911876cada7323198dd87a"
+            + "8b36950b95130022907a7fb7c4e9b2d5f6cca685a587b4b21f4b888e4e7edb0d");
+
+        ContextSignatures.Sign(WalletNetworks.ED25519, message, seed, "foo"u8.ToArray()).Value.Should().Equal(expected);
+        ContextSignatures.Verify(WalletNetworks.ED25519, message, expected, publicKey, "foo"u8.ToArray()).Should().BeTrue();
+        ContextSignatures.Verify(WalletNetworks.ED25519, message, expected, publicKey, "bar"u8.ToArray()).Should().BeFalse();
     }
 
     // ── Versioned KEM derivation (rotation, settled 2026-12-31) ──────────────────────────────────

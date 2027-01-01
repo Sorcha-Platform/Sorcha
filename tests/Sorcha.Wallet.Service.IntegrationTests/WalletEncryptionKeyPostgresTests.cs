@@ -96,7 +96,7 @@ public sealed class WalletEncryptionKeyPostgresTests : IAsyncLifetime
             NullLogger<WalletManager>.Instance,
             Mock.Of<IRecoveryKeyService>(),
             purposeKeyCustodian: new PurposeKeyCustodian(kms, repository, new WalletServicePurposeKeyPlan()),
-            envelopeKeyCustodian: new EnvelopeKeyCustodian(kms, repository, transactions));
+            envelopeKeyCustodian: new EnvelopeKeyCustodian(kms, repository));
         return new Node(db, repository, manager, saves);
     }
 
