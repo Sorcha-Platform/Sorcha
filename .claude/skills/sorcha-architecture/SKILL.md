@@ -97,7 +97,7 @@ Private register invitation system using cryptographic envelopes (source-org sig
 
 ### Crypto Flow
 
-1. **Create**: Serialize payload → `GET /wallets/{target}/encryption-key` → verify the key binding locally (`EncryptionKeyBinding.Verify`) → wrap v2 to the KEM key with the reserved context `PayloadKeyWrap.RegisterInvitationContext` → sign encrypted blob with the source org wallet → base64 envelope token (v2). A target with no envelope key (P-256, KMS-resident) or an unbound key is refused (`KeyWrapEligibility.NoEnvelopeKey`) — never a classical wrap.
+1. **Create**: Serialize payload → `GET /wallets/{target}/encryption-key` → verify the key binding locally (`EncryptionKeyBinding.Verify`) → wrap v2 to the KEM key with the reserved context `PayloadKeyWrap.RegisterInvitationContext` → sign `"sorcha:register-invitation:v2"␟alg␟kv␟` + encrypted blob with the source org wallet → base64 envelope token (v2; only v2 is minted). A target with no envelope key (P-256, KMS-resident) or an unbound key is refused (`KeyWrapEligibility.NoEnvelopeKey`) — never a classical wrap.
 2. **Accept**: Decode token → verify sender signature → decrypt with target wallet (v2: `DecryptWrappedKeyAsync` with `alg`/`kv`, wrap version 2 and the invitation context; v1: the legacy signing-key path) → validate nonce/expiry/target → create `SubscriptionType.Invited` subscription
 
 ---

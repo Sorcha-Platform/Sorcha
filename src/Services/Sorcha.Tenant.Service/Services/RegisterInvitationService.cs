@@ -117,7 +117,8 @@ public partial class RegisterInvitationService : IRegisterInvitationService
             throw new InvalidOperationException("A pending invitation already exists for this register and target organization.");
 
         // Resolve target org wallet address from DID
-        var targetWalletAddress = targetDid.Locator;
+        // The address the payload is wrapped to; the acceptor derives it the same way (one helper).
+        var targetWalletAddress = WrapRecipientAddress(request.TargetOrgDid);
 
         // Verify target org wallet exists
         WalletInfo? targetWallet;
@@ -191,19 +192,22 @@ public partial class RegisterInvitationService : IRegisterInvitationService
             throw new InvalidOperationException($"Failed to encrypt the invitation: {wrap.Status}");
         var encryptedPayload = wrap.Value;
 
-        // Sign the encrypted payload with source org's wallet (hex-encoded for SignDataAsync)
-        var encryptedHex = Convert.ToHexString(encryptedPayload).ToLowerInvariant();
+        // Sign the token version, key algorithm, key version and encrypted payload with the source org's
+        // wallet (hex-encoded for SignDataAsync), so none of them can be altered in transit.
+        var algorithm = AlgorithmRegistry.Resolve(encryptionKey.Algorithm).CanonicalName;
         var signResult = await _walletClient.SignDataAsync(
-            sourceOrg.WalletAddress, encryptedHex, ct);
+            sourceOrg.WalletAddress,
+            SigningInputHex(InvitationTokenVersionKem, algorithm, encryptionKey.KeyVersion, encryptedPayload),
+            ct);
 
-        // Build token envelope
+        // Build token envelope. Only version 2 is ever minted; version 1 is accepted, never produced.
         var envelope = new InvitationTokenEnvelope
         {
             Version = InvitationTokenVersionKem,
             Signature = Convert.ToBase64String(signResult.Signature),
             EncryptedPayload = Convert.ToBase64String(encryptedPayload),
             Sender = payload.SourceOrgDid,
-            Algorithm = AlgorithmRegistry.Resolve(encryptionKey.Algorithm).CanonicalName,
+            Algorithm = algorithm,
             KeyVersion = encryptionKey.KeyVersion
         };
 
@@ -268,8 +272,9 @@ public partial class RegisterInvitationService : IRegisterInvitationService
         // the legacy decrypt-only path. Version 2 must name the KEM key it was wrapped to.
         if (envelope.Version is not (InvitationTokenVersionLegacy or InvitationTokenVersionKem))
             throw new ArgumentException($"Unsupported token version: {envelope.Version}");
-        if (envelope.Version == InvitationTokenVersionKem && string.IsNullOrEmpty(envelope.Algorithm))
-            throw new ArgumentException("A version 2 invitation token must record the key algorithm it was wrapped to.");
+        if (envelope.Version == InvitationTokenVersionKem
+            && (string.IsNullOrEmpty(envelope.Algorithm) || envelope.KeyVersion is null))
+            throw new ArgumentException("A version 2 invitation token must record the key algorithm and key version it was wrapped to.");
 
         // Verify source org DID format
         if (!SorchaDidIdentifier.TryParse(envelope.Sender, out var senderDid)
@@ -283,10 +288,12 @@ public partial class RegisterInvitationService : IRegisterInvitationService
         var senderWallet = await _walletClient.GetWalletAsync(senderDid.Locator, ct)
             ?? throw new InvalidOperationException("Source organization wallet not found. Invitation may be from an unknown org.");
 
-        // VerifySignatureAsync takes base64-encoded strings; data was signed as hex
-        var encryptedHex = Convert.ToHexString(encryptedPayload).ToLowerInvariant();
+        // VerifySignatureAsync takes base64-encoded strings; data was signed as hex. A v2 signature
+        // covers the version, algorithm and key version too; a v1 signature covers the payload only.
         var signatureValid = await _walletClient.VerifySignatureAsync(
-            senderWallet.PublicKey, encryptedHex, envelope.Signature, senderWallet.Algorithm, ct);
+            senderWallet.PublicKey,
+            SigningInputHex(envelope.Version, envelope.Algorithm, envelope.KeyVersion, encryptedPayload),
+            envelope.Signature, senderWallet.Algorithm, ct);
 
         if (!signatureValid)
             throw new InvalidOperationException("Invitation signature verification failed. Token may have been tampered with.");
@@ -303,7 +310,8 @@ public partial class RegisterInvitationService : IRegisterInvitationService
         {
             decryptedBytes = envelope.Version == InvitationTokenVersionKem
                 ? await _walletClient.DecryptWrappedKeyAsync(
-                    targetOrg.WalletAddress, encryptedPayload, envelope.Algorithm, envelope.KeyVersion,
+                    WrapRecipientAddress(SorchaDidIdentifier.FromOrganization(targetOrg.WalletAddress).ToString()),
+                    encryptedPayload, envelope.Algorithm, envelope.KeyVersion,
                     PayloadKeyWrap.Version2, PayloadKeyWrap.RegisterInvitationContext, cancellationToken: ct)
                 : await _walletClient.DecryptPayloadAsync(
                     targetOrg.WalletAddress, encryptedPayload, ct);
@@ -528,6 +536,37 @@ public partial class RegisterInvitationService : IRegisterInvitationService
         var org = await _dbContext.Organizations
             .FirstOrDefaultAsync(o => o.WalletAddress == walletAddress, ct);
         return org?.Id ?? Guid.Empty;
+    }
+
+    /// <summary>
+    /// The wallet address an invitation payload is wrapped to (and its v2 wrap is bound to), from the
+    /// target organisation's DID. The sender (from the request's DID) and the acceptor (from the DID of
+    /// its own wallet) both derive it here, so a representation difference cannot make a token they
+    /// both agree on unopenable.
+    /// </summary>
+    internal static string WrapRecipientAddress(string targetOrgDid)
+    {
+        if (!SorchaDidIdentifier.TryParse(targetOrgDid, out var did) || did.Type != SorchaDidType.Organization)
+            throw new ArgumentException("Target must be a valid organization DID (did:sorcha:org:{address}).");
+        return did.Locator;
+    }
+
+    /// <summary>
+    /// The hex-encoded bytes a token's signature covers. Version 1 (legacy, accept-only): the encrypted
+    /// payload. Version 2: <c>"sorcha:register-invitation:v2" 0x1F alg 0x1F kv 0x1F</c> then the encrypted
+    /// payload, so the recorded key algorithm and version are signed with it.
+    /// </summary>
+    internal static string SigningInputHex(int version, string? algorithm, int? keyVersion, byte[] encryptedPayload)
+    {
+        if (version == InvitationTokenVersionLegacy)
+            return Convert.ToHexString(encryptedPayload).ToLowerInvariant();
+
+        var header = Encoding.UTF8.GetBytes(
+            $"sorcha:register-invitation:v{version}\u001F{algorithm}\u001F{keyVersion?.ToString(System.Globalization.CultureInfo.InvariantCulture)}\u001F");
+        var input = new byte[header.Length + encryptedPayload.Length];
+        header.CopyTo(input, 0);
+        encryptedPayload.CopyTo(input, header.Length);
+        return Convert.ToHexString(input).ToLowerInvariant();
     }
 
     private static byte[]? DecodeBase64OrNull(string? value)

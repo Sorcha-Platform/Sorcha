@@ -125,8 +125,11 @@ public class RegisterInvitationServiceTests : IDisposable
                 throw new InvalidOperationException("Cannot decrypt");
             });
 
+        // The "signature" is bound to what was signed: Verify succeeds only for data Sign saw, so a test
+        // that alters a signed field of the token sees the verification fail (SEC-016 PR 9c review).
         _walletClientMock.Setup(w => w.SignDataAsync(
                 SourceWalletAddress, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<string, string, CancellationToken>((_, data, _) => _signedInputs.Add(data))
             .ReturnsAsync(new WalletSignResult
             {
                 Signature = Encoding.UTF8.GetBytes("test-signature"),
@@ -138,7 +141,7 @@ public class RegisterInvitationServiceTests : IDisposable
         _walletClientMock.Setup(w => w.VerifySignatureAsync(
                 "sourcePublicKeyBase64", It.IsAny<string>(), It.IsAny<string>(),
                 "ED25519", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
+            .ReturnsAsync((string _, string data, string _, string _, CancellationToken _) => _signedInputs.Contains(data));
     }
 
     /// <summary>What the target's Wallet Service holds: its bound envelope key, and the real v2 unwrap.</summary>
@@ -190,6 +193,8 @@ public class RegisterInvitationServiceTests : IDisposable
                 });
         }
     }
+
+    private readonly HashSet<string> _signedInputs = new(StringComparer.Ordinal);
 
     public void Dispose() => _dbContext.Dispose();
 
@@ -569,18 +574,72 @@ public class RegisterInvitationServiceTests : IDisposable
             ExpiresAt = DateTimeOffset.UtcNow.AddDays(7),
             Nonce = Guid.NewGuid().ToString()
         };
+        var legacyEncrypted = Encoding.UTF8.GetBytes(
+            "encrypted:" + Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload))));
+        _signedInputs.Add(Convert.ToHexString(legacyEncrypted).ToLowerInvariant()); // v1 signed the payload only
         var legacyToken = EncodeToken(new InvitationTokenEnvelope
         {
             Version = 1,
             Signature = Convert.ToBase64String(Encoding.UTF8.GetBytes("test-signature")),
-            EncryptedPayload = Convert.ToBase64String(Encoding.UTF8.GetBytes(
-                "encrypted:" + Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload))))),
+            EncryptedPayload = Convert.ToBase64String(legacyEncrypted),
             Sender = payload.SourceOrgDid
         });
 
         var result = await _service.AcceptAsync(_targetOrgId, new AcceptInvitationRequest { InvitationToken = legacyToken }, _userId);
 
         result.RegisterId.Should().Be(ValidRegisterId);
+    }
+
+    [Theory]
+    [InlineData("kv")]
+    [InlineData("alg")]
+    [InlineData("v")]
+    public async Task AcceptAsync_AV2TokenWhoseSignedFieldsWereAltered_FailsSignatureVerification(string field)
+    {
+        // The v2 signature covers v, alg and kv as well as the payload.
+        SetupWalletMocks();
+        var invitation = await _service.CreateAsync(_sourceOrgId, new CreateRegisterInvitationRequest
+        {
+            RegisterId = ValidRegisterId,
+            TargetOrgDid = $"did:sorcha:org:{TargetWalletAddress}"
+        }, _userId);
+        var envelope = DecodeToken(invitation.InvitationToken);
+        var altered = field switch
+        {
+            "kv" => envelope with { KeyVersion = 2 },
+            "alg" => envelope with { Algorithm = "ML_KEM_768" },
+            _ => envelope with { Version = 1 }
+        };
+
+        var act = () => _service.AcceptAsync(_targetOrgId, new AcceptInvitationRequest { InvitationToken = EncodeToken(altered) }, _userId);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*signature verification failed*");
+    }
+
+    [Fact]
+    public void WrapRecipientAddress_IsTheOrgDidsLocator_ForSenderAndAcceptorAlike()
+    {
+        var fromRequest = RegisterInvitationService.WrapRecipientAddress($"did:sorcha:org:{TargetWalletAddress}");
+        var fromAcceptor = RegisterInvitationService.WrapRecipientAddress(
+            Sorcha.Register.Models.SorchaDidIdentifier.FromOrganization(TargetWalletAddress).ToString());
+
+        fromRequest.Should().Be(TargetWalletAddress).And.Be(fromAcceptor);
+    }
+
+    [Fact]
+    public async Task AcceptAsync_AVersion2TokenThatNamesNoKeyVersion_IsRefused()
+    {
+        SetupWalletMocks();
+        var invitation = await _service.CreateAsync(_sourceOrgId, new CreateRegisterInvitationRequest
+        {
+            RegisterId = ValidRegisterId,
+            TargetOrgDid = $"did:sorcha:org:{TargetWalletAddress}"
+        }, _userId);
+        var stripped = EncodeToken(DecodeToken(invitation.InvitationToken) with { KeyVersion = null });
+
+        var act = () => _service.AcceptAsync(_targetOrgId, new AcceptInvitationRequest { InvitationToken = stripped }, _userId);
+
+        await act.Should().ThrowAsync<ArgumentException>().WithMessage("*key version*");
     }
 
     [Fact]
