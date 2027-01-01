@@ -158,6 +158,21 @@ A wallet holds **one signing key** (as today) **plus one encryption key**:
 - The X25519 conversion moves to a `LegacyEnvelopeDecryptor` with **no** encrypt path. The CI check
   forbids `EncryptED25519Async` and `EncryptNISTP256Async` outside it.
 
+**As built (PR 9):**
+- `Sorcha.Cryptography.Core.PayloadKeyWrap` is the one definition. The AAD is encoded as
+  `UTF-8(groupId) ‖ 0x1F ‖ UTF-8(walletAddress)`; the unit separator makes the concatenation unambiguous,
+  as in the binding digest. Both strings are the **recorded** ledger values, verbatim (recipients are
+  deduplicated case-insensitively, so a re-cased address would not open). The recorded algorithm stays
+  the enum spelling `ML_KEM_768`.
+- Dispatch is on **(wrapVersion, algorithm)**. ML-KEM wraps written before PR 9 carry no `wrapVersion`
+  (the KEM secret used directly, no context); they stay decryptable through the v1 path. Only v2 is
+  produced for ML-KEM. An unknown `wrapVersion`, or a v2 wrap without its group, is refused.
+- `LegacyEnvelopeDecryptor` holds the classical **decrypt** (Ed25519 sealed box, P-256 ECIES) and is on
+  the boundary list as B11. The classical **encrypt** arms stay in `CryptoModule` (on the ratchet),
+  because a register that opts into `AllowClassicalKeyWrap` (§3.4) must still be able to wrap to a
+  classical key, and `PayloadManager` / `RecoveryKeyService` still call them. With the refusal policy
+  (§3.4) in place, nothing under the default policy reaches them for a payload key.
+
 ### 3.4 Refusal, not downgrade
 
 `ActionExecutionService` refuses when any disclosed recipient lacks an encryption key whose algorithm the

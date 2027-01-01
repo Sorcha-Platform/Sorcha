@@ -434,6 +434,8 @@ public class WalletServiceClient : IWalletServiceClient
         byte[] wrappedKey,
         string? wrapAlgorithm,
         int? keyVersion,
+        int? wrapVersion,
+        string? groupId,
         string? delegationToken = null,
         CancellationToken cancellationToken = default)
     {
@@ -451,6 +453,8 @@ public class WalletServiceClient : IWalletServiceClient
             };
             if (wrapAlgorithm is not null) requestBody["algorithm"] = wrapAlgorithm;
             if (keyVersion is not null) requestBody["keyVersion"] = keyVersion.Value;
+            if (wrapVersion is not null) requestBody["wrapVersion"] = wrapVersion.Value;
+            if (groupId is not null) requestBody["groupId"] = groupId;
             if (delegationToken is not null) requestBody["delegationToken"] = delegationToken;
 
             var response = await _httpClient.PostAsJsonAsync(

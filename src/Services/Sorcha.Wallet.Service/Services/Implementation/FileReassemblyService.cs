@@ -384,12 +384,18 @@ public sealed class FileReassemblyService : IFileReassemblyService
                 {
                     // SEC-016: the wrap's recorded algorithm chooses the private key (KEM wraps open
                     // with the envelope-encryption key, legacy wraps with the wallet's own key).
+                    // A v2 wrap is bound to the group and the RECORDED address, passed verbatim.
                     symmetricKey = await _walletManager.DecryptPayloadAsync(
                         walletAddress, encryptedSymKey,
                         wkElement.TryGetProperty("algorithm", out var algEl) && algEl.ValueKind == JsonValueKind.String
                             ? algEl.GetString() : null,
                         wkElement.TryGetProperty("keyVersion", out var kvEl) && kvEl.ValueKind == JsonValueKind.Number
                             ? kvEl.GetInt32() : null,
+                        wkElement.TryGetProperty("wrapVersion", out var wvEl) && wvEl.ValueKind == JsonValueKind.Number
+                            ? wvEl.GetInt32() : null,
+                        groupElement.TryGetProperty("groupId", out var gidEl) && gidEl.ValueKind == JsonValueKind.String
+                            ? gidEl.GetString() : null,
+                        recordedWalletAddress: wkAddress,
                         ct);
                 }
                 catch (Exception ex)

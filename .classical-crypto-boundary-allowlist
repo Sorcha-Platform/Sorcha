@@ -39,3 +39,4 @@ src/Services/Sorcha.Tenant.Service/Trust/InternalCaTrustProvider.cs|B6|tenant X.
 src/Services/Sorcha.Tenant.Service/Trust/TenantCrlBuilder.cs|B6|CRL signing, ES256
 src/Services/Sorcha.Tenant.Service/Models/OrgCertificate.cs|B6|org certificate algorithm label (X.509)
 src/Providers/Sorcha.Wallet.Providers.Azure/AzureSigningProvider.cs|B9|Azure Key Vault KMS capability check (P-256 only)
+src/Common/Sorcha.Cryptography/Core/LegacyEnvelopeDecryptor.cs|B11|legacy DECRYPT-ONLY unwrap of X25519 sealed-box / P-256 ECIES wraps made before the PQC cut-over (no encrypt member; pinned by PayloadKeyWrapTests)

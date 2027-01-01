@@ -295,7 +295,10 @@ public static class WalletEndpoints
                 + "(the wrap's recorded algorithm) and `keyVersion` choose the private key: a key-encapsulation "
                 + "algorithm (ML-KEM-768 / ML_KEM_768) opens with the wallet's slot-110 envelope-encryption key, "
                 + "a signing algorithm (ED25519, NISTP256) with the wallet's own key. Omitted: the wallet's own key. "
-                + "409 when the wallet holds no envelope key at that version.")
+                + "409 when the wallet holds no envelope key at that version. Optional `wrapVersion` (the recorded "
+                + "construction; absent or 1 = v1) and `groupId`: a v2 ML-KEM wrap is bound to its group and to the "
+                + "route address (pass the recorded wrappedKeys[].walletAddress verbatim), and needs `groupId`. An "
+                + "unknown wrap version is 400.")
             .Produces<DecryptPayloadResponse>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status409Conflict)
             .ProducesValidationProblem()
@@ -1374,12 +1377,17 @@ public static class WalletEndpoints
 
             var encryptedPayload = Convert.FromBase64String(request.EncryptedPayload);
 
-            // SEC-016: the wrap's recorded algorithm chooses the private key. Absent = legacy path.
+            // SEC-016: the wrap's recorded algorithm chooses the private key (absent = legacy path), and
+            // its recorded wrap version the construction. A v2 wrap is bound to the group and to the
+            // route's address, which callers pass as the recorded wrappedKeys[].walletAddress.
             var decryptedPayload = await walletManager.DecryptPayloadAsync(
                 address,
                 encryptedPayload,
                 request.Algorithm,
                 request.KeyVersion,
+                request.WrapVersion,
+                request.GroupId,
+                recordedWalletAddress: address,
                 cancellationToken);
 
             var response = new DecryptPayloadResponse
@@ -1410,14 +1418,19 @@ public static class WalletEndpoints
                 Status = StatusCodes.Status400BadRequest
             });
         }
-        catch (ArgumentException ex) when (ex.ParamName is "wrapAlgorithm" or "keyVersion")
+        catch (ArgumentException ex) when (ex.ParamName is "wrapAlgorithm" or "keyVersion" or "wrapVersion" or "groupId")
         {
+            var (title, detail) = ex.ParamName switch
+            {
+                "keyVersion" => ("Key Version Not Applicable", "A key version applies only to a key-encapsulation (ML-KEM) wrap"),
+                "wrapVersion" => ("Unsupported Wrap", "The recorded wrap version is not supported, or does not match the recorded algorithm"),
+                "groupId" => ("Group Id Required", "A version 2 wrap is bound to its disclosure group; groupId is required"),
+                _ => ("Algorithm Mismatch", "The recorded wrap algorithm does not name a key this wallet can decrypt with")
+            };
             return Results.BadRequest(new ProblemDetails
             {
-                Title = ex.ParamName == "keyVersion" ? "Key Version Not Applicable" : "Algorithm Mismatch",
-                Detail = ex.ParamName == "keyVersion"
-                    ? "A key version applies only to a key-encapsulation (ML-KEM) wrap"
-                    : "The recorded wrap algorithm does not name a key this wallet can decrypt with",
+                Title = title,
+                Detail = detail,
                 Status = StatusCodes.Status400BadRequest
             });
         }

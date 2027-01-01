@@ -108,4 +108,44 @@ public class BuildEncryptedActionTransactionEnvelopeTests
         group.GetProperty("wrappedKeys")[0].GetProperty("walletAddress").GetString()
             .Should().Be("wallet-recipient-1");
     }
+    [Fact]
+    public void SerializeWrappedKey_V1_KeepsItsExactBytes()
+    {
+        // SEC-016 PR 9: the v2 fields are omit-when-null, so a v1 (classical) wrap serialises exactly as
+        // it always has. Pinned as bytes, because CanonicalJsonOptions alone would write "wrapVersion":null.
+        var v1 = new WrappedKey { WalletAddress = "w1", EncryptedKey = [1, 2, 3], Algorithm = WalletNetworks.ED25519 };
+
+        var json = JsonSerializer.Serialize(
+            TransactionBuilderServiceExtensions.SerializeWrappedKey(v1), TransactionBuilderServiceExtensions.CanonicalJsonOptions);
+
+        json.Should().Be("{\"walletAddress\":\"w1\",\"encryptedKey\":\"AQID\",\"algorithm\":\"ED25519\"}");
+    }
+
+    [Fact]
+    public void SerializeWrappedKey_V2_RecordsItsWrapAndKeyVersion()
+    {
+        var v2 = new WrappedKey
+        {
+            WalletAddress = "w1", EncryptedKey = [1, 2, 3], Algorithm = WalletNetworks.ML_KEM_768, WrapVersion = 2, KeyVersion = 1
+        };
+        var noKeyVersion = new WrappedKey
+        {
+            WalletAddress = "w1", EncryptedKey = [1, 2, 3], Algorithm = WalletNetworks.ML_KEM_768, WrapVersion = 2
+        };
+
+        JsonSerializer.Serialize(TransactionBuilderServiceExtensions.SerializeWrappedKey(v2), TransactionBuilderServiceExtensions.CanonicalJsonOptions)
+            .Should().Be("{\"walletAddress\":\"w1\",\"encryptedKey\":\"AQID\",\"algorithm\":\"ML_KEM_768\",\"wrapVersion\":2,\"keyVersion\":1}");
+        JsonSerializer.Serialize(TransactionBuilderServiceExtensions.SerializeWrappedKey(noKeyVersion), TransactionBuilderServiceExtensions.CanonicalJsonOptions)
+            .Should().Be("{\"walletAddress\":\"w1\",\"encryptedKey\":\"AQID\",\"algorithm\":\"ML_KEM_768\",\"wrapVersion\":2}");
+    }
+
+    [Fact]
+    public void SerializeWrappedKey_AKeyVersionWithoutAWrapVersion_IsRefused()
+    {
+        var invalid = new WrappedKey { WalletAddress = "w1", EncryptedKey = [1], Algorithm = WalletNetworks.ED25519, KeyVersion = 1 };
+
+        var act = () => TransactionBuilderServiceExtensions.SerializeWrappedKey(invalid);
+
+        act.Should().Throw<InvalidOperationException>();
+    }
 }

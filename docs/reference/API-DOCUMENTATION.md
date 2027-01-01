@@ -1700,6 +1700,13 @@ signing algorithm, or no algorithm, opens with the wallet's own key (legacy); an
 algorithm, or an unknown name, is 400. `POST /api/v1/wallets/{address}/decapsulate` always uses the
 envelope key and accepts the same optional `keyVersion`.
 
+**SEC-016 PR 9: wrap v2.** `/decrypt` also takes optional `wrapVersion` (the recorded
+`wrappedKeys[].wrapVersion`; absent or 1 = v1) and `groupId` (the recorded `encryptedPayloads[].groupId`).
+A v2 wrap (`wrapVersion: 2`, ML-KEM only) is bound to its group and to the route's address, which must be
+the recorded `wrappedKeys[].walletAddress` verbatim; `groupId` is required for it. An unknown wrap version,
+a v2 wrap without `groupId`, or a v2 wrap under a non-KEM algorithm is 400. New action envelopes record
+`wrapVersion` and `keyVersion` on ML-KEM entries only; classical entries are unchanged.
+
 #### 5. Provision Org Master Key (Feature 083)
 
 ```http

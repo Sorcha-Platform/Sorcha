@@ -138,8 +138,7 @@ public class MixedAlgorithmEncryptionTests
             var (privateKey, algorithm) = privateKeys[wrappedKey.WalletAddress];
 
             // Unwrap the symmetric key
-            var unwrapResult = await _cryptoModule.DecryptAsync(
-                wrappedKey.EncryptedKey, (byte)algorithm, privateKey);
+            var unwrapResult = await UnwrapAsync(wrappedKey, privateKey, algorithm, TestGroupId);
             unwrapResult.IsSuccess.Should().BeTrue(
                 $"Key unwrap should succeed for {wrappedKey.WalletAddress} ({algorithm}), " +
                 $"but got: {unwrapResult.ErrorMessage}");
@@ -273,8 +272,7 @@ public class MixedAlgorithmEncryptionTests
 
         // Unwrap the symmetric key
         var wrappedKey = encryptedGroup.WrappedKeys[0];
-        var unwrapResult = await _cryptoModule.DecryptAsync(
-            wrappedKey.EncryptedKey, (byte)algorithm, privateKey);
+        var unwrapResult = await UnwrapAsync(wrappedKey, privateKey, algorithm, encryptedGroup.GroupId);
         unwrapResult.IsSuccess.Should().BeTrue(
             $"Key unwrap should succeed for {algorithm}, but got: {unwrapResult.ErrorMessage}");
 
@@ -314,4 +312,20 @@ public class MixedAlgorithmEncryptionTests
     }
 
     #endregion
+    /// <summary>
+    /// Opens a wrapped key as a reader does: by its recorded wrap version. SEC-016 PR 9 made every
+    /// ML-KEM-768 wrap v2 (bound to its group and recipient); classical wraps stay v1. These tests
+    /// previously opened the ML-KEM wrap with <c>CryptoModule.DecryptAsync</c>, the v1 construction.
+    /// </summary>
+    private async Task<CryptoResult<byte[]>> UnwrapAsync(WrappedKey wrappedKey, byte[] privateKey, WalletNetworks algorithm, string groupId)
+    {
+        if (algorithm == WalletNetworks.ML_KEM_768)
+        {
+            wrappedKey.WrapVersion.Should().Be(2, "every new ML-KEM-768 wrap is v2");
+            return PayloadKeyWrap.UnwrapV2(new PqcEncapsulationProvider(), wrappedKey.EncryptedKey, privateKey, groupId, wrappedKey.WalletAddress);
+        }
+
+        wrappedKey.WrapVersion.Should().BeNull("a classical wrap is v1, unchanged");
+        return await _cryptoModule.DecryptAsync(wrappedKey.EncryptedKey, (byte)algorithm, privateKey);
+    }
 }

@@ -442,6 +442,26 @@ companion, soft-deleted reactivation) and stored encrypted; the service keeps no
   Service's `StateReconstructionService` (via `IWalletServiceClient.DecryptWrappedKeyAsync`) pass the
   recorded algorithm. `POST /{address}/decapsulate` always opens with the envelope key (optional
   `keyVersion`). Private keys and the decapsulated shared secret are zeroed after use.
+- **Wrap v2 (SEC-016 PR 9, design §3.3).** Every new ML-KEM-768 wrap a sender makes is version 2:
+  `KEK = HKDF-SHA256(ss, salt = ∅, info = "sorcha:wrap:v2|" + groupId + "|" + walletAddress)`, then
+  XChaCha20-Poly1305 with `AAD = groupId ‖ 0x1F ‖ walletAddress` (`Sorcha.Cryptography.Core.PayloadKeyWrap`).
+  The wrap is bound to its disclosure group and its recipient: copied into another group, or relabelled
+  under another (or a re-cased) address, it does not open. It is the same size as v1 (1,160 bytes). The
+  ledger entry gains `wrapVersion: 2` and, when known, `keyVersion`; both are omitted for a v1 entry,
+  whose bytes are unchanged. `POST /{address}/decrypt` therefore also takes optional `wrapVersion` and
+  `groupId`:
+
+  | Recorded `wrapVersion` | Construction |
+  |---|---|
+  | absent or `1` | v1, as the table above (classical wraps and pre-v2 ML-KEM wraps, decrypt-only) |
+  | `2` | v2; `groupId` required (400 without), the recorded algorithm must be ML-KEM (400 otherwise), and the route's address is the recorded `wrappedKeys[].walletAddress`, verbatim |
+  | anything else | 400 — a reader never guesses a construction |
+
+  The three readers above pass `wrapVersion`, the group's `groupId` and the recorded address through.
+  The KEM secret and the KEK are zeroed after use.
+- **The only classical unwrap is `LegacyEnvelopeDecryptor`** (`Sorcha.Cryptography.Core`, boundary B11):
+  X25519 sealed box (Ed25519) and Sorcha ECIES (P-256), **decrypt only** — a reflection test pins that it
+  has no encrypt member. `CryptoModule.DecryptAsync` routes its classical arms there.
 - **Tests**: `EnvelopeEncryptionKeyTests` (Wallet.Service.Tests), `WalletEncryptionKeyPostgresTests`
   (Wallet.Service.IntegrationTests, Testcontainers), the decrypt-routing cases in `WalletServiceApiTests`,
   and `EnvelopeEncryptionEndToEndTests` (Blueprint.Service.Tests: real `ActionExecutionService` +

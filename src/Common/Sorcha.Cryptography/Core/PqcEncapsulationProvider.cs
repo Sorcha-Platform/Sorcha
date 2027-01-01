@@ -260,6 +260,118 @@ public sealed class PqcEncapsulationProvider : IDisposable
     }
 
     /// <summary>
+    /// Seals <paramref name="plaintext"/> to an ML-KEM-768 public key with a context-bound key
+    /// encryption key (SEC-016 wrap v2, design §3.3).
+    /// </summary>
+    /// <remarks>
+    /// <c>KEK = HKDF-SHA256(ss, salt = ∅, info)</c> (.NET <see cref="HKDF"/>), then
+    /// XChaCha20-Poly1305 (libsodium, the same AEAD as <see cref="SymmetricCrypto"/>) with
+    /// <paramref name="associatedData"/> authenticated. The layout is the v1 layout,
+    /// <c>[KEM ciphertext 1088][nonce 24][ciphertext ‖ tag 16]</c>, so a wrapped 32-byte key stays
+    /// 1,160 bytes. The shared secret and the KEK are zeroed before return. Unlike
+    /// <see cref="EncryptWithKemAsync"/> (v1), the KEM secret is never used as the AEAD key directly.
+    /// </remarks>
+    /// <param name="recipientPublicKey">The recipient's ML-KEM-768 public key.</param>
+    /// <param name="plaintext">The bytes to seal (typically a 32-byte payload key).</param>
+    /// <param name="info">The HKDF info, binding the KEK to its context.</param>
+    /// <param name="associatedData">Authenticated, unencrypted context.</param>
+    public CryptoResult<byte[]> SealWithKem(byte[] recipientPublicKey, byte[] plaintext, byte[] info, byte[] associatedData)
+    {
+        if (plaintext == null || plaintext.Length == 0)
+            return CryptoResult<byte[]>.Failure(CryptoStatus.InvalidParameter, "Plaintext cannot be null or empty");
+        ArgumentNullException.ThrowIfNull(info);
+        ArgumentNullException.ThrowIfNull(associatedData);
+
+        var encapResult = Encapsulate(recipientPublicKey);
+        if (!encapResult.IsSuccess)
+            return CryptoResult<byte[]>.Failure(encapResult.Status, encapResult.ErrorMessage);
+
+        using var encap = encapResult.Value!;
+        byte[]? kek = null;
+        try
+        {
+            kek = HKDF.DeriveKey(HashAlgorithmName.SHA256, encap.SharedSecret, KeyEncryptionKeySize, salt: [], info);
+            var nonce = RandomNumberGenerator.GetBytes(XChaChaNonceSize);
+            var sealedBytes = Sodium.SecretAeadXChaCha20Poly1305.Encrypt(plaintext, nonce, kek, associatedData);
+
+            var packed = new byte[CiphertextSize + nonce.Length + sealedBytes.Length];
+            Array.Copy(encap.Ciphertext, 0, packed, 0, CiphertextSize);
+            Array.Copy(nonce, 0, packed, CiphertextSize, nonce.Length);
+            Array.Copy(sealedBytes, 0, packed, CiphertextSize + nonce.Length, sealedBytes.Length);
+            return CryptoResult<byte[]>.Success(packed);
+        }
+        catch (Exception ex)
+        {
+            return CryptoResult<byte[]>.Failure(CryptoStatus.EncryptionFailed, $"ML-KEM-768 wrap failed: {ex.Message}");
+        }
+        finally
+        {
+            if (kek is not null)
+                CryptographicOperations.ZeroMemory(kek);
+        }
+    }
+
+    /// <summary>
+    /// Opens what <see cref="SealWithKem"/> sealed. <paramref name="info"/> and
+    /// <paramref name="associatedData"/> must be the sealing values, or the AEAD refuses it.
+    /// </summary>
+    /// <param name="packedCiphertext">The packed wrap.</param>
+    /// <param name="privateKey">The recipient's ML-KEM-768 private key.</param>
+    /// <param name="info">The HKDF info used at sealing.</param>
+    /// <param name="associatedData">The associated data used at sealing.</param>
+    public CryptoResult<byte[]> OpenWithKem(byte[] packedCiphertext, byte[] privateKey, byte[] info, byte[] associatedData)
+    {
+        ArgumentNullException.ThrowIfNull(info);
+        ArgumentNullException.ThrowIfNull(associatedData);
+        if (packedCiphertext == null || packedCiphertext.Length <= CiphertextSize + XChaChaNonceSize + XChaChaTagSize)
+            return CryptoResult<byte[]>.Failure(CryptoStatus.InvalidParameter, "Packed ciphertext too short");
+
+        var kemCiphertext = packedCiphertext[..CiphertextSize];
+        var nonce = packedCiphertext[CiphertextSize..(CiphertextSize + XChaChaNonceSize)];
+        var sealedBytes = packedCiphertext[(CiphertextSize + XChaChaNonceSize)..];
+
+        var decapResult = Decapsulate(kemCiphertext, privateKey);
+        if (!decapResult.IsSuccess)
+            return CryptoResult<byte[]>.Failure(decapResult.Status, decapResult.ErrorMessage);
+
+        var sharedSecret = decapResult.Value!;
+        byte[]? kek = null;
+        try
+        {
+            kek = HKDF.DeriveKey(HashAlgorithmName.SHA256, sharedSecret, KeyEncryptionKeySize, salt: [], info);
+            var plaintext = Sodium.SecretAeadXChaCha20Poly1305.Decrypt(sealedBytes, nonce, kek, associatedData);
+            return CryptoResult<byte[]>.Success(plaintext);
+        }
+        catch (Exception ex)
+        {
+            return CryptoResult<byte[]>.Failure(CryptoStatus.DecryptionFailed, $"ML-KEM-768 unwrap failed: {ex.Message}");
+        }
+        finally
+        {
+            // The decapsulated secret and the KEK derived from it are keys: zero both once used.
+            CryptographicOperations.ZeroMemory(sharedSecret);
+            if (kek is not null)
+                CryptographicOperations.ZeroMemory(kek);
+            ObserveZeroedForTests?.Invoke(sharedSecret, kek);
+        }
+    }
+
+    /// <summary>Key-encryption-key size (XChaCha20-Poly1305 key).</summary>
+    private const int KeyEncryptionKeySize = 32;
+
+    /// <summary>XChaCha20-Poly1305 nonce size.</summary>
+    private const int XChaChaNonceSize = 24;
+
+    /// <summary>Poly1305 tag size.</summary>
+    private const int XChaChaTagSize = 16;
+
+    /// <summary>
+    /// Test seam: observes the shared secret and KEK buffers <see cref="OpenWithKem"/> zeroed, after it
+    /// zeroed them, so a test can assert the zeroing happened. Never set in production.
+    /// </summary>
+    internal Action<byte[], byte[]?>? ObserveZeroedForTests { get; set; }
+
+    /// <summary>
     /// Zeroizes any retained key material and releases resources.
     /// </summary>
     public void Dispose()

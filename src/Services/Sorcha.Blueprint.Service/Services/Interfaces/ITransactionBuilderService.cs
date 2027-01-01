@@ -140,6 +140,29 @@ public static class TransactionBuilderServiceExtensions
     };
 
     /// <summary>
+    /// The ledger shape of one <c>wrappedKeys[]</c> entry. <c>wrapVersion</c> and <c>keyVersion</c>
+    /// (SEC-016 wrap v2) are written only when set, so a v1 entry serialises to exactly the bytes it
+    /// always has: <see cref="CanonicalJsonOptions"/> does not drop nulls by itself.
+    /// </summary>
+    internal static object SerializeWrappedKey(WrappedKey wk)
+    {
+        var walletAddress = wk.WalletAddress;
+        var encryptedKey = Convert.ToBase64String(wk.EncryptedKey);
+        var algorithm = wk.Algorithm.ToString();
+
+        if (wk.WrapVersion is null)
+        {
+            if (wk.KeyVersion is not null)
+                throw new InvalidOperationException("A key version is recorded only on a versioned (v2) wrap.");
+            return new { walletAddress, encryptedKey, algorithm };
+        }
+
+        return wk.KeyVersion is null
+            ? new { walletAddress, encryptedKey, algorithm, wrapVersion = wk.WrapVersion.Value }
+            : (object)new { walletAddress, encryptedKey, algorithm, wrapVersion = wk.WrapVersion.Value, keyVersion = wk.KeyVersion.Value };
+    }
+
+    /// <summary>
     /// Builds an action transaction using orchestration context.
     /// Serializes disclosed payloads into transaction data for signing and submission.
     /// </summary>
@@ -236,12 +259,7 @@ public static class TransactionBuilderServiceExtensions
             ciphertext = Convert.ToBase64String(g.Ciphertext),
             nonce = Convert.ToBase64String(g.Nonce),
             encryptionAlgorithm = g.EncryptionAlgorithm.ToString(),
-            wrappedKeys = g.WrappedKeys.Select(wk => new
-            {
-                walletAddress = wk.WalletAddress,
-                encryptedKey = Convert.ToBase64String(wk.EncryptedKey),
-                algorithm = wk.Algorithm.ToString()
-            }).ToArray()
+            wrappedKeys = g.WrappedKeys.Select(SerializeWrappedKey).ToArray()
         }).ToArray();
 
         // Build transaction payload with encrypted payloads instead of plaintext.

@@ -28,4 +28,18 @@ public class DecryptPayloadRequest
     /// unless <see cref="Algorithm"/> is a key-encapsulation algorithm.
     /// </summary>
     public int? KeyVersion { get; set; }
+
+    /// <summary>
+    /// The wrap construction the wrap RECORDS (<c>wrappedKeys[].wrapVersion</c>, SEC-016 design §3.3).
+    /// Omitted (or 1) means v1. <c>2</c> is an ML-KEM-768 wrap bound to its group and recipient, and
+    /// needs <see cref="GroupId"/>. Any other value is refused (400).
+    /// </summary>
+    public int? WrapVersion { get; set; }
+
+    /// <summary>
+    /// The disclosure group the wrap belongs to (<c>encryptedPayloads[].groupId</c>), verbatim. Required
+    /// for a v2 wrap, whose key is bound to it together with the route's wallet address, which must be
+    /// the recorded <c>wrappedKeys[].walletAddress</c>. Not used for v1.
+    /// </summary>
+    public string? GroupId { get; set; }
 }
