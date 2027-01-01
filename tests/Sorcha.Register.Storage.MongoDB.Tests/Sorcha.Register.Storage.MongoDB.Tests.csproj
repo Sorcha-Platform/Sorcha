@@ -13,6 +13,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Core\Sorcha.Register.Storage.MongoDB\Sorcha.Register.Storage.MongoDB.csproj" />
     <ProjectReference Include="..\..\src\Common\Sorcha.Register.Models\Sorcha.Register.Models.csproj" />
+    <!-- SEC-016 PR 10d: stored signer identity is re-verified after a real MongoDB round trip. -->
+    <ProjectReference Include="..\..\src\Common\Sorcha.Validator.Core\Sorcha.Validator.Core.csproj" />
   </ItemGroup>
 
   <ItemGroup>
