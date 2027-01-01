@@ -278,6 +278,17 @@ refuses dockets that carry `proposerSignature`). **Rollback:** a Register from b
 `ProposerSignature` is stored it cannot read dockets; roll back only with the data. From PR 10a the
 class map ignores unknown elements, so later additive fields will not have this problem.
 
+**Signer identity is verified where it arrives from outside (SEC-016 PR 10d).** The docket write refuses
+(**422**, before anything is written or a replica register is created) a docket whose
+`proposerSignature` does not verify over its hash, or a transaction whose `signatures[]` is empty,
+disagrees with the legacy `signature` (compared as decoded bytes, `VAL_SIG_005`), names an algorithm
+that is not an enabled signing algorithm, does not verify, or whose sender's key does not encode or hash
+to a `ws1`/`ws2` sender. The direct `POST .../transactions` refuses (**400**) caller-supplied
+`signatures[]` that do not verify. Legacy-shaped dockets and transactions are accepted exactly as
+before. The checks are `StoredSignatureVerifier` (`Sorcha.Validator.Core`), which also re-verifies a
+legacy document from a `ws1` sender's address (algorithm by network byte) and reports a legacy `ws2` or
+P-256 `ws1` document as unverifiable. Authority (roster, governance) is not decided here.
+
 ### Public Federation — anonymous read (Feature 175)
 
 Cross-installation federation: a **public** (advertised) register is open data, readable by any node —
