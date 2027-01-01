@@ -226,6 +226,52 @@ public class ValidationEngineParticipantResolutionTests
         result.Errors.Should().NotContain(e => e.Code == "VAL_BP_002");
     }
 
+    [Theory]
+    [InlineData("ML_DSA_65")]
+    [InlineData("ML-DSA-65")]
+    public async Task ValidateBlueprintConformance_RegistrySpelling_WrongWallet_StillRejects(string label)
+    {
+        // SEC-016 PR 10b. The sender check used to parse the label with AlgorithmMapper, which has no
+        // underscore spellings, and SKIPPED the whole check when it failed. Once the signature rule
+        // resolves through the registry an underscore label verifies, so that skip would have become a
+        // fail-open: a wrong wallet accepted on a non-starting action.
+        var blueprint = CreateBlueprint();
+        var tx = CreateTransaction(actionId: "1", senderWallet: "ws11q-wrong", algorithm: label);
+        _blueprintCacheMock.Setup(c => c.GetBlueprintAsync("bp-test", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(blueprint);
+        _walletUtilitiesMock.Setup(w => w.PublicKeyToWallet(It.IsAny<byte[]>(), It.IsAny<byte>()))
+            .Returns("ws11q-wrong");
+        _registerClientMock.Setup(r => r.ResolveParticipantAsync(
+                "reg-test", "id-dept", "AshwickCouncil", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PublishedParticipantRecord
+            {
+                ParticipantId = "id-dept", ParticipantName = "Identity Department",
+                OrganizationName = "AshwickCouncil", Status = "Active", Version = 1, LatestTxId = "tx-pub-1",
+                Addresses = [new ParticipantAddressInfo { WalletAddress = "ws11q-id-dept-1", PublicKey = "key1", Algorithm = "ML-DSA-65", Primary = true }]
+            });
+        SetupHashValidation(tx);
+
+        var result = await _engine.ValidateBlueprintConformanceAsync(tx);
+
+        result.Errors.Should().Contain(e => e.Code == "VAL_BP_002");
+    }
+
+    [Fact]
+    public async Task ValidateBlueprintConformance_NonSigningAlgorithmLabel_RejectsInsteadOfSkipping()
+    {
+        // A label that resolves to no signing algorithm cannot yield a signer wallet, so sender
+        // authorisation cannot be proved: refuse (it used to skip the check).
+        var blueprint = CreateBlueprint();
+        var tx = CreateTransaction(actionId: "1", senderWallet: "ws11q-id-dept-1", algorithm: "ML-KEM-768");
+        _blueprintCacheMock.Setup(c => c.GetBlueprintAsync("bp-test", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(blueprint);
+        SetupHashValidation(tx);
+
+        var result = await _engine.ValidateBlueprintConformanceAsync(tx);
+
+        result.Errors.Should().Contain(e => e.Code == "VAL_BP_002" && e.Message.Contains("not an enabled signing algorithm"));
+    }
+
     #region Helpers
 
     private void SetupHashValidation(Transaction tx)
@@ -263,7 +309,7 @@ public class ValidationEngineParticipantResolutionTests
         ]
     };
 
-    private static Transaction CreateTransaction(string actionId, string senderWallet)
+    private static Transaction CreateTransaction(string actionId, string senderWallet, string algorithm = "ED25519")
     {
         var payloadHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
         return new Transaction
@@ -282,7 +328,7 @@ public class ValidationEngineParticipantResolutionTests
                 {
                     PublicKey = new byte[32],
                     SignatureValue = new byte[64],
-                    Algorithm = "ED25519",
+                    Algorithm = algorithm,
                     SignedAt = DateTimeOffset.UtcNow
                 }
             ]

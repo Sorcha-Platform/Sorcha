@@ -298,6 +298,28 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
    - Hence no producer emits ML-DSA by default until every validator on the network runs the new code.
      A network-wide `MinValidatorVersion` gate is checked at producer startup against the roster's
      advertised versions [design; confirm the mechanism exists].
+9. **Submission rules (as built, PR 10b; consensus-affecting).** The signature rule resolves the
+   algorithm through the registry, fail-closed (underscore spellings now verify; `VAL_BP_002` and the
+   routing attestation resolve the same way, and `VAL_BP_002` refuses an unresolvable label instead of
+   skipping). **Code differed from §4.1's "the key must match the sender address":** several producers
+   sign with a derived purpose key and claim no address (register control, blueprint publish,
+   governance, crypto policy), so their `SenderWallet` becomes base64url of the derived key, and
+   genesis ingestion signs as `"genesis-ceremony"`. A blanket rule would refuse all of them. The anchor
+   (`VAL_SIG_004`) therefore binds the **claim**: when `SignedBy` is a `ws1`/`ws2` address, the key must
+   encode or hash to it. That is the value the engine trusts downstream (replay key, revocation
+   authority, `SenderWallet`). Recognised by prefix, because a P-256 `ws1` address is too long for
+   Bech32 decoding.
+   **Still open [read, not executed]:** a `SignedBy` that is *not* an address is still unanchored, and
+   revocation authority (`VAL_REV_005`) compares `SignedBy` to the target's stored `SenderWallet` by
+   string equality. A purpose-key producer's `SenderWallet` is base64url of its key and genesis
+   ingestion's is `"genesis-ceremony"`, so a revocation signed by any key with `SignedBy` set to one of
+   those strings would pass the original-signer test for such a target. The fix is for revocation
+   authority to compare the identity derived from the signing key, not the claim. It is also skipped entirely
+   when `SignedBy` is null or empty.
+   **Review fixes (PR 10b):** replay protection is skipped when the signature step failed, so a forged
+   claim cannot consume the named wallet's sequence number; a `SignedBy` with whitespace or
+   non-printable-ASCII characters is refused. Confirming validators do not receive `SignedBy` over
+   gRPC, so on them `VAL_SIG_004`, replay and `VAL_REV_005` see no claim — PR 10e.
 
 ## 5. Interaction with SEC-018
 
