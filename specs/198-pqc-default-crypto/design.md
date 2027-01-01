@@ -258,7 +258,7 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
      carried one. Enforcing it now would refuse every replicated genesis docket: `GenesisManager` signs
      docket 0 with the system wallet's **primary** key (`SignDataAsync`, no derivation path) while the
      roster holds the docket-signing key [read]. So the ledger shape is carried to the replica and its
-     verification is deferred to PR 11, together with the genesis signer.
+     verification is deferred to PR 11, together with the genesis signer. **Enforced in PR 11b** (see item 5).
    - **Re-verification and agreement (PR 10d).** `StoredSignatureVerifier` (`Sorcha.Validator.Core`)
      re-verifies a stored transaction or docket from its own data, both shapes: `Signatures[]` by its
      algorithm with entry 0 anchored to a `ws1`/`ws2` sender; a legacy `ws1` document by the address's
@@ -272,7 +272,9 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
    - **Verified ≠ provenance.** Signer identity is outside every hash, so a hostile relay can strip it
      (the document then reads as legacy, undetectably) or replace it with its own valid signature over
      the same digest. "Re-verifiable from the register" means signature-valid, not provenance-proven,
-     until signer identity is committed (candidate: PR 11, roster-checked proposer).
+     until signer identity is committed. PR 11b made the Peer's proposer check roster-checked (item 5), which
+     narrows *replacement* to another roster validator's signature; committing signer identity inside a
+     hash was not done in PR 11 and remains open.
    - **Deploy order for this field is Peers first.** A master-era Peer finds `proposerSignature`,
      demands `signatureValue`, and refuses the docket. This refines §4.8 ("validators and register
      first"): for PR 10 the order is Peers, then Register, then validators.
@@ -315,10 +317,14 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
    - **Peer enforcement (PR 11b, deferred from PR 10a).** The ledger-shaped proposer signature is
      verified with the same `ConsensusSignatureVerifier`, against the roster as of the previous docket
      (docket 0: its own control roster). The roster advances after each finalized docket and is rebuilt
-     once from held dockets on a miss. This closes the "relay replaces `ProposerSignature`" half of §4.1
-     *for a replacement by a non-roster key*; a relay can still **strip** it (accepted as pre-PR 10) or
-     swap in another roster validator's own valid signature over the same hash. Committing signer
-     identity inside a hash is not done (item 7 follow-up).
+     once on a miss — from dockets this Peer has **finalized** (a refused docket's roster is never adopted:
+     the review reproduced a relay poisoning the refresh with a refused docket carrying its own key), then
+     from the local Register's governance history (a restarted Peer rebuilds only the genesis roster).
+     This narrows the "relay replaces `ProposerSignature`" half of §4.1 to a replacement by another roster
+     validator's own signature. **Not closed:** a relay can **strip** the signature (accepted as pre-PR 10);
+     and the Peer takes a docket's control transaction from its cache by id without recomputing the
+     Merkle root from the cached transactions, so the *content* it reads a roster from is not bound to what
+     the proposer signed [read]. Committing signer identity inside a hash is not done (follow-up).
 6. **Consensus verification.** It moves off wallet `/verify` to local `ICryptoModule.VerifyAsync` via the
    registry (F8), with the pre-hash fixed. This is a separate prerequisite PR with its own multi-validator
    test.

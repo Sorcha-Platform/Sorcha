@@ -161,10 +161,11 @@ public class ValidatorKeyCache
             }
 
             // SEC-016 PR 10: since dockets persist the proposer signature, a genesis docket can carry
-            // one in the LEDGER shape (LedgerSignature: `signature`, base64url). That is NOT a roster:
-            // docket 0 is signed with the system wallet's primary key, not the docket-signing key the
-            // roster holds, and caching it here would also skip the Register Service roster lookup.
-            // This fallback is only for the legacy (pre-086) RegisterSignature shape.
+            // one in the LEDGER shape (LedgerSignature: `signature`, base64url). That is NOT a roster: a
+            // proposer's key says nothing about who else may sign, and caching it here would also skip the
+            // Register Service roster lookup. (Before PR 11b docket 0 was also signed with the system
+            // wallet's primary key, not the docket-signing key the roster holds.) This fallback is only for
+            // the legacy (pre-086) RegisterSignature shape.
             if (sigElement.ValueKind != JsonValueKind.Object
                 || sigElement.TryGetProperty("Signature", out _)
                 || sigElement.TryGetProperty("signature", out _))

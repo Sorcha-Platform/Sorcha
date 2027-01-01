@@ -639,13 +639,18 @@ primary key; PR 11b moves genesis onto the docket-signing key.
 **The roster advances with the chain.** Docket 0 is judged against the roster in its own control
 transaction. After each docket is finalized, a roster-bearing control transaction in it becomes the
 roster for the *next* docket (so a validator cannot sign the docket that adds it). When a proposer key
-is not on the cached roster, the Peer rebuilds it once from the latest roster-bearing control
-transaction in the dockets it already holds before refusing — a refused docket is retried on the next
-sync pass. The older `RegisterSignature` shape (`signatureValue`) is still checked as before.
+is not on the cached roster, the Peer rebuilds it once before refusing: first from the latest
+roster-bearing control transaction in dockets it has **finalized** (never a refused one — a relay could
+otherwise send a refused docket adding its own key, then a docket signed by it), then from the local
+Register's governance history, sealed before this docket (a restarted Peer rebuilds only the genesis
+roster from its strategies). A refused docket is retried on the next sync pass; a genesis docket that
+arrives before its control transaction is refused until the transaction is cached. The older
+`RegisterSignature` shape (`signatureValue`) is still checked as before.
 
 **Not closed:** a docket with **no** proposer signature is still accepted (pre-PR 10 dockets carry
 none), so a relay can strip it. Signer identity is outside every hash, so stripping is undetectable
-from the docket alone; see SEC-016 design §4.1.
+from the docket alone; see SEC-016 design §4.1. The control transaction a roster is read from is
+looked up in the cache by id; its content is not re-bound to the docket's Merkle root here.
 
 **Deploy order:** a Peer from before PR 10 demands `signatureValue` and refuses the ledger shape; a Peer
 from before PR 11b accepts a ledger-shaped signature unchecked. Upgrade Peers before validators.

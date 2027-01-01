@@ -296,8 +296,10 @@ and a docket's `proposerSignature`.
 - The direct `POST .../transactions` refuses (**400**) caller-supplied `signatures[]` that do not verify.
 - **"Verified" is signature-valid, not provenance-proven.** Signer identity is outside every hash, so a
   relay can strip it (the document then reads as legacy — undetectable) or replace it with its own valid
-  signature over the same digest. Provenance needs signer identity committed (candidate: PR 11,
-  roster-checked proposer).
+  signature over the same digest. Provenance needs signer identity committed inside a hash (not done).
+  Since SEC-016 PR 11b the Peer refuses a replicated docket whose proposer signature is not by an Active
+  `sorcha:docket-signing` roster key, so a replacement must come from another roster validator; a
+  *stripped* signature is still accepted (pre-PR 10 dockets carry none).
 
 ### Public Federation — anonymous read (Feature 175)
 
