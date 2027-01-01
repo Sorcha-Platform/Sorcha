@@ -121,6 +121,18 @@ public class SorchaWalletLocalPresenterProbeTests
         candidate!.JoseAlgorithm.Should().Be(expected);
     }
 
+    [Theory]
+    [InlineData("""{"kty":1,"crv":"Ed25519","x":"abc"}""")]
+    [InlineData("""{"kty":"OKP","crv":null,"x":"abc"}""")]
+    [InlineData("""{"kty":"OKP","x":"abc"}""")]
+    public void ToJoseAlgorithm_AMalformedHolderJwk_IsNull_RatherThanThrowing(string holderJwk)
+    {
+        // Direct, because ProbeAsync swallows exceptions (which would hide a throw here).
+        var act = () => SorchaWalletLocalPresenter.ToJoseAlgorithm(JsonDocument.Parse(holderJwk).RootElement);
+
+        act.Should().NotThrow().Which.Should().BeNull();
+    }
+
     [Fact]
     public async Task ProbeAsync_CrossOriginRequestUri_ReturnsNullWithoutFetching()
     {
