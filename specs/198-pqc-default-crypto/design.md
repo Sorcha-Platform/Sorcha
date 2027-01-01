@@ -277,6 +277,12 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
    encode or hash to it. That is the value the engine trusts downstream (replay key, revocation
    authority, `SenderWallet`). Recognised by prefix, because a P-256 `ws1` address is too long for
    Bech32 decoding.
+   **Still open [read, not executed]:** a `SignedBy` that is *not* an address is still unanchored, and
+   revocation authority (`VAL_REV_005`) compares `SignedBy` to the target's stored `SenderWallet` by
+   string equality. A purpose-key producer's `SenderWallet` is base64url of its key and genesis
+   ingestion's is `"genesis-ceremony"`, so a revocation signed by any key with `SignedBy` set to one of
+   those strings would pass the original-signer test for such a target. The fix is for revocation
+   authority to compare the identity derived from the signing key, not the claim.
 
 ## 5. Interaction with SEC-018
 

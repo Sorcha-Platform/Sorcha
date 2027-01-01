@@ -361,6 +361,8 @@ Guarded by `ValidationEngineSignerAddressAnchorTests` (real crypto) and
 Ed25519, P-256, ML-DSA-65, SLH-DSA-128s and SLH-DSA-192s), mutation-checked. `VAL_SIG_004` is
 Validator-internal (CLAUDE.md §16). Deploy every validator together before mixed nodes see it.
 
+**Not closed by this:** a `SignedBy` that is not an address (base64url of a purpose key, `"genesis-ceremony"`) is still unanchored, and revocation authority (`VAL_REV_005`) compares `SignedBy` to the target's `SenderWallet` by string. A revocation by any key claiming such a string would pass the original-signer test for that target [read]. Revocation authority should compare the key-derived identity.
+
 ## Transaction-type carve-outs must come from SIGNED data
 
 `TransactionTypeClassifier` decides which transactions are exempt from certain rules. Three
