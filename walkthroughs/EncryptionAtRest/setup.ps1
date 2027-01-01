@@ -19,6 +19,15 @@
       this check would then be measuring a fail-open rather than encryption, and would report the
       absence of a sentinel that was in fact written in the clear a moment later.
 
+    * THE REGISTER IS OWNED BY THE ORGANISATION'S WALLET, NOT THE OFFICER'S. The promotion in
+      run-conformance.ps1 (POST /disable-dev-mode) makes the Register Service sign as the roster
+      Owner, and since SEC-016 PR 9d (GovernanceSignerGate, #1822) only a platform-tier
+      Administrator of the organisation whose canonical wallet IS that Owner may ask it to. A
+      register owned by the officer's personal wallet is refused with 403
+      'not-the-signing-organisation' even for that officer — no caller's org wallet can match a
+      personal wallet. The org wallet is the intended owner (#1525; the publish gate matches it
+      for org Administrators), so the register is created with it.
+
 .PARAMETER GatewayUrl
     Target node. Omit to use the -Profile default.
 #>
@@ -81,6 +90,13 @@ $org = New-SorchaOrganization `
 $orgId = $org.OrganizationId
 Write-Host "  org $orgId"
 
+# The register's Owner (see .DESCRIPTION): the org's canonical wallet, created above by the org's
+# own admin — the officer — who therefore holds the sorcha:register-attestation grant (#1643) the
+# genesis attestation is signed under.
+$registerOwnerWallet = $org.WalletAddress
+if (-not $registerOwnerWallet) { throw "Organisation $orgId has no wallet; the register needs it as its Owner." }
+Write-Host "  org wallet $registerOwnerWallet (register Owner)"
+
 $officer = Connect-SorchaUser -TenantUrl $sorchaEnv.TenantUrl -Email $officerEmail -Password $password -OrganizationId $orgId
 
 Write-Host "`n[2/7] Officer wallet" -ForegroundColor Cyan
@@ -136,7 +152,7 @@ $register = New-SorchaRegister `
     -Description 'Encryption-at-rest conformance register (#1580) — promoted mid-run' `
     -TenantId $orgId `
     -OwnerUserId $officer.UserId `
-    -OwnerWalletAddress $ownerWallet `
+    -OwnerWalletAddress $registerOwnerWallet `
     -Headers $officer.Headers `
     -DevMode
 $registerId = $register.RegisterId

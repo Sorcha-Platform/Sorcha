@@ -403,6 +403,31 @@ if ($normStored.Exists) {
         ("the search found neither the values (P3.3), the names (P3.5), nor the instance id this " +
          "script created and the envelope carries in the clear. It is failing to read this envelope " +
          "at all, so P3.3's and P3.5's absence results prove nothing.")
+
+    # SEC-016 (T024): the payload key must be wrapped post-quantum — ML-KEM-768 under wrap v2
+    # (KEK bound to group + recipient, PR 9a). Ciphertext alone (P3.2–P3.4) cannot show this: a
+    # classical wrap produces an equally opaque envelope. Read from the STORED wrappedKeys, not an
+    # API response. An empty list fails rather than passing vacuously — it is the fail-open P3.6
+    # warns about, and "every entry is v2" is trivially true of no entries.
+    $wraps = @(@($normStored.Payloads) | ForEach-Object {
+        if ($_.Json -and $_.Json.PSObject.Properties['encryptedPayloads']) {
+            @($_.Json.encryptedPayloads) | ForEach-Object {
+                if ($_.PSObject.Properties['wrappedKeys']) { @($_.wrappedKeys) }
+            }
+        }
+    })
+    $badWraps = @($wraps | Where-Object {
+        -not ($_.PSObject.Properties['algorithm'] -and $_.algorithm -eq 'ML_KEM_768' -and
+              $_.PSObject.Properties['wrapVersion'] -and [int]$_.wrapVersion -eq 2)
+    })
+    $wrapSummary = ($wraps | ForEach-Object {
+        $v = if ($_.PSObject.Properties['wrapVersion']) { $_.wrapVersion } else { 'absent' }
+        "$($_.walletAddress): $($_.algorithm) v$v"
+    }) -join '; '
+    Check 'P3.8' 'every stored wrapped payload key is ML-KEM-768 under wrap v2 (post-quantum, SEC-016)' `
+        ($wraps.Count -gt 0 -and $badWraps.Count -eq 0) `
+        $(if ($wraps.Count -eq 0) { "no wrappedKeys stored at all — nothing was wrapped to anyone" }
+          else { "stored wraps: $wrapSummary" })
 }
 
 # =============================================================================================

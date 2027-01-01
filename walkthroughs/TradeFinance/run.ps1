@@ -233,7 +233,7 @@ function Invoke-BlueprintScenario {
             }
             $actionsOk++
         } catch {
-            Write-WtFail "    Action $actionIdStr ($sender) failed: $($_.Exception.Message)"
+            Write-WtFail "    Action $actionIdStr ($sender) failed: $(Get-SorchaErrorBody -ErrorRecord $_)"
             return @{ Passed = $false; ActionsOk = $actionsOk; Total = $ExpectedPath.Count }
         }
     }
@@ -309,7 +309,7 @@ function Invoke-DisputedProcurement {
             }
             $actionsOk++
         } catch {
-            Write-WtFail "    Action $actionIdStr ($sender) failed: $($_.Exception.Message)"
+            Write-WtFail "    Action $actionIdStr ($sender) failed: $(Get-SorchaErrorBody -ErrorRecord $_)"
             return @{ Passed = $false; ActionsOk = $actionsOk; Total = $totalActions }
         }
     }
@@ -344,7 +344,7 @@ function Invoke-DisputedProcurement {
         Write-WtWarn "    Action 6 ($sender) -> DISPUTED"
         $actionsOk++
     } catch {
-        Write-WtFail "    Action 6 ($sender) dispute failed: $($_.Exception.Message)"
+        Write-WtFail "    Action 6 ($sender) dispute failed: $(Get-SorchaErrorBody -ErrorRecord $_)"
         return @{ Passed = $false; ActionsOk = $actionsOk; Total = $totalActions }
     }
 
@@ -388,7 +388,7 @@ function Invoke-DisputedProcurement {
         }
         $actionsOk++
     } catch {
-        Write-WtFail "    Action 5 ($sender) resubmit failed: $($_.Exception.Message)"
+        Write-WtFail "    Action 5 ($sender) resubmit failed: $(Get-SorchaErrorBody -ErrorRecord $_)"
         return @{ Passed = $false; ActionsOk = $actionsOk; Total = $totalActions }
     }
 
@@ -430,7 +430,7 @@ function Invoke-DisputedProcurement {
         }
         $actionsOk++
     } catch {
-        Write-WtFail "    Action 6 ($sender) approval failed: $($_.Exception.Message)"
+        Write-WtFail "    Action 6 ($sender) approval failed: $(Get-SorchaErrorBody -ErrorRecord $_)"
         return @{ Passed = $false; ActionsOk = $actionsOk; Total = $totalActions }
     }
 
@@ -674,7 +674,6 @@ if ($DisableDevMode) {
     Write-WtWarn "This operation is IRREVERSIBLE. All future transactions will be field-level encrypted."
 
     $env = Initialize-SorchaEnvironment -Profile $state.profile -SkipHealthCheck
-    $adminHeaders = @{ Authorization = "Bearer $procurementAdminToken" }
 
     # The REAL endpoint (#1579). This used to be `PATCH /registers/{id}` with { devMode = false }:
     # there is no MapPatch in Register.Service at all, and UpdateRegisterRequest is
@@ -686,11 +685,25 @@ if ($DisableDevMode) {
     # Promotion is ASYNCHRONOUS: the 200 means a CryptoPolicyUpdate control transaction was
     # SUBMITTED. Each node flips its own devMode only when that transaction seals, so a
     # fire-and-forget call proves nothing — poll GET /registers/{id} until it is actually false.
+    #
+    # Each register is promoted by ITS OWN organisation's admin (SEC-016 PR 9d, GovernanceSignerGate
+    # #1822): the Register signs as the roster Owner, which setup.ps1 makes the owning org's wallet,
+    # and only that org's platform-tier Administrator may ask it to. This block used to send the
+    # procurement admin's token for both registers, and read $state.registers.trade / .finance —
+    # keys setup.ps1 never wrote (it writes sme-trade-register / trade-finance-register), so the
+    # register id was empty and every call went to /registers//disable-dev-mode.
     $promotionFailed = $false
-    foreach ($regKey in @("trade", "finance")) {
-        $regId = $state.registers.$regKey.id
-        $regName = $state.registers.$regKey.name
-        Write-WtInfo "  Disabling DevMode on $regName ($regId)..."
+    foreach ($regProp in $state.registers.PSObject.Properties) {
+        $regId = $regProp.Value.id
+        $regName = $regProp.Value.name
+        $ownerOrg = if ($regProp.Value.PSObject.Properties['ownerOrg']) { $regProp.Value.ownerOrg } else { $null }
+        if (-not $regId -or -not $ownerOrg -or -not $orgAdminTokens.ContainsKey($ownerOrg)) {
+            $promotionFailed = $true
+            Write-WtFail "  $($regProp.Name): no register id or owning org in state.json - re-run setup.ps1 -Force"
+            continue
+        }
+        $adminHeaders = @{ Authorization = "Bearer $($orgAdminTokens[$ownerOrg])" }
+        Write-WtInfo "  Disabling DevMode on $regName ($regId) as the $ownerOrg admin..."
         try {
             $promote = Invoke-SorchaApi -Method POST `
                 -Uri "$($env.RegisterUrl)/registers/$regId/disable-dev-mode" `
@@ -756,7 +769,7 @@ if ($VerifyFLE) {
     $funderHeaders = @{ Authorization = "Bearer $($funderRole.token)" }
 
     # Query trade register transactions as Funder
-    $tradeRegId = $state.registers.trade.id
+    $tradeRegId = $state.registers.'sme-trade-register'.id
     Write-WtInfo "  Querying SME Trade Register as credit-analyst..."
     try {
         $txns = Invoke-SorchaApi -Method GET `
@@ -773,7 +786,7 @@ if ($VerifyFLE) {
     }
 
     # Query finance register transactions as supplier (should NOT see evaluationNotes)
-    $finRegId = $state.registers.finance.id
+    $finRegId = $state.registers.'trade-finance-register'.id
     $supplierRole = $state.roles."sales-mgr"
     $supplierHeaders = @{ Authorization = "Bearer $($supplierRole.token)" }
     Write-WtInfo "  Querying Trade Finance Register as sales-mgr..."
