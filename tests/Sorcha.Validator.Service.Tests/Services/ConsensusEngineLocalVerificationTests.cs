@@ -173,24 +173,39 @@ public class ConsensusEngineLocalVerificationTests
     }
 
     [Fact]
-    public async Task GenesisDocket_IsJudgedAgainstItsOwnControlRoster_NotTheSealedOne()
+    public async Task GenesisDocket_IsJudgedAgainstItsOwnControlRoster()
     {
         var proposer = await KeysAsync();
-        // A sealed roster that would REFUSE this proposer: it must not be consulted for docket 0.
-        SealedRoster(Entry(await KeysAsync()));
+        _roster.Setup(r => r.GetCurrentRosterAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((AdminRoster?)null);
         var docket = await DocketAsync(proposer, 0, genesisRoster: [Entry(proposer)]);
 
         var vote = await Engine().ValidateAndVoteAsync(docket);
 
         vote.Decision.Should().Be(VoteDecision.Approve, vote.RejectionReason);
-        _roster.Verify(r => r.GetCurrentRosterAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SecondGenesis_OnARegisterThatAlreadyHasASealedRoster_IsRejected()
+    {
+        // A docket 0 that brings its own roster would let its proposer choose who judges it — even a proposer
+        // the sealed roster lists. Once a roster is sealed, a docket 0 is refused outright.
+        var proposer = await KeysAsync();
+        SealedRoster(Entry(proposer));
+        var docket = await DocketAsync(proposer, 0, genesisRoster: [Entry(proposer)]);
+
+        var vote = await Engine().ValidateAndVoteAsync(docket);
+
+        vote.Decision.Should().Be(VoteDecision.Reject);
+        vote.RejectionReason.Should().Contain("Invalid proposer signature");
     }
 
     [Fact]
     public async Task GenesisDocketWithoutAControlRoster_IsRejected()
     {
         var proposer = await KeysAsync();
-        SealedRoster(Entry(proposer));
+        _roster.Setup(r => r.GetCurrentRosterAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((AdminRoster?)null);
         var docket = await DocketAsync(proposer, 0);
 
         var vote = await Engine().ValidateAndVoteAsync(docket);

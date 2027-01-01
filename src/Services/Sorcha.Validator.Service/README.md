@@ -393,7 +393,8 @@ Validator-internal (CLAUDE.md §16). Deploy every validator together before mixe
   zero, so an entry that omitted it used to read as Ed25519.
 - **Which roster** (`DocketSigningRoster`): docket 1 onwards, the register's current *sealed* roster from
   this node's own ledger copy; the genesis docket, the roster in its own control transaction (trust on
-  first use — no roster is sealed yet). None ⇒ refused.
+  first use — no roster is sealed yet). A docket 0 on a register that already has a sealed roster is a
+  second genesis and is refused. None ⇒ refused.
 - **Votes** are counted once per roster key (a key voting under two validator ids counts once), must name
   this docket's hash, and replace a comparison against the validator *registry's* `PublicKey` — which
   auto-registration fills with the system wallet **address**, so it could never match a key.
