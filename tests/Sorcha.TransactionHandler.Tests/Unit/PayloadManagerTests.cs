@@ -553,6 +553,9 @@ public class PayloadManagerTests
 
         var decrypt1 = await pm.GetPayloadDataAsync(result1.PayloadId, decryption);
         var decrypt2 = await pm.GetPayloadDataAsync(result2.PayloadId, decryption);
+        // Diagnostics for a one-off CI failure (decrypt1.Value was null): say which step failed.
+        Assert.True(decrypt1.IsSuccess, $"payload 1 (id {result1.PayloadId}): {decrypt1.ErrorMessage}");
+        Assert.True(decrypt2.IsSuccess, $"payload 2 (id {result2.PayloadId}): {decrypt2.ErrorMessage}");
         Assert.Equal(data1, decrypt1.Value);
         Assert.Equal(data2, decrypt2.Value);
     }

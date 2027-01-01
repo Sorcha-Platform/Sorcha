@@ -3231,7 +3231,9 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
         var skippedRecipients = new List<string>();
 
         // Step 1: Resolve external keys first (they take precedence per FR-010)
-        var externallyResolved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Wallet addresses are case-sensitive (a wrap and a binding name an exact string), so recipient
+        // resolution compares them Ordinal throughout (SEC-016 PR 9b review).
+        var externallyResolved = new HashSet<string>(StringComparer.Ordinal);
         if (externalKeys != null && externalKeys.Count > 0)
         {
             foreach (var wallet in allWallets)
@@ -3348,7 +3350,7 @@ public class ActionExecutionService : IActionExecutionService, IPresentationRout
             // and a partial response can omit a wallet. A wallet in none of Resolved / NotFound / Revoked
             // is unresolved: counting it as such keeps a failed lookup from looking like "no recipients",
             // which would skip encryption and write the payload to an encrypted register in plaintext.
-            var classified = new HashSet<string>(batchResponse.Resolved.Keys, StringComparer.OrdinalIgnoreCase);
+            var classified = new HashSet<string>(batchResponse.Resolved.Keys, StringComparer.Ordinal);
             classified.UnionWith(batchResponse.NotFound);
             classified.UnionWith(batchResponse.Revoked);
             foreach (var wallet in walletsNeedingResolution)

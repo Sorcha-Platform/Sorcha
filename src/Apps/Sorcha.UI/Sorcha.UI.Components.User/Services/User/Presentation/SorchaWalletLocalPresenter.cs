@@ -214,8 +214,8 @@ public sealed class SorchaWalletLocalPresenter : ISorchaWalletLocalPresenter
     internal static string? ToJoseAlgorithm(JsonElement holderJwk)
     {
         if (holderJwk.ValueKind != JsonValueKind.Object
-            || !holderJwk.TryGetProperty("kty", out var kty)
-            || !holderJwk.TryGetProperty("crv", out var crv))
+            || !holderJwk.TryGetProperty("kty", out var kty) || kty.ValueKind != JsonValueKind.String
+            || !holderJwk.TryGetProperty("crv", out var crv) || crv.ValueKind != JsonValueKind.String)
         {
             return null;
         }
