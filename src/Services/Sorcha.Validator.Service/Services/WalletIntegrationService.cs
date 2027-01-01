@@ -9,6 +9,7 @@ using Polly.Retry;
 using Sorcha.Cryptography.Enums;
 using Sorcha.Cryptography.Interfaces;
 using Sorcha.Cryptography.Utilities;
+using Sorcha.Wallet.Contracts.Constants;
 using Sorcha.Validator.Service.Configuration;
 using Sorcha.Validator.Service.Models;
 using Sorcha.Wallet.Service.Protos;
@@ -23,13 +24,14 @@ namespace Sorcha.Validator.Service.Services;
 /// <para>
 /// This service manages all cryptographic operations for the Validator Service using
 /// a dedicated wallet from the Wallet Service. It implements caching, retry logic,
-/// rotation detection, and local cryptography for performance.
+/// rotation detection, and local signature verification.
 /// </para>
 ///
 /// <para><b>Key Features:</b></para>
 /// <list type="bullet">
 ///   <item>Wallet details cached in memory for service lifetime</item>
-///   <item>Derived private keys cached for local signing (12x speedup)</item>
+///   <item>Docket and vote signing in the Wallet Service with the stored <c>sorcha:docket-signing</c>
+///   purpose key — no private key is exported to this process (SEC-016 PR 11b)</item>
 ///   <item>Exponential backoff retry (3 attempts, 1s + 2s + 4s)</item>
 ///   <item>Wallet rotation detection and cache invalidation</item>
 ///   <item>Graceful handling of wallet deletion</item>
@@ -39,8 +41,6 @@ namespace Sorcha.Validator.Service.Services;
 /// <para><b>Security:</b></para>
 /// <list type="bullet">
 ///   <item>Root private key NEVER accessed (FR-012)</item>
-///   <item>Derived keys cached in memory only (SC-006)</item>
-///   <item>Keys zeroed on disposal (security best practice)</item>
 /// </list>
 /// </remarks>
 public class WalletIntegrationService : IWalletIntegrationService, IDisposable
@@ -54,10 +54,6 @@ public class WalletIntegrationService : IWalletIntegrationService, IDisposable
     // Wallet details cache (thread-safe)
     private readonly SemaphoreSlim _walletCacheLock = new(1, 1);
     private WalletDetails? _cachedWallet;
-
-    // Derived key cache (thread-safe)
-    private readonly SemaphoreSlim _derivedKeyCacheLock = new(1, 1);
-    private readonly Dictionary<string, byte[]> _derivedKeyCache = new();
 
     private bool _disposed;
 
@@ -165,100 +161,77 @@ public class WalletIntegrationService : IWalletIntegrationService, IDisposable
     }
 
     /// <inheritdoc />
-    public async Task<RegisterSignature> SignDocketAsync(byte[] docketHash, CancellationToken ct = default)
+    public Task<RegisterSignature> SignDocketAsync(byte[] docketHash, CancellationToken ct = default)
     {
         if (docketHash == null || docketHash.Length != 32)
             throw new ArgumentException("Docket hash must be 32 bytes (SHA-256)", nameof(docketHash));
 
-        // Get wallet details (cached)
-        var wallet = await GetWalletDetailsAsync(ct);
-
-        // Get derived key for docket signing (BIP44 path: m/44'/0'/0'/0/0)
-        const string docketSigningPath = "m/44'/0'/0'/0/0";
-        var derivedKey = await GetDerivedPrivateKeyAsync(docketSigningPath, ct);
-
-        _logger.LogDebug("Signing docket with {Algorithm} using local cryptography", wallet.Algorithm);
-
-        // Sign locally using Sorcha.Cryptography (FR-017)
-        var signResult = await _cryptoModule.SignAsync(
-            hash: docketHash,
-            network: ToNetwork(wallet.Algorithm),
-            privateKey: derivedKey,
-            cancellationToken: ct);
-
-        if (!signResult.IsSuccess || signResult.Value == null)
-        {
-            _logger.LogError(
-                "Docket signing failed: {Status}, {Error}",
-                signResult.Status,
-                signResult.ErrorMessage);
-            throw new CryptographicException($"Docket signing failed: {signResult.ErrorMessage}");
-        }
-
-        var signature = new RegisterSignature
-        {
-            PublicKey = wallet.PublicKey,
-            SignatureValue = signResult.Value,
-            Algorithm = wallet.Algorithm.ToString(),
-            SignedAt = DateTimeOffset.UtcNow,
-            SignedBy = wallet.Address
-        };
-
-        _logger.LogInformation(
-            "Docket signed successfully: Algorithm={Algorithm}, SignatureLength={Length} bytes",
-            signature.Algorithm,
-            signature.SignatureValue.Length);
-
-        return signature;
+        return SignWithDocketSigningKeyAsync(docketHash, "docket", ct);
     }
 
     /// <inheritdoc />
-    public async Task<RegisterSignature> SignVoteAsync(byte[] voteHash, CancellationToken ct = default)
+    public Task<RegisterSignature> SignVoteAsync(byte[] voteHash, CancellationToken ct = default)
     {
         if (voteHash == null || voteHash.Length != 32)
             throw new ArgumentException("Vote hash must be 32 bytes (SHA-256)", nameof(voteHash));
 
-        // Get wallet details (cached)
-        var wallet = await GetWalletDetailsAsync(ct);
+        return SignWithDocketSigningKeyAsync(voteHash, "vote", ct);
+    }
 
-        // Get derived key for vote signing (different path for key isolation: m/44'/0'/0'/1/0)
-        const string voteSigningPath = "m/44'/0'/0'/1/0";
-        var derivedKey = await GetDerivedPrivateKeyAsync(voteSigningPath, ct);
-
-        _logger.LogDebug("Signing consensus vote with {Algorithm} using local cryptography", wallet.Algorithm);
-
-        // Sign locally using Sorcha.Cryptography (FR-017)
-        var signResult = await _cryptoModule.SignAsync(
-            hash: voteHash,
-            network: ToNetwork(wallet.Algorithm),
-            privateKey: derivedKey,
-            cancellationToken: ct);
-
-        if (!signResult.IsSuccess || signResult.Value == null)
-        {
-            _logger.LogError(
-                "Vote signing failed: {Status}, {Error}",
-                signResult.Status,
-                signResult.ErrorMessage);
-            throw new CryptographicException($"Vote signing failed: {signResult.ErrorMessage}");
-        }
+    /// <summary>
+    /// Signs 32 bytes with the wallet's stored <c>sorcha:docket-signing</c> purpose key, in the Wallet Service
+    /// (gRPC <c>SignData</c> with a derivation context).
+    /// </summary>
+    /// <remarks>
+    /// SEC-016 PR 11b. This used to fetch a PRIVATE key over gRPC <c>GetDerivedKey</c> at the BIP44 paths
+    /// <c>m/44'/0'/0'/0/0</c> (dockets) and <c>m/44'/0'/0'/1/0</c> (votes), cache it, sign locally, and label the
+    /// result with the wallet's PRIMARY public key. Those paths derive from the primary key and are not the stored
+    /// purpose keys (research F2/F3), so the public key attached did not match the key that signed, neither key was
+    /// on the roster, and an ML-DSA wallet could not derive at all. The private key now never leaves the Wallet
+    /// Service; the key and algorithm recorded are the ones the Wallet Service reports signing with.
+    /// </remarks>
+    private async Task<RegisterSignature> SignWithDocketSigningKeyAsync(byte[] digest, string what, CancellationToken ct)
+    {
+        var response = await _retryPolicy.ExecuteAsync(async () =>
+            await _walletClient.SignDataAsync(
+                new SignDataRequest
+                {
+                    WalletId = _config.WalletId,
+                    DataHash = Google.Protobuf.ByteString.CopyFrom(digest),
+                    DerivationPath = SorchaDerivationPaths.DocketSigning,
+                },
+                cancellationToken: ct));
 
         var signature = new RegisterSignature
         {
-            PublicKey = wallet.PublicKey,
-            SignatureValue = signResult.Value,
-            Algorithm = wallet.Algorithm.ToString(),
+            PublicKey = response.PublicKey.ToByteArray(),
+            SignatureValue = response.Signature.ToByteArray(),
+            Algorithm = ToCanonicalName(response.Algorithm),
             SignedAt = DateTimeOffset.UtcNow,
-            SignedBy = wallet.Address
+            SignedBy = _config.WalletId
         };
 
         _logger.LogDebug(
-            "Vote signed successfully: Algorithm={Algorithm}, SignatureLength={Length} bytes",
-            signature.Algorithm,
-            signature.SignatureValue.Length);
+            "Signed {What} with the docket-signing key: Algorithm={Algorithm}, SignatureLength={Length} bytes",
+            what, signature.Algorithm, signature.SignatureValue.Length);
 
         return signature;
     }
+
+    /// <summary>
+    /// The canonical registry name for a proto algorithm the Wallet Service reports having signed with. Fails
+    /// closed: <c>Unspecified</c> or an unknown value throws rather than being labelled as some default.
+    /// </summary>
+    internal static string ToCanonicalName(Wallet.Service.Protos.WalletAlgorithm algorithm) => algorithm switch
+    {
+        Wallet.Service.Protos.WalletAlgorithm.Ed25519 => AlgorithmRegistry.Resolve(WalletNetworks.ED25519).CanonicalName,
+        Wallet.Service.Protos.WalletAlgorithm.Nistp256 => AlgorithmRegistry.Resolve(WalletNetworks.NISTP256).CanonicalName,
+        Wallet.Service.Protos.WalletAlgorithm.Rsa4096 => AlgorithmRegistry.Resolve(WalletNetworks.RSA4096).CanonicalName,
+        Wallet.Service.Protos.WalletAlgorithm.MlDsa65 => AlgorithmRegistry.Resolve(WalletNetworks.ML_DSA_65).CanonicalName,
+        Wallet.Service.Protos.WalletAlgorithm.SlhDsa128S => AlgorithmRegistry.Resolve(WalletNetworks.SLH_DSA_128s).CanonicalName,
+        Wallet.Service.Protos.WalletAlgorithm.SlhDsa192S => AlgorithmRegistry.Resolve(WalletNetworks.SLH_DSA_192s).CanonicalName,
+        _ => throw new CryptographicException($"The Wallet Service reported signing with an unknown algorithm: {algorithm}")
+    };
 
     /// <inheritdoc />
     public async Task<bool> VerifySignatureAsync(
@@ -293,71 +266,6 @@ public class WalletIntegrationService : IWalletIntegrationService, IDisposable
             algorithm);
 
         return isValid;
-    }
-
-    /// <summary>
-    /// Retrieves a derived private key from the Wallet Service with caching.
-    /// </summary>
-    /// <param name="derivationPath">BIP44 derivation path (e.g., m/44'/0'/0'/0/0).</param>
-    /// <param name="ct">Cancellation token.</param>
-    /// <returns>Derived private key bytes.</returns>
-    /// <remarks>
-    /// This method caches derived keys in memory only (never persisted per SC-006).
-    /// Keys are zeroed on service disposal for security.
-    /// </remarks>
-    private async Task<byte[]> GetDerivedPrivateKeyAsync(string derivationPath, CancellationToken ct)
-    {
-        // Check cache first
-        if (_derivedKeyCache.TryGetValue(derivationPath, out var cachedKey))
-        {
-            _logger.LogDebug("Using cached derived key for path: {DerivationPath}", derivationPath);
-            return cachedKey;
-        }
-
-        // Cache miss - fetch from Wallet Service
-        await _derivedKeyCacheLock.WaitAsync(ct);
-        try
-        {
-            // Double-check after acquiring lock
-            if (_derivedKeyCache.TryGetValue(derivationPath, out cachedKey))
-                return cachedKey;
-
-            _logger.LogInformation("Fetching derived key from Wallet Service for path: {DerivationPath}", derivationPath);
-
-            var response = await _retryPolicy.ExecuteAsync(async () =>
-                await _walletClient.GetDerivedKeyAsync(
-                    new GetDerivedKeyRequest
-                    {
-                        WalletId = _config.WalletId,
-                        DerivationPath = derivationPath
-                    },
-                    cancellationToken: ct));
-
-            var derivedKey = response.PrivateKey.ToByteArray();
-            _derivedKeyCache[derivationPath] = derivedKey;
-
-            _logger.LogInformation(
-                "Cached derived key for path: {DerivationPath} (KeyLength={Length} bytes)",
-                derivationPath,
-                derivedKey.Length);
-
-            return derivedKey;
-        }
-        catch (RpcException ex)
-        {
-            _logger.LogError(
-                ex,
-                "Failed to retrieve derived key for path: {DerivationPath}. StatusCode={StatusCode}",
-                derivationPath,
-                ex.StatusCode);
-            throw new CryptographicException(
-                $"Failed to retrieve derived key from Wallet Service: {ex.Status.Detail}",
-                ex);
-        }
-        finally
-        {
-            _derivedKeyCacheLock.Release();
-        }
     }
 
     /// <summary>
@@ -422,9 +330,9 @@ public class WalletIntegrationService : IWalletIntegrationService, IDisposable
             Wallet.Service.Protos.WalletAlgorithm.Nistp256 => Models.WalletAlgorithm.NISTP256,
             Wallet.Service.Protos.WalletAlgorithm.Rsa4096 => Models.WalletAlgorithm.RSA4096,
             // SEC-016: the proto carries the post-quantum values, but this validator-local enum has no
-            // members for them. The sign/verify paths now resolve through the registry (ToNetwork), so
-            // the old cast is gone; PQC still refuses explicitly here until the enum or the signing path
-            // stops needing it (SEC-016 PR 11b).
+            // members for them. Signing no longer needs it (SignWithDocketSigningKeyAsync reads the
+            // algorithm from the SignData response), so only GetWalletDetailsAsync still refuses a PQC
+            // wallet here.
             Wallet.Service.Protos.WalletAlgorithm.MlDsa65
                 or Wallet.Service.Protos.WalletAlgorithm.SlhDsa128S
                 or Wallet.Service.Protos.WalletAlgorithm.SlhDsa192S => throw new NotSupportedException(
@@ -441,17 +349,8 @@ public class WalletIntegrationService : IWalletIntegrationService, IDisposable
         if (_disposed)
             return;
 
-        _logger.LogInformation("Disposing WalletIntegrationService and clearing cached private keys");
-
-        // Zero out all cached private keys (security best practice per SC-006)
-        foreach (var key in _derivedKeyCache.Values)
-        {
-            Array.Clear(key, 0, key.Length);
-        }
-        _derivedKeyCache.Clear();
-
+        // SEC-016 PR 11b: no private key is held here any more (signing happens in the Wallet Service).
         _walletCacheLock.Dispose();
-        _derivedKeyCacheLock.Dispose();
 
         _disposed = true;
     }

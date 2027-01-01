@@ -127,7 +127,8 @@ public class ValidatorKeyCache
             RequiredSignatures = controlRecord.Validators.RequiredSignatures,
             RosterVersion = controlRecord.Validators.Version,
             ResolvedFrom = "genesis-control-record",
-            ResolvedAt = DateTimeOffset.UtcNow
+            ResolvedAt = DateTimeOffset.UtcNow,
+            RosterEntries = controlRecord.Validators.Validators.ToList()
         };
 
         _rosters[registerId] = rosterCache;
@@ -271,6 +272,14 @@ public class ValidatorRosterCache
     public int RosterVersion { get; init; }
     public required string ResolvedFrom { get; init; }
     public required DateTimeOffset ResolvedAt { get; init; }
+
+    /// <summary>
+    /// The full roster entries (every purpose, with derivation context, status and algorithm) when the roster
+    /// came from a control record; empty for the pre-086 single-key fallback. The ledger-shaped proposer check
+    /// (SEC-016 PR 11b) judges against these, not <see cref="AuthorizedKeys"/>, because it needs the context
+    /// and algorithm of the entry a key matches.
+    /// </summary>
+    public IReadOnlyList<ValidatorRosterEntry> RosterEntries { get; init; } = [];
 }
 
 /// <summary>

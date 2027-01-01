@@ -15,18 +15,17 @@ using Sorcha.Peer.Service.Models;
 using Sorcha.Peer.Service.Replication;
 using Sorcha.Register.Models;
 using Sorcha.ServiceClients.Register;
+using Sorcha.Wallet.Contracts.Constants;
 
 namespace Sorcha.Peer.Service.Tests.Replication;
 
 /// <summary>
-/// SEC-016 PR 10. Once the ledger persists <see cref="DocketHeader.ProposerSignature"/>, the Peer's
+/// SEC-016 PR 10 / 11b. Once the ledger persists <see cref="DocketHeader.ProposerSignature"/>, the Peer's
 /// cached docket (a serialised <see cref="DocketModel"/>) carries it in the LEDGER shape
-/// (<see cref="LedgerSignature"/>: <c>signature</c>, base64url). Before PR 10 the proposer check
-/// always skipped, because no docket carried one. It must keep accepting what it accepted (the check is
-/// NOT switched on by this PR — the genesis docket is signed with the system wallet's primary key,
-/// not the roster's docket-signing key, so enforcing it would refuse every replicated genesis docket;
-/// that moves to SEC-016 PR 11), and it must carry the signature onto the replica. A master-era Peer
-/// demanded <c>SignatureValue</c> and would have refused this shape outright.
+/// (<see cref="LedgerSignature"/>: <c>signature</c>, base64url), and the Peer carries it onto the replica.
+/// PR 10 carried it unenforced because the genesis docket was signed with the system wallet's primary key;
+/// PR 11b moves genesis onto <c>sorcha:docket-signing</c> and ENFORCES the check: the signature must verify,
+/// by an Active docket-signing key on the register's roster, under the algorithm the roster records.
 /// These run the REAL <see cref="DocketFinalizationService"/> and the REAL <see cref="CryptoModule"/>.
 /// </summary>
 public class DocketFinalizationLedgerProposerSignatureTests
@@ -59,9 +58,10 @@ public class DocketFinalizationLedgerProposerSignatureTests
     [Theory]
     [InlineData(WalletNetworks.ED25519)]
     [InlineData(WalletNetworks.ML_DSA_65)]
-    public async Task LedgerShapedProposerSignature_IsAcceptedAndCarriedToTheReplica(WalletNetworks network)
+    public async Task LedgerShapedProposerSignature_ByARosterKey_IsAcceptedAndCarriedToTheReplica(WalletNetworks network)
     {
-        var (docket, _) = await SignedDocketAsync("reg-ledger-ok", network, tamper: false);
+        var (docket, _, keys) = await SignedDocketAsync("reg-ledger-ok", network, tamper: false);
+        GenesisRoster("reg-ledger-ok", docket, Entry(keys, network));
 
         var record = await _service.FinalizeAsync("reg-ledger-ok", docket);
 
@@ -74,17 +74,151 @@ public class DocketFinalizationLedgerProposerSignatureTests
     }
 
     [Fact]
-    public async Task LedgerShapedProposerSignature_IsNotYetEnforced_SoAKeyOutsideTheRosterIsNotRefused()
+    public async Task TamperedLedgerShapedProposerSignature_IsRefused()
     {
-        // Pins the deferral. The genesis docket really is signed by a key the roster does not hold
-        // (the system wallet's primary key), so switching enforcement on here would stop replication.
-        // When PR 11 enforces it, this test is expected to change — deliberately, with the genesis
-        // signer fixed in the same PR.
-        var (docket, _) = await SignedDocketAsync("reg-ledger-deferred", WalletNetworks.ED25519, tamper: true);
+        // This pinned the PR 10 DEFERRAL (a tampered signature was finalized). PR 11b enforces it.
+        var (docket, _, keys) = await SignedDocketAsync("reg-ledger-tampered", WalletNetworks.ED25519, tamper: true);
+        GenesisRoster("reg-ledger-tampered", docket, Entry(keys, WalletNetworks.ED25519));
 
-        var record = await _service.FinalizeAsync("reg-ledger-deferred", docket);
+        var record = await _service.FinalizeAsync("reg-ledger-tampered", docket);
+
+        record.Status.Should().Be(FinalizationStatus.Rejected);
+        record.ErrorMessage.Should().Contain("Proposer signature");
+        _registerClient.Verify(c => c.WriteDocketAsync(It.IsAny<DocketModel>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ProposerKeyNotOnTheRoster_IsRefused_EvenThoughTheSignatureVerifies()
+    {
+        var (docket, _, _) = await SignedDocketAsync("reg-ledger-stranger", WalletNetworks.ED25519, tamper: false);
+        var someoneElse = (await _crypto.GenerateKeySetAsync(WalletNetworks.ED25519)).Value!;
+        GenesisRoster("reg-ledger-stranger", docket, Entry(someoneElse.PublicKey.Key!, WalletNetworks.ED25519));
+
+        var record = await _service.FinalizeAsync("reg-ledger-stranger", docket);
+
+        record.Status.Should().Be(FinalizationStatus.Rejected);
+    }
+
+    [Fact]
+    public async Task ProposerSignedWithABlueprintPublishKey_IsRefused()
+    {
+        // IsAuthorizedSigner (the legacy-shape check) accepts ANY roster key. The ledger check is purpose-keyed.
+        var (docket, _, keys) = await SignedDocketAsync("reg-ledger-publisher", WalletNetworks.ED25519, tamper: false);
+        var other = (await _crypto.GenerateKeySetAsync(WalletNetworks.ED25519)).Value!;
+        GenesisRoster("reg-ledger-publisher", docket,
+            Entry(keys, WalletNetworks.ED25519, SorchaDerivationPaths.BlueprintPublish),
+            Entry(other.PublicKey.Key!, WalletNetworks.ED25519));
+
+        var record = await _service.FinalizeAsync("reg-ledger-publisher", docket);
+
+        record.Status.Should().Be(FinalizationStatus.Rejected);
+    }
+
+    [Fact]
+    public async Task ProposerAlgorithmDisagreesWithTheRoster_IsRefused()
+    {
+        var (docket, _, keys) = await SignedDocketAsync("reg-ledger-mislabel", WalletNetworks.ED25519, tamper: false);
+        GenesisRoster("reg-ledger-mislabel", docket, Entry(keys, WalletNetworks.NISTP256));
+
+        var record = await _service.FinalizeAsync("reg-ledger-mislabel", docket);
+
+        record.Status.Should().Be(FinalizationStatus.Rejected);
+    }
+
+    [Fact]
+    public async Task ARosterChangeSealedInADocket_GovernsTheNextDocket()
+    {
+        // The roster is not frozen at genesis: validator B, added by a control transaction in docket 1,
+        // proposes docket 2. Without the roster advancing with the chain, enforcement would stall replication
+        // at the first roster change.
+        const string registerId = "reg-ledger-roster-change";
+        var a = (await _crypto.GenerateKeySetAsync(WalletNetworks.ED25519)).Value!;
+        var b = (await _crypto.GenerateKeySetAsync(WalletNetworks.ED25519)).Value!;
+
+        var genesis = await SignedBySync(registerId, 0, null, a);
+        GenesisRoster(registerId, genesis, Entry(a.PublicKey.Key!, WalletNetworks.ED25519));
+        (await _service.FinalizeAsync(registerId, genesis)).Status.Should().Be(FinalizationStatus.Finalized);
+
+        var docket1 = await SignedBySync(registerId, 1, genesis.DocketHash, a);
+        GenesisRoster(registerId, docket1,
+            Entry(a.PublicKey.Key!, WalletNetworks.ED25519), Entry(b.PublicKey.Key!, WalletNetworks.ED25519));
+        (await _service.FinalizeAsync(registerId, docket1)).Status.Should().Be(FinalizationStatus.Finalized);
+
+        var docket2 = await SignedBySync(registerId, 2, docket1.DocketHash, b);
+        _registerCache.GetOrCreate(registerId).AddOrUpdateDocket(docket2);
+
+        var record = await _service.FinalizeAsync(registerId, docket2);
 
         record.Status.Should().Be(FinalizationStatus.Finalized, record.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task RosterAdvancedAtFinalize_SurvivesTheCacheLosingThatDocket()
+    {
+        // Isolates the advance-on-finalize path: once docket 1 is finalized its roster is remembered, even if
+        // the cache (which the on-miss refresh reads) no longer holds docket 1.
+        const string registerId = "reg-ledger-advance-only";
+        var a = (await _crypto.GenerateKeySetAsync(WalletNetworks.ED25519)).Value!;
+        var b = (await _crypto.GenerateKeySetAsync(WalletNetworks.ED25519)).Value!;
+
+        var genesis = await SignedBySync(registerId, 0, null, a);
+        GenesisRoster(registerId, genesis, Entry(a.PublicKey.Key!, WalletNetworks.ED25519));
+        (await _service.FinalizeAsync(registerId, genesis)).Status.Should().Be(FinalizationStatus.Finalized);
+        var docket1 = await SignedBySync(registerId, 1, genesis.DocketHash, a);
+        GenesisRoster(registerId, docket1,
+            Entry(a.PublicKey.Key!, WalletNetworks.ED25519), Entry(b.PublicKey.Key!, WalletNetworks.ED25519));
+        (await _service.FinalizeAsync(registerId, docket1)).Status.Should().Be(FinalizationStatus.Finalized);
+
+        _registerCache.Remove(registerId);
+        var docket2 = await SignedBySync(registerId, 2, docket1.DocketHash, b);
+        _registerCache.GetOrCreate(registerId).AddOrUpdateDocket(docket2);
+
+        (await _service.FinalizeAsync(registerId, docket2)).Status.Should().Be(FinalizationStatus.Finalized);
+    }
+
+    [Fact]
+    public async Task RosterChangeWhoseTransactionArrivedLate_IsFoundByTheOnMissRefresh()
+    {
+        // Isolates the on-miss refresh: docket 1 was finalized before its control transaction reached the
+        // cache, so nothing was advanced then. When B proposes docket 2 the Peer looks again.
+        const string registerId = "reg-ledger-refresh-only";
+        var a = (await _crypto.GenerateKeySetAsync(WalletNetworks.ED25519)).Value!;
+        var b = (await _crypto.GenerateKeySetAsync(WalletNetworks.ED25519)).Value!;
+
+        var genesis = await SignedBySync(registerId, 0, null, a);
+        GenesisRoster(registerId, genesis, Entry(a.PublicKey.Key!, WalletNetworks.ED25519));
+        (await _service.FinalizeAsync(registerId, genesis)).Status.Should().Be(FinalizationStatus.Finalized);
+        var docket1 = await SignedBySync(registerId, 1, genesis.DocketHash, a);
+        GenesisRoster(registerId, docket1, cacheTransaction: false,
+            Entry(a.PublicKey.Key!, WalletNetworks.ED25519), Entry(b.PublicKey.Key!, WalletNetworks.ED25519));
+        (await _service.FinalizeAsync(registerId, docket1)).Status.Should().Be(FinalizationStatus.Finalized);
+
+        TransactionArrives(registerId, "control-1");
+        var docket2 = await SignedBySync(registerId, 2, docket1.DocketHash, b);
+        _registerCache.GetOrCreate(registerId).AddOrUpdateDocket(docket2);
+
+        (await _service.FinalizeAsync(registerId, docket2)).Status.Should().Be(FinalizationStatus.Finalized);
+    }
+
+    [Fact]
+    public async Task AValidatorNotYetOnTheRoster_CannotProposeTheDocketThatAddsIt()
+    {
+        // The roster a docket is judged against is the one BEFORE it: B cannot sign the docket that adds B.
+        const string registerId = "reg-ledger-self-add";
+        var a = (await _crypto.GenerateKeySetAsync(WalletNetworks.ED25519)).Value!;
+        var b = (await _crypto.GenerateKeySetAsync(WalletNetworks.ED25519)).Value!;
+
+        var genesis = await SignedBySync(registerId, 0, null, a);
+        GenesisRoster(registerId, genesis, Entry(a.PublicKey.Key!, WalletNetworks.ED25519));
+        (await _service.FinalizeAsync(registerId, genesis)).Status.Should().Be(FinalizationStatus.Finalized);
+
+        var docket1 = await SignedBySync(registerId, 1, genesis.DocketHash, b);
+        GenesisRoster(registerId, docket1,
+            Entry(a.PublicKey.Key!, WalletNetworks.ED25519), Entry(b.PublicKey.Key!, WalletNetworks.ED25519));
+
+        var record = await _service.FinalizeAsync(registerId, docket1);
+
+        record.Status.Should().Be(FinalizationStatus.Rejected);
     }
 
     [Fact]
@@ -95,7 +229,7 @@ public class DocketFinalizationLedgerProposerSignatureTests
         // shape present, it must neither throw nor cache docket 0's signer (the system wallet's PRIMARY
         // key) as the roster: the next docket is then refused for want of a roster, as it was when
         // docket 0 carried no proposer signature at all.
-        var (genesis, _) = await SignedDocketAsync("reg-genesis-cached", WalletNetworks.ED25519, tamper: false);
+        var (genesis, _, _) = await SignedDocketAsync("reg-genesis-cached", WalletNetworks.ED25519, tamper: false);
         _registerCache.GetOrCreate("reg-genesis-cached").AddOrUpdateDocket(genesis);
         var next = new CachedDocket
         {
@@ -118,7 +252,7 @@ public class DocketFinalizationLedgerProposerSignatureTests
     public async Task DocketWithoutProposerSignature_IsStillAccepted_AsBefore()
     {
         // A docket from a register that predates PR 10 has no element at all (omit-when-null).
-        var (docket, _) = await SignedDocketAsync("reg-legacy", WalletNetworks.ED25519, tamper: false, omitSignature: true);
+        var (docket, _, _) = await SignedDocketAsync("reg-legacy", WalletNetworks.ED25519, tamper: false, omitSignature: true);
 
         var record = await _service.FinalizeAsync("reg-legacy", docket);
 
@@ -127,7 +261,7 @@ public class DocketFinalizationLedgerProposerSignatureTests
             It.Is<DocketModel>(d => d.ProposerSignature == null), It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    private async Task<(CachedDocket Docket, DocketModel Model)> SignedDocketAsync(
+    private async Task<(CachedDocket Docket, DocketModel Model, byte[] PublicKey)> SignedDocketAsync(
         string registerId, WalletNetworks network, bool tamper, bool omitSignature = false)
     {
         var createdAt = new DateTimeOffset(2026, 12, 1, 10, 30, 0, TimeSpan.Zero);
@@ -174,6 +308,93 @@ public class DocketFinalizationLedgerProposerSignatureTests
             PreviousHash = null,
             TransactionIds = [],
             CreatedAt = createdAt,
-        }, model);
+        }, model, keys.PublicKey.Key!);
     }
+
+    private async Task<CachedDocket> SignedBySync(
+        string registerId, long number, string? previousHash, Sorcha.Cryptography.Models.KeySet proposer)
+    {
+        var createdAt = new DateTimeOffset(2026, 12, 1, 10, 30, (int)number, TimeSpan.Zero);
+        var merkleRoot = new string('f', 64);
+        var docketHash = new DocketHasher(new HashProvider())
+            .ComputeDocketHash(registerId, number, previousHash, merkleRoot, createdAt);
+        var signature = (await _crypto.SignAsync(
+            Convert.FromHexString(docketHash), (byte)WalletNetworks.ED25519, proposer.PrivateKey.Key!)).Value!;
+
+        var model = new DocketModel
+        {
+            DocketId = docketHash, RegisterId = registerId, DocketNumber = number, PreviousHash = previousHash,
+            DocketHash = docketHash, CreatedAt = createdAt, Transactions = [], ProposerValidatorId = "validator-1",
+            MerkleRoot = merkleRoot,
+            ProposerSignature = new LedgerSignature
+            {
+                Algorithm = "ED25519",
+                PublicKey = Base64Url.EncodeToString(proposer.PublicKey.Key!),
+                Signature = Base64Url.EncodeToString(signature),
+            },
+        };
+
+        return new CachedDocket
+        {
+            RegisterId = registerId, Version = number, Data = JsonSerializer.SerializeToUtf8Bytes(model),
+            DocketHash = docketHash, PreviousHash = previousHash, TransactionIds = [], CreatedAt = createdAt,
+        };
+    }
+
+    private static ValidatorRosterEntry Entry(
+        byte[] publicKey, WalletNetworks network, string context = SorchaDerivationPaths.DocketSigning) => new()
+    {
+        ValidatorId = "ws1-node",
+        PublicKey = Convert.ToBase64String(publicKey),
+        Algorithm = SignatureAlgorithmNames.ToSignatureEnum<SignatureAlgorithm>(AlgorithmMapper.ToAlgorithmName(network)),
+        DerivationContext = context,
+        Status = ValidatorKeyStatus.Active,
+        AuthorizedAt = DateTimeOffset.UtcNow,
+    };
+
+    /// <summary>
+    /// Puts a roster-bearing control transaction into <paramref name="docket"/> in the register cache — the
+    /// wire shape the Peer receives (canonical TransactionModel JSON, base64url payload).
+    /// </summary>
+    private void GenesisRoster(string registerId, CachedDocket docket, params ValidatorRosterEntry[] entries) =>
+        GenesisRoster(registerId, docket, cacheTransaction: true, entries);
+
+    private void GenesisRoster(
+        string registerId, CachedDocket docket, bool cacheTransaction, params ValidatorRosterEntry[] entries)
+    {
+        var control = new RegisterControlRecord
+        {
+            RegisterId = "0123456789abcdef0123456789abcdef",
+            Name = "r",
+            CreatedAt = DateTimeOffset.UtcNow,
+            Validators = new ValidatorRoster { Validators = [.. entries], Version = (int)docket.Version + 1 },
+        };
+        var txId = $"control-{docket.Version}";
+        var tx = new TransactionModel
+        {
+            RegisterId = registerId,
+            TxId = txId,
+            MetaData = new TransactionMetaData { TransactionType = Sorcha.Register.Models.Enums.TransactionType.Control },
+            Payloads = [new PayloadModel { Data = Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(control)) }],
+        };
+
+        var entry = _registerCache.GetOrCreate(registerId);
+        var cached = new CachedTransaction
+        {
+            TransactionId = txId,
+            RegisterId = registerId,
+            Data = JsonSerializer.SerializeToUtf8Bytes(tx, RegisterSerializationOptions.Canonical),
+        };
+        if (cacheTransaction)
+            entry.AddOrUpdateTransaction(cached);
+        else
+            _lateTransactions[txId] = cached;
+        docket.TransactionIds.Add(txId);
+        entry.AddOrUpdateDocket(docket);
+    }
+
+    private readonly Dictionary<string, CachedTransaction> _lateTransactions = new();
+
+    private void TransactionArrives(string registerId, string txId) =>
+        _registerCache.GetOrCreate(registerId).AddOrUpdateTransaction(_lateTransactions[txId]);
 }

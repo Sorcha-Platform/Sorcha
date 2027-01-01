@@ -9,7 +9,9 @@ using Sorcha.Cryptography.Enums;
 using Sorcha.Cryptography.Interfaces;
 using Sorcha.Cryptography.Utilities;
 using Sorcha.Peer.Service.Models;
+using Sorcha.Register.Models;
 using Sorcha.Register.Models.Enums;
+using Sorcha.Validator.Core.Validators;
 using Sorcha.ServiceClients.Register;
 
 namespace Sorcha.Peer.Service.Replication;
@@ -28,6 +30,7 @@ public class DocketFinalizationService
     private readonly DocketHasher _docketHasher;
     private readonly ISystemRegisterSyncVerifier? _systemRegisterVerifier;
     private readonly ConcurrentDictionary<string, DocketFinalizationRecord> _records = new();
+    private readonly ConsensusSignatureVerifier _signatureVerifier;
 
     public DocketFinalizationService(
         ILogger<DocketFinalizationService> logger,
@@ -45,6 +48,7 @@ public class DocketFinalizationService
         _cryptoModule = cryptoModule ?? throw new ArgumentNullException(nameof(cryptoModule));
         _docketHasher = docketHasher ?? throw new ArgumentNullException(nameof(docketHasher));
         _systemRegisterVerifier = systemRegisterVerifier;
+        _signatureVerifier = new ConsensusSignatureVerifier(_cryptoModule);
     }
 
     /// <summary>
@@ -182,6 +186,8 @@ public class DocketFinalizationService
             {
                 record.Status = FinalizationStatus.Finalized;
                 record.FinalizedAt = DateTimeOffset.UtcNow;
+                // SEC-016 PR 11b: a roster change sealed in this docket governs the next one.
+                TryAdvanceRosterFromDocket(registerId, docket);
                 _logger.LogInformation(
                     "Docket {DocketNumber} for register {RegisterId} finalized successfully",
                     docket.Version, registerId);
@@ -200,6 +206,7 @@ public class DocketFinalizationService
             // Duplicate write — treat as success (idempotent)
             record.Status = FinalizationStatus.Finalized;
             record.FinalizedAt = DateTimeOffset.UtcNow;
+            TryAdvanceRosterFromDocket(registerId, docket);
             _logger.LogDebug(
                 "Docket {DocketNumber} for register {RegisterId} already exists in Register Service (idempotent)",
                 docket.Version, registerId);
@@ -593,14 +600,12 @@ public class DocketFinalizationService
             byte[]? signatureBytes = null;
             string? algorithm = null;
 
-            // SEC-016 PR 10: the LEDGER shape (DocketModel/DocketHeader.ProposerSignature, a
-            // LedgerSignature with `signature` in base64url) is CARRIED but deliberately NOT enforced
-            // here yet. Before PR 10 no docket the Peer saw carried a proposer signature, so this check
-            // always skipped; turning it on now would refuse real dockets. The genesis docket is
-            // signed by the system wallet's PRIMARY key (GenesisManager -> SignDataAsync, no
-            // derivation path) while the roster holds the docket-signing key, so IsAuthorizedSigner
-            // would fail every replicated genesis docket. Enforcement moves with consensus
-            // verification in SEC-016 PR 11. A master-era Peer (which demands SignatureValue) would
+            // SEC-016 PR 11b: the LEDGER shape (DocketModel/DocketHeader.ProposerSignature, a LedgerSignature
+            // with `signature` in base64url) is ENFORCED: the signature must verify, under an enabled
+            // algorithm, by an Active sorcha:docket-signing key on the register's roster, under the algorithm
+            // the roster records — ConsensusSignatureVerifier, the rule the Validator applies. PR 10 carried it
+            // unenforced because GenesisManager signed docket 0 with the system wallet's PRIMARY key; PR 11b
+            // moves that to the docket-signing key. A master-era Peer (which demands SignatureValue) would
             // refuse this shape, so Peers upgrade before validators start emitting it.
             var isLedgerShape =
                 (sigElement.TryGetProperty("Signature", out _) || sigElement.TryGetProperty("signature", out _))
@@ -608,11 +613,7 @@ public class DocketFinalizationService
                 && !sigElement.TryGetProperty("signatureValue", out _);
             if (isLedgerShape)
             {
-                _logger.LogDebug(
-                    "Docket {DocketNumber} for register {RegisterId} carries a ledger-shaped proposer signature; " +
-                    "carried to the replica, verification deferred to SEC-016 PR 11",
-                    docket.Version, registerId);
-                return true;
+                return await VerifyLedgerProposerSignatureAsync(registerId, docket, sigElement, cancellationToken);
             }
 
             if (sigElement.TryGetProperty("PublicKey", out var pkElement) ||
@@ -691,6 +692,125 @@ public class DocketFinalizationService
     }
 
     private static readonly JsonSerializerOptions CaseInsensitiveJson = new() { PropertyNameCaseInsensitive = true };
+
+    /// <summary>
+    /// SEC-016 PR 11b: the ledger-shaped proposer signature, verified with <see cref="ConsensusSignatureVerifier"/>
+    /// against the roster as it stood before this docket. A key not on the cached roster gets one refresh from
+    /// the chain this node already holds before it is refused — a roster change sealed in an earlier docket
+    /// must not stall replication of the dockets its new validator proposes.
+    /// </summary>
+    private async Task<bool> VerifyLedgerProposerSignatureAsync(
+        string registerId, CachedDocket docket, JsonElement sigElement, CancellationToken cancellationToken)
+    {
+        LedgerSignature? signature;
+        try
+        {
+            signature = sigElement.Deserialize<LedgerSignature>(CaseInsensitiveJson);
+        }
+        catch (JsonException)
+        {
+            signature = null;
+        }
+
+        if (signature is null
+            || !GovernanceKeyMatcher.TryDecode(signature.PublicKey, out var publicKey)
+            || !GovernanceKeyMatcher.TryDecode(signature.Signature, out var signatureBytes))
+        {
+            _logger.LogWarning(
+                "Docket {DocketNumber} for register {RegisterId} has a malformed ledger-shaped proposer signature",
+                docket.Version, registerId);
+            return false;
+        }
+
+        var digest = ConsensusSignatureVerifier.DocketDigest(docket.DocketHash);
+        var result = await _signatureVerifier.VerifyAsync(
+            signature.Algorithm, publicKey, signatureBytes, digest,
+            _validatorKeyCache.GetRoster(registerId)?.RosterEntries, cancellationToken);
+
+        if (result.Verdict is ConsensusSignatureVerdict.NotOnRoster or ConsensusSignatureVerdict.NoRoster
+            && TryRefreshRosterFromChain(registerId, docket.Version))
+        {
+            result = await _signatureVerifier.VerifyAsync(
+                signature.Algorithm, publicKey, signatureBytes, digest,
+                _validatorKeyCache.GetRoster(registerId)?.RosterEntries, cancellationToken);
+        }
+
+        if (!result.IsValid)
+        {
+            _logger.LogWarning(
+                "Docket {DocketNumber} for register {RegisterId}: proposer signature refused ({Verdict}: {Reason})",
+                docket.Version, registerId, result.Verdict, result.Reason);
+        }
+
+        return result.IsValid;
+    }
+
+    /// <summary>
+    /// Rebuilds the cached roster from the latest roster-bearing control transaction in the cached dockets
+    /// BEFORE <paramref name="beforeVersion"/> (for the genesis docket, docket 0 itself — it carries the
+    /// register's first roster). True when a roster was found.
+    /// </summary>
+    private bool TryRefreshRosterFromChain(string registerId, long beforeVersion)
+    {
+        var entry = _registerCache.Get(registerId);
+        if (entry is null)
+            return false;
+
+        var candidates = entry.GetDocketsFromVersion(0)
+            .Where(d => beforeVersion == 0 ? d.Version == 0 : d.Version < beforeVersion)
+            .OrderByDescending(d => d.Version);
+
+        foreach (var candidate in candidates)
+        {
+            if (TryAdvanceRosterFromDocket(registerId, candidate))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// When <paramref name="docket"/> carries a roster-bearing control transaction, caches that roster (the last
+    /// one in the docket wins). It applies to the dockets AFTER this one.
+    /// </summary>
+    private bool TryAdvanceRosterFromDocket(string registerId, CachedDocket docket)
+    {
+        RegisterControlRecord? latest = null;
+        foreach (var control in GenesisControlTransactionLookup.FindControls(registerId, docket, _registerCache, _logger))
+        {
+            foreach (var payload in control.Payloads ?? [])
+            {
+                if (string.IsNullOrEmpty(payload.Data))
+                    continue;
+
+                byte[] bytes;
+                try
+                {
+                    bytes = DecodeBase64Url(payload.Data);
+                }
+                catch (FormatException)
+                {
+                    continue;
+                }
+
+                if (RegisterControlPayloadReader.TryRead(bytes) is { Validators.Validators.Count: > 0 } record)
+                    latest = record;
+            }
+        }
+
+        if (latest is null)
+            return false;
+
+        var advanced = _validatorKeyCache.ExtractFromControlRecord(registerId, latest);
+        if (advanced)
+        {
+            _logger.LogInformation(
+                "Validator roster for register {RegisterId} advanced from docket {DocketNumber} (roster version {Version})",
+                registerId, docket.Version, latest.Validators!.Version);
+        }
+
+        return advanced;
+    }
 
     private DocketModel BuildDocketModel(string registerId, CachedDocket docket)
     {

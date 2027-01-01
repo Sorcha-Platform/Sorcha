@@ -303,6 +303,22 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
      paragraph alone; the reference is dangling.
 5. **Receipts and votes.** Votes sign with slot 102 (docket-signing), not the primary key, so they are
    roster-verifiable (D4).
+   - **As built (PR 11b).** Votes sign `VoteSigningHelper.VoteDigest` —
+     `SHA-256("sorcha:consensus-vote:v1" ␟ registerId ␟ docketHash ␟ approve|reject ␟ validatorId)` —
+     pre-hashed with slot 102. **Code differed / design gap:** the design moved the key only; on the
+     proposer's key a vote over the bare docket hash would be byte-identical to a proposer signature
+     (a relay could present a vote as `ProposerSignature`), and approve/reject signed the same bytes. The
+     domain tag closes both. `GenesisManager` signs docket 0 with slot 102 (it used the primary key).
+     `WalletIntegrationService` signs via gRPC `SignData` with the docket-signing context instead of
+     exporting a private key over `GetDerivedKey` (derived from the primary key at non-purpose paths — the
+     "known gap" left by PR 7); `GetDerivedKey` now refuses (`UNIMPLEMENTED`).
+   - **Peer enforcement (PR 11b, deferred from PR 10a).** The ledger-shaped proposer signature is
+     verified with the same `ConsensusSignatureVerifier`, against the roster as of the previous docket
+     (docket 0: its own control roster). The roster advances after each finalized docket and is rebuilt
+     once from held dockets on a miss. This closes the "relay replaces `ProposerSignature`" half of §4.1
+     *for a replacement by a non-roster key*; a relay can still **strip** it (accepted as pre-PR 10) or
+     swap in another roster validator's own valid signature over the same hash. Committing signer
+     identity inside a hash is not done (item 7 follow-up).
 6. **Consensus verification.** It moves off wallet `/verify` to local `ICryptoModule.VerifyAsync` via the
    registry (F8), with the pre-hash fixed. This is a separate prerequisite PR with its own multi-validator
    test.

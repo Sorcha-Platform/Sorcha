@@ -24,9 +24,9 @@ service WalletService {
   // Returns verification result
   rpc VerifySignature(VerifySignatureRequest) returns (VerifySignatureResponse);
 
-  // Retrieve a derived private key from a BIP44 derivation path
-  // Returns derived key bytes (root key never exposed)
-  // Security: Only returns derived keys, never the master/root private key
+  // RETIRED (SEC-016 PR 11b): always refuses with UNIMPLEMENTED; no private key is exported.
+  // Sign with SignData and a derivation context (e.g. "sorcha:docket-signing") instead.
+  // Kept declared so the contract stays wire-compatible.
   rpc GetDerivedKey(GetDerivedKeyRequest) returns (GetDerivedKeyResponse);
 }
 

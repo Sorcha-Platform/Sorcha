@@ -41,6 +41,18 @@ internal static class GenesisControlTransactionLookup
         string registerId,
         CachedDocket docket,
         RegisterCache cache,
+        ILogger? logger = null) =>
+        FindControls(registerId, docket, cache, logger).FirstOrDefault();
+
+    /// <summary>
+    /// Every Control transaction of a cached docket, in the docket's transaction order, resolved through the
+    /// register cache as <see cref="TryFindControl"/> does (SEC-016 PR 11b: a roster change can sit in any
+    /// docket, not only the genesis one).
+    /// </summary>
+    public static IEnumerable<TransactionModel> FindControls(
+        string registerId,
+        CachedDocket docket,
+        RegisterCache cache,
         ILogger? logger = null)
     {
         var entry = cache.Get(registerId);
@@ -49,7 +61,7 @@ internal static class GenesisControlTransactionLookup
             logger?.LogDebug(
                 "GenesisControlTransactionLookup: no cache entry for register {RegisterId}",
                 registerId);
-            return null;
+            yield break;
         }
 
         if (docket.TransactionIds is null || docket.TransactionIds.Count == 0)
@@ -57,7 +69,7 @@ internal static class GenesisControlTransactionLookup
             logger?.LogDebug(
                 "GenesisControlTransactionLookup: docket {DocketNumber} for register {RegisterId} has no transaction IDs",
                 docket.Version, registerId);
-            return null;
+            yield break;
         }
 
         foreach (var txId in docket.TransactionIds)
@@ -89,9 +101,7 @@ internal static class GenesisControlTransactionLookup
             // matches DocketFinalizationService.BuildDocketModel for consistency.
             tx.RegisterId = registerId;
             tx.TxId = txId;
-            return tx;
+            yield return tx;
         }
-
-        return null;
     }
 }

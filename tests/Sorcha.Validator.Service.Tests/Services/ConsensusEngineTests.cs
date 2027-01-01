@@ -808,8 +808,12 @@ public class ConsensusEngineTests
             .Setup(w => w.CreateOrRetrieveSystemWalletAsync(_validatorConfig.ValidatorId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(_validatorConfig.SystemWalletAddress!);
 
+        // SEC-016 PR 11b: votes sign with the docket-signing purpose key, pre-hashed (they used the primary
+        // key via SignDataAsync). The setup matches only that call, so a vote signed any other way fails.
         _mockWalletClient
-            .Setup(w => w.SignDataAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(w => w.SignTransactionAsync(
+                It.IsAny<string>(), It.Is<byte[]>(d => d.Length == 32),
+                SorchaDerivationPaths.DocketSigning, true, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new WalletSignResult
             {
                 Signature = Convert.FromBase64String("dGVzdC1zaWduYXR1cmU="),

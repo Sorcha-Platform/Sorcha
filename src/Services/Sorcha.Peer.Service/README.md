@@ -623,21 +623,32 @@ Location: `src/Services/Sorcha.Register.Service/Services/SystemRegisterService.c
 | `PublishBlueprintAsync()` | Publish blueprint to system register |
 | `ValidateSystemRegisterIntegrityAsync()` | Validate system register consistency |
 
-### Replicated docket finalization: proposer signature (SEC-016 PR 10)
+### Replicated docket finalization: proposer signature (SEC-016 PR 10, enforced in PR 11b)
 
-`DocketFinalizationService` has a proposer-signature check (roster membership, then a cryptographic
-verify over the docket hash) before it writes a replicated docket to the local Register. Until SEC-016
-PR 10 no docket the Peer saw carried a proposer signature, so the check always **skipped**.
+`DocketFinalizationService` checks a replicated docket's proposer signature before writing it to the
+local Register. Dockets carry `proposerSignature` in the ledger shape (`{ algorithm, publicKey,
+signature }`, base64url), which the Peer carries onto the replica's docket.
 
-Dockets now carry `proposerSignature` in the ledger shape (`{ algorithm, publicKey, signature }`,
-base64url). The Peer **carries it onto the replica's docket but does not enforce it yet**: the genesis
-docket is signed by the system wallet's primary key while the roster holds the docket-signing key, so
-enforcing the check would refuse every replicated genesis docket. Enforcement moves with consensus
-verification (SEC-016 PR 11). The older `RegisterSignature` shape (`signatureValue`) is still verified
-as before.
+**Enforced since SEC-016 PR 11b** with `ConsensusSignatureVerifier`, the Validator's own rule: the
+signature must verify over the raw docket digest, under an enabled algorithm, by an **Active
+`sorcha:docket-signing`** key on the register's roster, under the algorithm the roster records. A
+node's `blueprint-publish` key does not pass (the older check, `IsAuthorizedSigner`, accepted any
+roster key). PR 10 carried it unenforced because the genesis docket was signed with the system wallet's
+primary key; PR 11b moves genesis onto the docket-signing key.
 
-**Deploy order:** a Peer from before PR 10 demands `signatureValue` and refuses the ledger shape, so
-Peers must be upgraded before validators start writing `proposerSignature`.
+**The roster advances with the chain.** Docket 0 is judged against the roster in its own control
+transaction. After each docket is finalized, a roster-bearing control transaction in it becomes the
+roster for the *next* docket (so a validator cannot sign the docket that adds it). When a proposer key
+is not on the cached roster, the Peer rebuilds it once from the latest roster-bearing control
+transaction in the dockets it already holds before refusing — a refused docket is retried on the next
+sync pass. The older `RegisterSignature` shape (`signatureValue`) is still checked as before.
+
+**Not closed:** a docket with **no** proposer signature is still accepted (pre-PR 10 dockets carry
+none), so a relay can strip it. Signer identity is outside every hash, so stripping is undetectable
+from the docket alone; see SEC-016 design §4.1.
+
+**Deploy order:** a Peer from before PR 10 demands `signatureValue` and refuses the ledger shape; a Peer
+from before PR 11b accepts a ledger-shaped signature unchecked. Upgrade Peers before validators.
 
 ### Running Tests
 

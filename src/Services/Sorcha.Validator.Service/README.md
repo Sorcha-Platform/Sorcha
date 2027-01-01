@@ -407,9 +407,23 @@ Validator-internal (CLAUDE.md §16). Deploy every validator together before mixe
   resolves its algorithm enum through the registry instead of casting it to a `WalletNetworks` byte
   (`ED25519 = 1` there is `NISTP256` in `WalletNetworks`).
 
-Votes themselves are still signed with the system wallet's **primary** key until SEC-016 PR 11b moves
-them to `sorcha:docket-signing`, so on this PR alone a multi-validator vote does not count — as before,
-when none could verify at all.
+### Votes and docket 0 sign with `sorcha:docket-signing` (SEC-016 PR 11b, design D4)
+
+- **Votes** are signed in the Wallet Service with the system wallet's docket-signing purpose key (the
+  key the roster holds) over a domain-separated digest, `VoteSigningHelper.VoteDigest`:
+  `SHA-256(UTF-8("sorcha:consensus-vote:v1" ␟ registerId ␟ docketHash ␟ approve|reject ␟ validatorId))`.
+  They used to be signed with the wallet's **primary** key over the bare docket hash. Moving them onto
+  the proposer's key without the tag would have made a vote and a proposer signature the same bytes
+  under the same key — a relay could pass a vote off as `ProposerSignature`; and approve and reject
+  signed identical bytes, so the decision was unsigned. The decision and the claimed voter id are now
+  inside the signature. (A wire change between validators — safe only because no vote could verify
+  before PR 11a.)
+- **The genesis docket** is signed with `sorcha:docket-signing` like every later docket; `GenesisManager`
+  used the primary key (`SignDataAsync`, no path) despite its comment.
+- **`WalletIntegrationService`** (used by `DocketConfirmer`) signs through gRPC `SignData` with the
+  docket-signing context and records the key and algorithm the Wallet reports. It used to fetch a
+  private key over `GetDerivedKey` at `m/44'/0'/0'/0/0` / `m/44'/0'/0'/1/0` (not purpose keys; on no
+  roster) and label it with the primary public key. `GetDerivedKey` is retired in the Wallet Service.
 
 ## Transaction-type carve-outs must come from SIGNED data
 

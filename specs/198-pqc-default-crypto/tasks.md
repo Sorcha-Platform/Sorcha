@@ -112,6 +112,7 @@ master); **11b** votes and genesis on `sorcha:docket-signing`, Peer proposer enf
 | ID | PR | Task | Status |
 |---|---|---|---|
 | T037 | 11a | `ConsensusSignatureVerifier`: raw docket digest, registry resolve (fail closed), Active `sorcha:docket-signing` roster key, algorithm agreement; `ConsensusEngine` proposer + votes and `DocketConfirmer` routed through it; docket hash + Merkle recomputed; structural fallback removed; `ValidatorRosterEntry.Algorithm` required on read; `WalletIntegrationService` algorithm via registry | 🚧 |
+| T038 | 11b | Votes sign `VoteDigest` (domain-tagged; decision and voter id bound) with `sorcha:docket-signing`; `GenesisManager` signs docket 0 with it; `WalletIntegrationService` signs via `SignData` + context, `GetDerivedKey` retired; Peer enforces the ledger-shaped proposer signature against the docket-signing roster, roster advancing with the chain | 🚧 |
 
 PRs 12–14 get their rows here when they start.
 
