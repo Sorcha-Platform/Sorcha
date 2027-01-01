@@ -44,6 +44,18 @@ public class ValidationEngine : IValidationEngine
     private readonly IHashProvider _hashProvider;
     private readonly ICryptoModule _cryptoModule;
     private readonly IWalletUtilities _walletUtilities;
+
+    /// <summary>
+    /// True when a <c>SignedBy</c> value claims to be a Sorcha wallet address (the <c>ws1</c> / <c>ws2</c>
+    /// human-readable part). Recognised by prefix, not by decoding: a P-256 <c>ws1</c> address is longer
+    /// than Bech32's 90-character limit, so <c>WalletToPublicKey</c> cannot decode it, and a
+    /// decode-based test would silently exempt every P-256 claim from the anchor. Erring towards
+    /// "is a claim" is the fail-closed direction: a claim must then equal the signing key's own address.
+    /// </summary>
+    internal static bool IsWalletAddressClaim(string? signedBy) =>
+        !string.IsNullOrWhiteSpace(signedBy)
+        && (signedBy.StartsWith("ws1", StringComparison.OrdinalIgnoreCase)
+            || signedBy.StartsWith("ws2", StringComparison.OrdinalIgnoreCase));
     private readonly IRegisterServiceClient _registerClient;
     private readonly IChainTransactionCache? _chainTxCache;
     private readonly IRightsEnforcementService _rightsEnforcementService;
@@ -928,8 +940,11 @@ public class ValidationEngine : IValidationEngine
                 using var _sigScope = RuleTelemetry.TimeRule("VAL_SIG_VERIFY");
                 try
                 {
-                    // Parse the algorithm
-                    if (!AlgorithmMapper.TryParseAlgorithm(signature.Algorithm, out var network))
+                    // SEC-016 PR 10b: resolve the algorithm through the registry, fail-closed. Only an
+                    // enabled SIGNING algorithm resolves: a key-encapsulation label (ML-KEM-768) or an
+                    // unknown one is VAL_SIG_001. Acceptance delta vs AlgorithmMapper: the legacy
+                    // underscore spellings (ML_DSA_65, SLH_DSA_128s, SLH_DSA_192s) now verify.
+                    if (!AlgorithmRegistry.TryResolveForSignature(signature.Algorithm, out var descriptor))
                     {
                         errors.Add(CreateError("VAL_SIG_001",
                             $"Unsupported signature algorithm: {signature.Algorithm}",
@@ -938,11 +953,31 @@ public class ValidationEngine : IValidationEngine
                         continue;
                     }
 
+                    // SEC-016 PR 10b: a signer that NAMES a wallet address must have signed with that
+                    // wallet's key — the key must encode (ws1) or hash (ws2) to it, the same anchor as
+                    // VAL_PARTICIPANT_003. SignedBy is submitter-supplied and is what the engine trusts
+                    // downstream: the sequence-replay key, revocation authority, and the persisted
+                    // SenderWallet. Without this, a valid signature by key K could claim any address.
+                    // A SignedBy that is not a Sorcha address (absent for the purpose-key producers,
+                    // "genesis-ceremony") is not an address claim, so it is not anchored here; nothing
+                    // is waived for it either.
+                    if (IsWalletAddressClaim(signature.SignedBy)
+                        && !EncryptionKeyBinding.SigningKeyMatchesAddress(
+                            signature.SignedBy, descriptor.CanonicalName, signature.PublicKey))
+                    {
+                        errors.Add(CreateError("VAL_SIG_004",
+                            $"Signing key does not encode or hash to the signer address {signature.SignedBy} " +
+                            $"under {descriptor.CanonicalName}",
+                            ValidationErrorCategory.Cryptographic,
+                            "Signatures.SignedBy"));
+                        continue;
+                    }
+
                     // Verify the signature
                     var verifyResult = await _cryptoModule.VerifyAsync(
                         signature.SignatureValue,
                         signedHash,
-                        (byte)network,
+                        (byte)descriptor.Network,
                         signature.PublicKey,
                         ct);
 
@@ -1290,7 +1325,7 @@ public class ValidationEngine : IValidationEngine
         }
 
         var signer = transaction.Signatures.FirstOrDefault();
-        if (signer is null || !AlgorithmMapper.TryParseAlgorithm(signer.Algorithm, out var network))
+        if (signer is null || !AlgorithmRegistry.TryResolveForSignature(signer.Algorithm, out var signerDescriptor))
         {
             errors.Add(CreateError("VAL_ROUTING_002",
                 "Cannot verify routing attestation: transaction has no usable signer",
@@ -1305,7 +1340,7 @@ public class ValidationEngine : IValidationEngine
             var signableHash = _hashProvider.ComputeHash(decision.ComputeSignableBytes(), HashType.SHA256);
             var signatureBytes = Convert.FromBase64String(attestation.Signature);
             var verifyResult = await _cryptoModule.VerifyAsync(
-                signatureBytes, signableHash, (byte)network, signer.PublicKey, ct);
+                signatureBytes, signableHash, (byte)signerDescriptor.Network, signer.PublicKey, ct);
 
             if (verifyResult != CryptoStatus.Success)
             {
@@ -1660,8 +1695,19 @@ public class ValidationEngine : IValidationEngine
                 using var _bp002Scope = RuleTelemetry.TimeRule("VAL_BP_002");
                 var firstSig = transaction.Signatures[0];
 
-                if (AlgorithmMapper.TryParseAlgorithm(firstSig.Algorithm, out var sigNetwork))
+                // SEC-016 PR 10b: the same registry resolution as the signature rule. With AlgorithmMapper
+                // an underscore spelling (ML_DSA_65) failed to parse and this whole sender check was
+                // SKIPPED; that was unreachable only because the signature rule refused the same label.
+                // Once the signature rule resolved through the registry, it would have been a fail-open.
+                if (!AlgorithmRegistry.TryResolveForSignature(firstSig.Algorithm, out var sigDescriptor))
                 {
+                    errors.Add(CreateError("VAL_BP_002",
+                        $"Cannot verify sender authorization: signature algorithm '{firstSig.Algorithm}' is not an enabled signing algorithm",
+                        ValidationErrorCategory.Permission, "Signatures"));
+                }
+                else
+                {
+                    var sigNetwork = sigDescriptor.Network;
                     var derivedWallet = _walletUtilities.PublicKeyToWallet(firstSig.PublicKey, (byte)sigNetwork);
                     var participant = blueprint.Participants.FirstOrDefault(p =>
                         string.Equals(p.Id, action.Sender, StringComparison.OrdinalIgnoreCase));

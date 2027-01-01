@@ -266,6 +266,17 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
    - Hence no producer emits ML-DSA by default until every validator on the network runs the new code.
      A network-wide `MinValidatorVersion` gate is checked at producer startup against the roster's
      advertised versions [design; confirm the mechanism exists].
+9. **Submission rules (as built, PR 10b; consensus-affecting).** The signature rule resolves the
+   algorithm through the registry, fail-closed (underscore spellings now verify; `VAL_BP_002` and the
+   routing attestation resolve the same way, and `VAL_BP_002` refuses an unresolvable label instead of
+   skipping). **Code differed from §4.1's "the key must match the sender address":** several producers
+   sign with a derived purpose key and claim no address (register control, blueprint publish,
+   governance, crypto policy), so their `SenderWallet` becomes base64url of the derived key, and
+   genesis ingestion signs as `"genesis-ceremony"`. A blanket rule would refuse all of them. The anchor
+   (`VAL_SIG_004`) therefore binds the **claim**: when `SignedBy` is a `ws1`/`ws2` address, the key must
+   encode or hash to it. That is the value the engine trusts downstream (replay key, revocation
+   authority, `SenderWallet`). Recognised by prefix, because a P-256 `ws1` address is too long for
+   Bech32 decoding.
 
 ## 5. Interaction with SEC-018
 
