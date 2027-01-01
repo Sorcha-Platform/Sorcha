@@ -178,3 +178,25 @@ public class SignerIdentityStoredDocumentReadTests
         read.Signature.Should().Be("BAUG");
     }
 }
+
+/// <summary>
+/// Rollback safety for the next additive docket field: a stored docket carrying an element this build
+/// does not know still reads.
+/// </summary>
+public class DocketHeaderForwardCompatibilityTests
+{
+    [Fact]
+    public void StoredDocketWithAnUnknownElement_StillReads()
+    {
+        typeof(MongoRegisterRepository)
+            .GetMethod("RegisterBsonClassMaps", BindingFlags.NonPublic | BindingFlags.Static)!
+            .Invoke(null, null);
+        var stored = new DocketHeader { Id = 9, Hash = new string('e', 64) }.ToBsonDocument();
+        stored.Add("SomeFutureField", "value");
+
+        var read = () => global::MongoDB.Bson.Serialization.BsonSerializer.Deserialize<DocketHeader>(stored);
+
+        read.Should().NotThrow();
+        read().Id.Should().Be(9);
+    }
+}

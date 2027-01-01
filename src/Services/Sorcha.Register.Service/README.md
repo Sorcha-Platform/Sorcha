@@ -272,6 +272,12 @@ post-quantum `ws2` address is a hash of the key: without the persisted key an ML
 could not be re-verified from the register. The internal docket write accepts `proposerSignature`
 and stores it on the `DocketHeader`.
 
+**Deploy order (SEC-016 PR 10):** Peers, then Register, then validators (a Peer from before PR 10
+refuses dockets that carry `proposerSignature`). **Rollback:** a Register from before PR 10a has no
+`DocketHeader` class map and does not ignore unknown elements, so once the first docket with
+`ProposerSignature` is stored it cannot read dockets; roll back only with the data. From PR 10a the
+class map ignores unknown elements, so later additive fields will not have this problem.
+
 ### Public Federation — anonymous read (Feature 175)
 
 Cross-installation federation: a **public** (advertised) register is open data, readable by any node —

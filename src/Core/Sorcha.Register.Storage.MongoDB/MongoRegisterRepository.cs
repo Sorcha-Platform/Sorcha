@@ -168,6 +168,10 @@ public class MongoRegisterRepository : IRegisterRepository
                 BsonClassMap.RegisterClassMap<DocketHeader>(cm =>
                 {
                     cm.AutoMap();
+                    // Review: tolerate elements this build does not know, so the NEXT additive docket
+                    // field does not make a rolled-back Register throw on every docket read. (A Register
+                    // from before this class map still throws on "ProposerSignature" — see the PR.)
+                    cm.SetIgnoreExtraElements(true);
                     cm.GetMemberMap(x => x.ProposerSignature).SetIgnoreIfNull(true);
                 });
             }
