@@ -623,6 +623,16 @@ Location: `src/Services/Sorcha.Register.Service/Services/SystemRegisterService.c
 | `PublishBlueprintAsync()` | Publish blueprint to system register |
 | `ValidateSystemRegisterIntegrityAsync()` | Validate system register consistency |
 
+### Replicated docket finalization: proposer signature (SEC-016 PR 10)
+
+`DocketFinalizationService` checks a replicated docket's proposer signature (roster membership, then
+a cryptographic verify over the docket hash) before writing it to the local Register. Until SEC-016
+PR 10 no docket the Peer saw carried a proposer signature, so this check **skipped**. Dockets now carry
+`proposerSignature` in the ledger shape (`{ algorithm, publicKey, signature }`, base64url), so the check
+runs, and a docket whose proposer signature does not verify is **refused**. It still reads the older
+`RegisterSignature` shape (`signatureValue`, standard base64); a docket with no element is accepted as
+before. The signature is carried onto the replica's docket, so it stays re-verifiable there.
+
 ### Running Tests
 
 ```bash

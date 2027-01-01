@@ -240,6 +240,21 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
    - `DocketHeader` gains `proposerSignature { algorithm, publicKey, signature }`, omit-when-null.
    - Neither field is inside `TxId` or the Merkle leaf (`DocketHasher.ComputeTransactionHash(txId,
      payloadHash, timestamp)`), so no existing hash moves.
+   - **As built (PR 10a).** The entry type is `LedgerSignature` (`Sorcha.Register.Models`), shared by
+     both fields. `publicKey` and `signature` are base64url, like the legacy `Signature`; MongoDB stores
+     them as BSON Binary. `Signatures[]` is written from what the validator verified on submission (the
+     producer's `SignatureInfo`, which already carried the wallet-reported algorithm and key since
+     PR 2), with the algorithm normalised to its canonical registry name; an unresolvable label is
+     recorded as given, never replaced by a guess. Golden vectors captured on master before the change
+     pin the Merkle leaf, root, docket hash, and the JSON (canonical, Sorcha, default, web) and BSON of
+     a legacy transaction and docket.
+   - **Code differed from this section:** the docket header is reached by more hops than listed —
+     `DocketModel`, the client's private `WriteDocketRequest` and `DocketResponse`, the server's
+     `WriteDocketRequest`, and the Peer's relay copy and replica rebuild. And the Peer Service already
+     had a proposer-signature check (`DocketFinalizationService`) that **skipped** because no docket it
+     saw carried one. With `proposerSignature` present it now runs on every replicated docket, so it
+     was taught the ledger shape; a replicated docket whose proposer signature does not verify is
+     refused (it was accepted before, unverified).
 2. **The sign API returns the algorithm (F4).** `SignTransactionResponse.Algorithm` uses the canonical
    name and is required. The client throws if it is absent. There is no `?? "ED25519"`.
 3. **gRPC.** `WalletAlgorithm` in both protos gains PQC values, **appended** with new tag numbers.

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Sorcha Contributors
 
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 using Sorcha.Register.Models.Enums;
 
 namespace Sorcha.Register.Models;
@@ -111,4 +112,17 @@ public class DocketHeader
     /// </para>
     /// </remarks>
     public List<ConsensusVote> Votes { get; set; } = new();
+
+    /// <summary>
+    /// The proposing validator's signature over <see cref="Hash"/>, with its algorithm and public key
+    /// (SEC-016, research F1). Before this, a docket stored no proposer signature at all, so "who
+    /// sealed this docket" could not be verified from the register.
+    /// </summary>
+    /// <remarks>
+    /// Omit-when-null: absent on every docket sealed before SEC-016 PR 10, whose bytes stay unchanged
+    /// (the Mongo class map ignores it when null too). Not an input to <see cref="Hash"/> — the
+    /// signature is computed over it.
+    /// </remarks>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public LedgerSignature? ProposerSignature { get; set; }
 }

@@ -87,8 +87,25 @@ replay / key-version rollback and restore deriving only key version 1 (settle wi
 `RecoveryKeyService` / `PayloadManager` classical wraps (no production caller); #1815 (P-256 co-key)
 blocks F137 for ML-DSA and P-256 wallets; org-DID pattern rejects `0` in addresses (needs an issue).
 
-## Phases 3–5
+## Phase 3 — signatures
 
-Tracked in `design.md` §8 (PRs 10–16). Each phase gets its own task block here when it starts.
+PR 10 is split into a stack so each half is one reviewable concern: **10a** persists signer identity
+(additive, no rule changes), **10b** adds the validator rules over it (consensus-affecting, stacked on
+10a), **10c** makes the sign API and the gRPC enum carry every algorithm (independent, based on
+master).
+
+| ID | PR | Task | Status |
+|---|---|---|---|
+| T030 | 10a | Golden vectors captured on master first: Merkle leaf / root and docket hash through the real projection; legacy transaction and docket JSON under every options set in use; legacy BSON from the real mapper and class maps | 🚧 |
+| T031 | 10a | `LedgerSignature { algorithm, publicKey, signature }`; `TransactionModel.Signatures[]` and `DocketHeader.ProposerSignature`, omit-when-null (JSON attribute, Mongo `BsonIgnoreIfNull` / class map) | 🚧 |
+| T032 | 10a | Every hop: validator projection (canonical algorithm name), `DocketModel`, client and server `WriteDocketRequest`, `new DocketHeader`, client `DocketResponse`, Mongo document + mapper, Peer relay copy and replica `BuildDocketModel`; Peer proposer check reads the ledger shape | 🚧 |
+| T033 | 10b | Re-verifier for a stored transaction and docket from their own data (both shapes; legacy `ws1` by network byte; legacy `ws2` reported unverifiable); `Signatures[0]` must agree with `Signature`; signing key anchored to a `ws1`/`ws2` sender | 📋 |
+| T034 | 10c | `SignTransactionResponse.Algorithm` required; proto `WalletAlgorithm` gains PQC values (appended); unknown/`Unspecified` is an error | 📋 |
+
+PRs 11–14 get their rows here when they start.
+
+## Phases 4–5
+
+Tracked in `design.md` §8 (PRs 15–16). Each phase gets its own task block here when it starts.
 Before PR 12 flips the default, prove a real ML-DSA transaction's stored label survives the converter
 and verification end to end (underscore names fail `AlgorithmMapper` today).

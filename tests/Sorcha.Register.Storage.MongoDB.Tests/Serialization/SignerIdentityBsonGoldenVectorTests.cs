@@ -91,3 +91,60 @@ public class SignerIdentityBsonGoldenVectorTests
         MerkleRoot = new string('f', 64),
     };
 }
+
+/// <summary>
+/// SEC-016 PR 10: signer identity survives what MongoDB stores and reads back (the mapper plus BSON).
+/// </summary>
+public class SignerIdentityBsonRoundTripTests
+{
+    private static void RegisterRepositoryClassMaps() =>
+        typeof(MongoRegisterRepository)
+            .GetMethod("RegisterBsonClassMaps", BindingFlags.NonPublic | BindingFlags.Static)!
+            .Invoke(null, null);
+
+    [Fact]
+    public void TransactionSignatures_RoundTripThroughStoredBson()
+    {
+        RegisterRepositoryClassMaps();
+        var signatures = new List<LedgerSignature>
+        {
+            new() { Algorithm = "ML-DSA-65", PublicKey = "AQID", Signature = "BAUG" },
+            new() { Algorithm = "ED25519", PublicKey = "Bwg", Signature = "CQo" },
+        };
+        var tx = new TransactionModel { TxId = new string('a', 64), Signature = "BAUG", Signatures = signatures };
+
+        var bson = MongoDocumentMapper.ToMongoDocument(tx).ToBson();
+        var read = MongoDocumentMapper.ToTransactionModel(
+            global::MongoDB.Bson.Serialization.BsonSerializer.Deserialize<Sorcha.Register.Storage.MongoDB.Models.MongoTransactionDocument>(bson));
+
+        read.Signatures.Should().BeEquivalentTo(signatures, o => o.WithStrictOrdering());
+    }
+
+    [Fact]
+    public void LegacyTransaction_ReadsBackWithNoSignatures()
+    {
+        RegisterRepositoryClassMaps();
+        var bson = MongoDocumentMapper.ToMongoDocument(new TransactionModel { TxId = new string('a', 64) }).ToBson();
+
+        var read = MongoDocumentMapper.ToTransactionModel(
+            global::MongoDB.Bson.Serialization.BsonSerializer.Deserialize<Sorcha.Register.Storage.MongoDB.Models.MongoTransactionDocument>(bson));
+
+        read.Signatures.Should().BeNull();
+    }
+
+    [Fact]
+    public void DocketProposerSignature_RoundTripsThroughStoredBson()
+    {
+        RegisterRepositoryClassMaps();
+        var header = new DocketHeader
+        {
+            Id = 3,
+            Hash = new string('e', 64),
+            ProposerSignature = new LedgerSignature { Algorithm = "ML-DSA-65", PublicKey = "AQID", Signature = "BAUG" },
+        };
+
+        var read = global::MongoDB.Bson.Serialization.BsonSerializer.Deserialize<DocketHeader>(header.ToBson());
+
+        read.ProposerSignature.Should().BeEquivalentTo(header.ProposerSignature);
+    }
+}

@@ -97,6 +97,26 @@ public class TransactionModel
     public string Signature { get; set; } = string.Empty;
 
     /// <summary>
+    /// Who signed: each signature with its algorithm and public key (SEC-016, research F1). The first
+    /// entry is the sender's and carries the same bytes as <see cref="Signature"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Omit-when-null: absent on every document sealed before SEC-016 PR 10, which keeps their bytes
+    /// unchanged. A legacy document is re-verified from <see cref="Signature"/> and, for a <c>ws1</c>
+    /// sender, the key and algorithm the address itself encodes (network byte, never signature
+    /// length: P-256 and Ed25519 signatures are both 64 bytes). A legacy <c>ws2</c> document cannot be
+    /// re-verified, which is what this field fixes.
+    /// </para>
+    /// <para>
+    /// Not an input to <see cref="TxId"/>, the Merkle leaf or the docket hash. A verifier must reject a
+    /// document whose first entry disagrees with <see cref="Signature"/>.
+    /// </para>
+    /// </remarks>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<LedgerSignature>? Signatures { get; set; }
+
+    /// <summary>
     /// Generates the DID URI for this transaction
     /// </summary>
     public string GenerateDidUri() => $"did:sorcha:register:{RegisterId}/tx/{TxId}";

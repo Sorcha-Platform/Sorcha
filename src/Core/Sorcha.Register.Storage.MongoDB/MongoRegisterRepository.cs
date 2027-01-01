@@ -141,6 +141,20 @@ public class MongoRegisterRepository : IRegisterRepository
                     cm.SetIgnoreExtraElements(true);
                     cm.GetMemberMap(x => x.Signature)
                         .SetSerializer(new BinaryAwareStringSerializer());
+                    // SEC-016 PR 10: omit-when-null, so a legacy-shaped document stores no new element.
+                    cm.GetMemberMap(x => x.Signatures).SetIgnoreIfNull(true);
+                });
+            }
+
+            // SEC-016 PR 10. DocketHeader was stored through the implicit AutoMap; this is the same map
+            // plus ignore-if-null on ProposerSignature, so a legacy-shaped docket's stored bytes are
+            // unchanged (pinned by SignerIdentityBsonGoldenVectorTests) rather than gaining a null.
+            if (!BsonClassMap.IsClassMapRegistered(typeof(DocketHeader)))
+            {
+                BsonClassMap.RegisterClassMap<DocketHeader>(cm =>
+                {
+                    cm.AutoMap();
+                    cm.GetMemberMap(x => x.ProposerSignature).SetIgnoreIfNull(true);
                 });
             }
 

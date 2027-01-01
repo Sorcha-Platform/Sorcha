@@ -61,6 +61,12 @@ internal static class DocketRegisterProjection
             Transactions = docket.Transactions.Select(ToTransactionModel).ToList(),
             ProposerValidatorId = docket.ProposerValidatorId,
             MerkleRoot = docket.MerkleRoot,
+            // SEC-016 PR 10 (research F1): persist who sealed the docket, so the proposer signature
+            // can be re-verified from the register. Outside the docket hash, which it signs.
+            ProposerSignature = docket.ProposerSignature is { } proposer
+                && (proposer.PublicKey is { Length: > 0 } || proposer.SignatureValue is { Length: > 0 })
+                ? ToLedgerSignature(proposer)
+                : null,
             // Feature 187 (#1371): quorum evidence reaches the ledger. An empty list is valid and
             // expected in single-validator mode (no IConsensusEngine registered) — do not treat it
             // as an error, and do not omit the field when empty.
@@ -88,6 +94,13 @@ internal static class DocketRegisterProjection
             Signature = firstSig != null
                 ? Base64Url.EncodeToString(firstSig.SignatureValue)
                 : string.Empty,
+            // SEC-016 PR 10 (research F1): persist every signer's algorithm and public key. A ws2
+            // (post-quantum) address is a hash of the key, so without this an ML-DSA transaction could
+            // not be re-verified from the register. Entry 0 carries the same bytes as Signature above.
+            // Null (omitted on the wire and in Mongo) when there is no signature, as before.
+            Signatures = t.Signatures.Count > 0
+                ? t.Signatures.Select(ToLedgerSignature).ToList()
+                : null,
             PayloadCount = 1,
             Payloads =
             [
@@ -129,6 +142,36 @@ internal static class DocketRegisterProjection
                     ? new Dictionary<string, string>(t.Metadata)
                     : null,
             }
+        };
+    }
+
+    /// <summary>
+    /// Projects a validator-side signature onto its persisted ledger form.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The algorithm is recorded by its canonical registry name when the label resolves (the Wallet
+    /// Service already reports canonical names; this normalises a legacy spelling such as
+    /// <c>NIST-P256</c>). A label that does not resolve is recorded exactly as given rather than
+    /// throwing here: refusing to seal is the validator's job, and a verifier resolves fail-closed, so
+    /// an unresolvable label can never verify.
+    /// </para>
+    /// </remarks>
+    internal static Sorcha.Register.Models.LedgerSignature ToLedgerSignature(
+        Sorcha.Register.Models.RegisterSignature signature)
+    {
+        ArgumentNullException.ThrowIfNull(signature);
+
+        var algorithm = Sorcha.Cryptography.Utilities.AlgorithmRegistry.TryResolveForSignature(
+            signature.Algorithm, out var descriptor)
+            ? descriptor.CanonicalName
+            : signature.Algorithm ?? string.Empty;
+
+        return new Sorcha.Register.Models.LedgerSignature
+        {
+            Algorithm = algorithm,
+            PublicKey = Base64Url.EncodeToString(signature.PublicKey ?? []),
+            Signature = Base64Url.EncodeToString(signature.SignatureValue ?? [])
         };
     }
 

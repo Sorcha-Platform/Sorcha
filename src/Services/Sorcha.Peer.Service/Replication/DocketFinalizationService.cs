@@ -574,8 +574,9 @@ public class DocketFinalizationService
             using var doc = JsonDocument.Parse(docket.Data);
             var root = doc.RootElement;
 
-            if (!root.TryGetProperty("ProposerSignature", out var sigElement) &&
-                !root.TryGetProperty("proposerSignature", out sigElement))
+            if ((!root.TryGetProperty("ProposerSignature", out var sigElement) &&
+                 !root.TryGetProperty("proposerSignature", out sigElement))
+                || sigElement.ValueKind != JsonValueKind.Object)
             {
                 // ProposerSignature is not carried through DocketModel serialization
                 // (the Register Service API docket response doesn't include it).
@@ -592,16 +593,23 @@ public class DocketFinalizationService
             byte[]? signatureBytes = null;
             string? algorithm = null;
 
+            // Two shapes. The ledger shape (SEC-016 PR 10, DocketModel/DocketHeader.ProposerSignature =
+            // LedgerSignature) names the bytes `Signature` and encodes them base64url; the validator's
+            // RegisterSignature names them `SignatureValue` (byte[], standard base64 in JSON). Read
+            // either, and decode either alphabet — a base64url string fed to GetBytesFromBase64 throws
+            // FormatException, which is not caught below.
             if (sigElement.TryGetProperty("PublicKey", out var pkElement) ||
                 sigElement.TryGetProperty("publicKey", out pkElement))
             {
-                publicKeyBytes = pkElement.GetBytesFromBase64();
+                publicKeyBytes = DecodeSignatureBytes(pkElement);
             }
 
             if (sigElement.TryGetProperty("SignatureValue", out var svElement) ||
-                sigElement.TryGetProperty("signatureValue", out svElement))
+                sigElement.TryGetProperty("signatureValue", out svElement) ||
+                sigElement.TryGetProperty("Signature", out svElement) ||
+                sigElement.TryGetProperty("signature", out svElement))
             {
-                signatureBytes = svElement.GetBytesFromBase64();
+                signatureBytes = DecodeSignatureBytes(svElement);
             }
 
             if (sigElement.TryGetProperty("Algorithm", out var algElement) ||
@@ -667,12 +675,40 @@ public class DocketFinalizationService
         }
     }
 
+    /// <summary>
+    /// Decodes a signature or key element written as standard base64 or base64url. Null when the
+    /// element is not a string or does not decode — the caller then reports the signature incomplete.
+    /// </summary>
+    private static byte[]? DecodeSignatureBytes(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.String)
+            return null;
+
+        var text = element.GetString();
+        if (string.IsNullOrEmpty(text))
+            return null;
+
+        try
+        {
+            return text.Contains('+') || text.Contains('/') || text.Contains('=')
+                ? Convert.FromBase64String(text)
+                : System.Buffers.Text.Base64Url.DecodeFromChars(text);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+
+    private static readonly JsonSerializerOptions CaseInsensitiveJson = new() { PropertyNameCaseInsensitive = true };
+
     private DocketModel BuildDocketModel(string registerId, CachedDocket docket)
     {
         // Extract proposer validator ID and other metadata from docket data
         var proposerValidatorId = "unknown";
         var merkleRoot = string.Empty;
         string? docketId = null;
+        Sorcha.Register.Models.LedgerSignature? proposerSignature = null;
 
         try
         {
@@ -683,6 +719,17 @@ public class DocketFinalizationService
                                   ?? "unknown";
             merkleRoot = GetStringProperty(root, "MerkleRoot", "merkleRoot") ?? string.Empty;
             docketId = GetStringProperty(root, "DocketId", "docketId");
+            // SEC-016 PR 10: carry the proposer signature onto the replica's docket so it stays
+            // re-verifiable there. Only the ledger shape (LedgerSignature) is carried.
+            if ((root.TryGetProperty("ProposerSignature", out var proposerElement)
+                 || root.TryGetProperty("proposerSignature", out proposerElement))
+                && proposerElement.ValueKind == JsonValueKind.Object)
+            {
+                var carried = proposerElement.Deserialize<Sorcha.Register.Models.LedgerSignature>(
+                    CaseInsensitiveJson);
+                if (carried is { Algorithm.Length: > 0, PublicKey.Length: > 0, Signature.Length: > 0 })
+                    proposerSignature = carried;
+            }
         }
         catch (JsonException)
         {
@@ -744,7 +791,8 @@ public class DocketFinalizationService
             CreatedAt = docket.CreatedAt,
             Transactions = transactions,
             ProposerValidatorId = proposerValidatorId,
-            MerkleRoot = merkleRoot
+            MerkleRoot = merkleRoot,
+            ProposerSignature = proposerSignature
         };
     }
 
