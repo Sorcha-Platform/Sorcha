@@ -146,6 +146,20 @@ public class MongoRegisterRepository : IRegisterRepository
                 });
             }
 
+            // SEC-016 PR 10. A stored transaction keeps its signer keys and signatures as BSON Binary
+            // (MongoTransactionDocument), but reads go straight into TransactionModel, whose
+            // LedgerSignature members are strings. Read either form, like TransactionModel.Signature.
+            if (!BsonClassMap.IsClassMapRegistered(typeof(LedgerSignature)))
+            {
+                BsonClassMap.RegisterClassMap<LedgerSignature>(cm =>
+                {
+                    cm.AutoMap();
+                    cm.SetIgnoreExtraElements(true);
+                    cm.GetMemberMap(x => x.PublicKey).SetSerializer(new BinaryAwareStringSerializer());
+                    cm.GetMemberMap(x => x.Signature).SetSerializer(new BinaryAwareStringSerializer());
+                });
+            }
+
             // SEC-016 PR 10. DocketHeader was stored through the implicit AutoMap; this is the same map
             // plus ignore-if-null on ProposerSignature, so a legacy-shaped docket's stored bytes are
             // unchanged (pinned by SignerIdentityBsonGoldenVectorTests) rather than gaining a null.

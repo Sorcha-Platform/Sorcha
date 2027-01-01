@@ -625,13 +625,19 @@ Location: `src/Services/Sorcha.Register.Service/Services/SystemRegisterService.c
 
 ### Replicated docket finalization: proposer signature (SEC-016 PR 10)
 
-`DocketFinalizationService` checks a replicated docket's proposer signature (roster membership, then
-a cryptographic verify over the docket hash) before writing it to the local Register. Until SEC-016
-PR 10 no docket the Peer saw carried a proposer signature, so this check **skipped**. Dockets now carry
-`proposerSignature` in the ledger shape (`{ algorithm, publicKey, signature }`, base64url), so the check
-runs, and a docket whose proposer signature does not verify is **refused**. It still reads the older
-`RegisterSignature` shape (`signatureValue`, standard base64); a docket with no element is accepted as
-before. The signature is carried onto the replica's docket, so it stays re-verifiable there.
+`DocketFinalizationService` has a proposer-signature check (roster membership, then a cryptographic
+verify over the docket hash) before it writes a replicated docket to the local Register. Until SEC-016
+PR 10 no docket the Peer saw carried a proposer signature, so the check always **skipped**.
+
+Dockets now carry `proposerSignature` in the ledger shape (`{ algorithm, publicKey, signature }`,
+base64url). The Peer **carries it onto the replica's docket but does not enforce it yet**: the genesis
+docket is signed by the system wallet's primary key while the roster holds the docket-signing key, so
+enforcing the check would refuse every replicated genesis docket. Enforcement moves with consensus
+verification (SEC-016 PR 11). The older `RegisterSignature` shape (`signatureValue`) is still verified
+as before.
+
+**Deploy order:** a Peer from before PR 10 demands `signatureValue` and refuses the ledger shape, so
+Peers must be upgraded before validators start writing `proposerSignature`.
 
 ### Running Tests
 

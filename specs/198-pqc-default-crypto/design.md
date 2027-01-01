@@ -250,11 +250,18 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
      a legacy transaction and docket.
    - **Code differed from this section:** the docket header is reached by more hops than listed —
      `DocketModel`, the client's private `WriteDocketRequest` and `DocketResponse`, the server's
-     `WriteDocketRequest`, and the Peer's relay copy and replica rebuild. And the Peer Service already
-     had a proposer-signature check (`DocketFinalizationService`) that **skipped** because no docket it
-     saw carried one. With `proposerSignature` present it now runs on every replicated docket, so it
-     was taught the ledger shape; a replicated docket whose proposer signature does not verify is
-     refused (it was accepted before, unverified).
+     `WriteDocketRequest`, and the Peer's relay copy and replica rebuild. Stored transactions are read
+     from MongoDB straight into `TransactionModel`, so `LedgerSignature` needs its own class map (the
+     key and signature are stored as Binary).
+   - **The Peer proposer check is carried, not enforced (PR 10a).** The Peer Service already had a
+     proposer-signature check (`DocketFinalizationService`) that always skipped, because no docket
+     carried one. Enforcing it now would refuse every replicated genesis docket: `GenesisManager` signs
+     docket 0 with the system wallet's **primary** key (`SignDataAsync`, no derivation path) while the
+     roster holds the docket-signing key [read]. So the ledger shape is carried to the replica and its
+     verification is deferred to PR 11, together with the genesis signer.
+   - **Deploy order for this field is Peers first.** A master-era Peer finds `proposerSignature`,
+     demands `signatureValue`, and refuses the docket. This refines §4.8 ("validators and register
+     first"): for PR 10 the order is Peers, then Register, then validators.
 2. **The sign API returns the algorithm (F4).** `SignTransactionResponse.Algorithm` uses the canonical
    name and is required. The client throws if it is absent. There is no `?? "ED25519"`.
 3. **gRPC.** `WalletAlgorithm` in both protos gains PQC values, **appended** with new tag numbers.

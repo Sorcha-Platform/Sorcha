@@ -593,23 +593,38 @@ public class DocketFinalizationService
             byte[]? signatureBytes = null;
             string? algorithm = null;
 
-            // Two shapes. The ledger shape (SEC-016 PR 10, DocketModel/DocketHeader.ProposerSignature =
-            // LedgerSignature) names the bytes `Signature` and encodes them base64url; the validator's
-            // RegisterSignature names them `SignatureValue` (byte[], standard base64 in JSON). Read
-            // either, and decode either alphabet — a base64url string fed to GetBytesFromBase64 throws
-            // FormatException, which is not caught below.
+            // SEC-016 PR 10: the LEDGER shape (DocketModel/DocketHeader.ProposerSignature, a
+            // LedgerSignature with `signature` in base64url) is CARRIED but deliberately NOT enforced
+            // here yet. Before PR 10 no docket the Peer saw carried a proposer signature, so this check
+            // always skipped; turning it on now would refuse real dockets. The genesis docket is
+            // signed by the system wallet's PRIMARY key (GenesisManager -> SignDataAsync, no
+            // derivation path) while the roster holds the docket-signing key, so IsAuthorizedSigner
+            // would fail every replicated genesis docket. Enforcement moves with consensus
+            // verification in SEC-016 PR 11. A master-era Peer (which demands SignatureValue) would
+            // refuse this shape, so Peers upgrade before validators start emitting it.
+            var isLedgerShape =
+                (sigElement.TryGetProperty("Signature", out _) || sigElement.TryGetProperty("signature", out _))
+                && !sigElement.TryGetProperty("SignatureValue", out _)
+                && !sigElement.TryGetProperty("signatureValue", out _);
+            if (isLedgerShape)
+            {
+                _logger.LogDebug(
+                    "Docket {DocketNumber} for register {RegisterId} carries a ledger-shaped proposer signature; " +
+                    "carried to the replica, verification deferred to SEC-016 PR 11",
+                    docket.Version, registerId);
+                return true;
+            }
+
             if (sigElement.TryGetProperty("PublicKey", out var pkElement) ||
                 sigElement.TryGetProperty("publicKey", out pkElement))
             {
-                publicKeyBytes = DecodeSignatureBytes(pkElement);
+                publicKeyBytes = pkElement.GetBytesFromBase64();
             }
 
             if (sigElement.TryGetProperty("SignatureValue", out var svElement) ||
-                sigElement.TryGetProperty("signatureValue", out svElement) ||
-                sigElement.TryGetProperty("Signature", out svElement) ||
-                sigElement.TryGetProperty("signature", out svElement))
+                sigElement.TryGetProperty("signatureValue", out svElement))
             {
-                signatureBytes = DecodeSignatureBytes(svElement);
+                signatureBytes = svElement.GetBytesFromBase64();
             }
 
             if (sigElement.TryGetProperty("Algorithm", out var algElement) ||
@@ -672,31 +687,6 @@ public class DocketFinalizationService
                 "Failed to parse docket data for signature verification (docket {DocketNumber}, register {RegisterId})",
                 docket.Version, registerId);
             return true; // Allow through — Register Service will validate
-        }
-    }
-
-    /// <summary>
-    /// Decodes a signature or key element written as standard base64 or base64url. Null when the
-    /// element is not a string or does not decode — the caller then reports the signature incomplete.
-    /// </summary>
-    private static byte[]? DecodeSignatureBytes(JsonElement element)
-    {
-        if (element.ValueKind != JsonValueKind.String)
-            return null;
-
-        var text = element.GetString();
-        if (string.IsNullOrEmpty(text))
-            return null;
-
-        try
-        {
-            return text.Contains('+') || text.Contains('/') || text.Contains('=')
-                ? Convert.FromBase64String(text)
-                : System.Buffers.Text.Base64Url.DecodeFromChars(text);
-        }
-        catch (FormatException)
-        {
-            return null;
         }
     }
 

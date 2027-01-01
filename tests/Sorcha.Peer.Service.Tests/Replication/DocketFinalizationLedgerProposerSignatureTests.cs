@@ -21,10 +21,13 @@ namespace Sorcha.Peer.Service.Tests.Replication;
 /// <summary>
 /// SEC-016 PR 10. Once the ledger persists <see cref="DocketHeader.ProposerSignature"/>, the Peer's
 /// cached docket (a serialised <see cref="DocketModel"/>) carries it in the LEDGER shape
-/// (<see cref="LedgerSignature"/>: <c>Signature</c>, base64url). The proposer check used to skip when
-/// the element was absent; now it is present, so it must read this shape — otherwise every replicated
-/// docket would be reported "incomplete" and refused. These run the REAL
-/// <see cref="DocketFinalizationService"/> and the REAL <see cref="CryptoModule"/>.
+/// (<see cref="LedgerSignature"/>: <c>signature</c>, base64url). Before PR 10 the proposer check
+/// always skipped, because no docket carried one. It must keep accepting what it accepted (the check is
+/// NOT switched on by this PR — the genesis docket is signed with the system wallet's primary key,
+/// not the roster's docket-signing key, so enforcing it would refuse every replicated genesis docket;
+/// that moves to SEC-016 PR 11), and it must carry the signature onto the replica. A master-era Peer
+/// demanded <c>SignatureValue</c> and would have refused this shape outright.
+/// These run the REAL <see cref="DocketFinalizationService"/> and the REAL <see cref="CryptoModule"/>.
 /// </summary>
 public class DocketFinalizationLedgerProposerSignatureTests
 {
@@ -54,7 +57,7 @@ public class DocketFinalizationLedgerProposerSignatureTests
     [Theory]
     [InlineData(WalletNetworks.ED25519)]
     [InlineData(WalletNetworks.ML_DSA_65)]
-    public async Task LedgerShapedProposerSignature_RealSignature_IsVerifiedAndCarriedToTheReplica(WalletNetworks network)
+    public async Task LedgerShapedProposerSignature_IsAcceptedAndCarriedToTheReplica(WalletNetworks network)
     {
         var (docket, _) = await SignedDocketAsync("reg-ledger-ok", network, tamper: false);
 
@@ -69,15 +72,17 @@ public class DocketFinalizationLedgerProposerSignatureTests
     }
 
     [Fact]
-    public async Task LedgerShapedProposerSignature_Tampered_IsRefused()
+    public async Task LedgerShapedProposerSignature_IsNotYetEnforced_SoAKeyOutsideTheRosterIsNotRefused()
     {
-        var (docket, _) = await SignedDocketAsync("reg-ledger-bad", WalletNetworks.ED25519, tamper: true);
+        // Pins the deferral. The genesis docket really is signed by a key the roster does not hold
+        // (the system wallet's primary key), so switching enforcement on here would stop replication.
+        // When PR 11 enforces it, this test is expected to change — deliberately, with the genesis
+        // signer fixed in the same PR.
+        var (docket, _) = await SignedDocketAsync("reg-ledger-deferred", WalletNetworks.ED25519, tamper: true);
 
-        var record = await _service.FinalizeAsync("reg-ledger-bad", docket);
+        var record = await _service.FinalizeAsync("reg-ledger-deferred", docket);
 
-        record.Status.Should().Be(FinalizationStatus.Rejected);
-        _registerClient.Verify(
-            c => c.WriteDocketAsync(It.IsAny<DocketModel>(), It.IsAny<CancellationToken>()), Times.Never);
+        record.Status.Should().Be(FinalizationStatus.Finalized, record.ErrorMessage);
     }
 
     [Fact]

@@ -148,3 +148,33 @@ public class SignerIdentityBsonRoundTripTests
         read.ProposerSignature.Should().BeEquivalentTo(header.ProposerSignature);
     }
 }
+
+/// <summary>
+/// The repository reads stored transaction documents straight into <see cref="TransactionModel"/>
+/// (not through <c>MongoTransactionDocument</c>). The signer keys are stored as BSON Binary; the
+/// model's members are strings. This is the read path every GET of a transaction takes.
+/// </summary>
+public class SignerIdentityStoredDocumentReadTests
+{
+    private static void RegisterRepositoryClassMaps() =>
+        typeof(MongoRegisterRepository)
+            .GetMethod("RegisterBsonClassMaps", BindingFlags.NonPublic | BindingFlags.Static)!
+            .Invoke(null, null);
+
+    [Fact]
+    public void StoredTransactionWithSignatures_ReadsStraightIntoTransactionModel()
+    {
+        RegisterRepositoryClassMaps();
+        var signatures = new List<LedgerSignature>
+        {
+            new() { Algorithm = "ML-DSA-65", PublicKey = "AQID", Signature = "BAUG" },
+        };
+        var stored = MongoDocumentMapper.ToMongoDocument(
+            new TransactionModel { TxId = new string('a', 64), Signature = "BAUG", Signatures = signatures }).ToBson();
+
+        var read = global::MongoDB.Bson.Serialization.BsonSerializer.Deserialize<TransactionModel>(stored);
+
+        read.Signatures.Should().BeEquivalentTo(signatures);
+        read.Signature.Should().Be("BAUG");
+    }
+}
