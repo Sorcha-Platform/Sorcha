@@ -228,6 +228,10 @@ message Signature {
   string public_key = 1;
   string signature_value = 2;  // Base64-encoded
   string algorithm = 3;         // ED25519, NIST-P256, RSA-4096
+  // SEC-016 PR 10e (appended): the signer's claimed wallet address (RegisterSignature.SignedBy). Empty
+  // means no claim. Without it a confirming validator re-ran the engine with no signer claim at all,
+  // so it could not apply the address anchor, replay protection or revocation authority.
+  string signed_by = 4;
 }
 
 message ConsensusVote {

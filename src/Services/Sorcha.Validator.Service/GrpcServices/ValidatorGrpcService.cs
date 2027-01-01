@@ -460,7 +460,7 @@ public class ValidatorGrpcService : Sorcha.Validator.Grpc.V1.ValidatorService.Va
     /// <summary>
     /// Maps gRPC Transaction to domain Transaction model
     /// </summary>
-    private static Models.Transaction MapProtoToTransaction(Grpc.V1.Transaction protoTx)
+    internal static Models.Transaction MapProtoToTransaction(Grpc.V1.Transaction protoTx)
     {
         var payload = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(
             protoTx.PayloadJson);
@@ -470,6 +470,9 @@ public class ValidatorGrpcService : Sorcha.Validator.Grpc.V1.ValidatorService.Va
             PublicKey = Base64Url.DecodeFromChars(s.PublicKey),
             SignatureValue = Base64Url.DecodeFromChars(s.SignatureValue),
             Algorithm = s.Algorithm,
+            // SEC-016 PR 10e: the proposer's signer claim. Empty on the wire means no claim (null), so
+            // an older proposer's transactions keep today's shape.
+            SignedBy = string.IsNullOrEmpty(s.SignedBy) ? null : s.SignedBy,
             SignedAt = DateTimeOffset.UtcNow // Proto doesn't have timestamp, using current time
         }).ToList();
 
