@@ -301,6 +301,39 @@ public class ConsensusEngineLocalVerificationTests
     }
 
     [Fact]
+    public async Task P7_AByzantineVoteClaimingAnotherValidatorsId_DoesNotDisplaceItsGenuineVote()
+    {
+        // Review P7: B signs with ITS OWN key but claims "validator-c". Dedupe was on the claimed id, so C's
+        // genuine vote was then dropped as a "double vote" and C was reported for it.
+        var proposer = await KeysAsync();
+        var b = await KeysAsync();
+        var c = await KeysAsync();
+        SealedRoster(Entry(proposer), Entry(b), Entry(c));
+        var docket = await DocketAsync(proposer, 5);
+
+        var valid = await Engine().ValidateVotesAsync(
+            [await VoteAsync(b, docket, "validator-c"), await VoteAsync(c, docket, "validator-c")], docket, default);
+
+        valid.Select(v => v.ValidatorSignature.PublicKey).Should().BeEquivalentTo([b.Public, c.Public]);
+        _peer.Verify(p => p.ReportValidatorBehaviorAsync("validator-c", "DoubleVote", It.IsAny<string>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task R3_AVoteSignedByTheProposersOwnKey_IsNotCounted()
+    {
+        // The proposer's signature is already on the docket; a "vote" by the same key is not a second approval.
+        var proposer = await KeysAsync();
+        var b = await KeysAsync();
+        SealedRoster(Entry(proposer), Entry(b));
+        var docket = await DocketAsync(proposer, 5);
+
+        var valid = await Engine().ValidateVotesAsync([await VoteAsync(proposer, docket, "validator-b")], docket, default);
+
+        valid.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task RejectionRelabelledAsAnApproval_IsDropped()
     {
         // The decision is signed: a reject vote cannot be presented as an approve.
@@ -353,6 +386,22 @@ public class ConsensusEngineLocalVerificationTests
             SorchaDerivationPaths.DocketSigning, true, It.IsAny<CancellationToken>()), Times.Once);
         _wallet.Verify(w => w.SignDataAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
+
+    [Theory]
+    [InlineData(1, true, 2, true)]   // R2: two validators — the proposer plus one confirmer — now seal
+    [InlineData(0, true, 2, false)]  // the proposer alone is half, not more than half
+    [InlineData(1, true, 3, true)]   // three validators: proposer + one confirmer is 2/3
+    [InlineData(0, true, 3, false)]
+    [InlineData(1, false, 2, false)] // an unverified proposer signature is not an approval
+    [InlineData(5, true, 0, false)]  // no roster: nothing to judge against
+    public void R2_TheProposerCounts_AndTheDenominatorIsTheRoster(int confirmers, bool proposerSigned, int roster, bool achieved)
+    {
+        ConsensusEngine.Tally(confirmers, proposerSigned, roster, threshold: 0.51).Achieved.Should().Be(achieved);
+    }
+
+    [Fact]
+    public void R2_ExactlyTheThreshold_IsNotAMajority() =>
+        ConsensusEngine.Tally(0, proposerSigned: true, rosterSigners: 2, threshold: 0.5).Achieved.Should().BeFalse();
 
     // --- helpers ---
 

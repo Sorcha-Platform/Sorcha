@@ -349,6 +349,10 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
      algorithm in the registry verifies (tested). `DocketSigningRoster` picks the roster: the sealed one
      for docket ≥ 1, the docket's own control roster for docket 0 (trust on first use) — refused outright when
      a roster is already sealed (a second genesis would let its proposer choose who judges it).
+   - **Review fixes (PR 11a):** no dedupe / penalty on the claimed validator id (P7); proposer-key votes not
+     counted (R3); the tally counts the proposer's own verified signature and divides by the roster's active
+     docket signers, not the peer registry (R2) — so N=2 seals, and a one-signer roster whose peer query
+     returns the proposer seals on its own signature. A second genesis is refused.
    - **Code differed:** (a) the vote key was compared to the validator **registry's** `PublicKey`, which
      auto-registration fills with the system wallet *address* — never a key; replaced by the roster check,
      one vote per roster key. (b) `ValidateAndVoteAsync` never recomputed the docket hash or Merkle root,
