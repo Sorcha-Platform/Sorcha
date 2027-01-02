@@ -572,8 +572,19 @@ public class RelayMessageHandler
 
             if (syncResponse != null)
             {
+                // SEC-016 PR 11d (review F4): only dockets AFTER the requested height. A peer answering with dockets
+                // at or below it would overwrite finalized heights in the cache (AddOrUpdateDocket is keyed by
+                // height) and keep offering conflicts to every finalization pass.
+                var offered = DocketsAfter(syncResponse.Dockets, fromDocketVersion);
+                if (offered.Count < syncResponse.Dockets.Count)
+                {
+                    _logger.LogWarning(
+                        "SECURITY: peer {PeerId} answered a sync for register {RegisterId} from {FromVersion} with {Dropped} docket(s) at or below it; dropped",
+                        message.SenderPeerId, registerId, fromDocketVersion, syncResponse.Dockets.Count - offered.Count);
+                }
+
                 var cacheEntry = _registerCache.GetOrCreate(registerId);
-                foreach (var docket in syncResponse.Dockets)
+                foreach (var docket in offered)
                 {
                     cacheEntry.AddOrUpdateDocket(new Replication.CachedDocket
                     {
@@ -589,12 +600,12 @@ public class RelayMessageHandler
 
                 _logger.LogDebug(
                     "Notification-triggered sync applied {Count} dockets for register {RegisterId}",
-                    syncResponse.Dockets.Count, registerId);
+                    offered.Count, registerId);
 
                 // Trigger finalization for newly synced dockets
                 if (_docketFinalizationService != null)
                 {
-                    foreach (var docket in syncResponse.Dockets)
+                    foreach (var docket in offered)
                     {
                         var cachedDocket = new Replication.CachedDocket
                         {
@@ -621,4 +632,12 @@ public class RelayMessageHandler
             semaphore.Release();
         }
     }
+
+    /// <summary>
+    /// The dockets of a sync response that lie AFTER the requested height (SEC-016 PR 11d, review F4). The request
+    /// is exclusive — from −1 means "from docket 0" — so anything at or below it is not what was asked for.
+    /// </summary>
+    internal static List<RelayModels.DocketEntry> DocketsAfter(
+        IEnumerable<RelayModels.DocketEntry> dockets, long fromDocketVersion) =>
+        dockets.Where(d => d.Version > fromDocketVersion).ToList();
 }

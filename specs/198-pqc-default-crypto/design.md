@@ -385,6 +385,49 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
    non-printable-ASCII characters is refused. Confirming validators do not receive `SignedBy` over
    gRPC, so on them `VAL_SIG_004`, replay and `VAL_REV_005` see no claim — PR 10e.
 
+11. **The Peer replication gate (as built, PR 11d; split out of PR 11b).** The Register never refuses a
+   replicated write, so the Peer's `DocketFinalizationService` is the only gate. It fails closed (header,
+   chain from the local Register, docket hash, content bound to the Merkle root, proposer against the
+   roster as of N−1) — see the Peer README for the steps. Second-review findings and their fixes:
+   - **F1 / F7:** rosters are read with ONE shared implementation, `ValidatorRosterResolution`
+     (`Sorcha.Register.Models`), used by `GovernanceRosterService`, `DocketSigningRoster` and the Peer:
+     `Payloads[0]` only (a leaf commits to nothing else), the Validator's genesis rule at docket 0 and its
+     last-populated-roster rule after. A transaction with other than exactly one payload is refused; so is a
+     docket carrying two rosters (the Validator orders such ties by store order, not ledger order).
+     `SystemRegisterSyncVerifier` verifies the transaction the roster is read from, not the first
+     `Control`-labelled one.
+   - **F2 (roster half):** [read] a relay CAN swap `Signatures[]` undetectably — the signed bytes are
+     `"{TxId}:{PayloadHash}"`, both in the leaf, and the key is outside every hash — so a per-transaction
+     signature check binds nothing about who signed. Instead: every `Payloads[0]` is re-hashed (confirmed
+     [read]: `ValidatePayloadHash` is unconditional and fatal, and the projection stores
+     `Data = base64url(raw JSON)`, `Hash = PayloadHash`, so the hash is over the stored bytes for every
+     validator-sealed transaction, encrypted envelopes included); roster-bearing is derived from that
+     content, not the label; and the Validator refuses, at validation, a roster-bearing payload not typed
+     Control (`VAL_STRUCT_012`), so content and label agree on honest data. **Unverified:** transactions
+     written by other paths (the direct `POST .../transactions`, revocation records with `base64`
+     encoding) may not follow the hash rule; a docket carrying one would be refused by replicas.
+   - **F3:** the roster is not read from the governance-history endpoint (its client returns an empty page
+     on error) but from the content of the local Register's dockets; a failed read refuses and is never
+     memoised. This also removes F6 (the history page cap).
+   - **F4:** a conflicting docket at a held height is evicted and reported as the held height (it used to
+     fail every sync pass); sync responses are cut to dockets after the requested height.
+   - **F9:** the test double now behaves like the real client (false on a 409; null or an empty page on
+     error), so F3 and F4 went red honestly.
+   - **Found, not fixed:** F5 (replicas accept a single roster signature, no quorum, persist no votes);
+     F6 is moot (no history endpoint); F8 (docket 0 of a non-system register is trust on first use).
+   - **Item 7 — the other half of F2 — is Stuart's decision.** Everything outside the leaf is rewritable on
+     a replica: `Signatures[]`, `Signature`, `SenderWallet`, `MetaData` (type, blueprint, action),
+     recipients, tracking data, and the docket's `proposerSignature`. Options, all consensus-affecting and
+     all needing the Register, Peer, Validator and provenance verifiers to change together, golden vectors
+     regenerated and a re-genesis:
+     (a) **extend the leaf** to hash a canonical transaction envelope (signer keys and algorithms, type,
+     blueprint, action, sender) alongside `(TxId, PayloadHash, TimeStamp)` — inclusion proofs change format;
+     (b) **add an envelope root to the docket header**, included in the docket hash the proposer signs —
+     the leaf and inclusion proofs are unchanged, and stripping or swapping any envelope field breaks the
+     docket hash; cheapest to verify;
+     (c) **sign the envelope** — every producer's signing contract changes (`"{TxId}:{PayloadHash}"` gains
+     the signer and type); the widest blast radius. (b) is the least invasive; none is implemented.
+
 ## 5. Interaction with SEC-018
 
 - SEC-018 enforces the register's `CryptoPolicy` (accepted, required, deprecated, Strict) in validation,

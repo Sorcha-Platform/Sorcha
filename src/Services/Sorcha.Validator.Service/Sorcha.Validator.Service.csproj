@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Sorcha.Validator.Service.Tests" />
+    <InternalsVisibleTo Include="Sorcha.Cli.ContractTests" />
   </ItemGroup>
 
   <ItemGroup>

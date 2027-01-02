@@ -59,18 +59,9 @@ public sealed class DocketSigningRoster
     }
 
     /// <summary>The roster carried by a genesis docket's own control transaction, or null.</summary>
-    public static IReadOnlyList<ValidatorRosterEntry>? FromGenesisDocket(Docket docket)
-    {
-        foreach (var transaction in docket.Transactions)
-        {
-            if (transaction.Payload.ValueKind != JsonValueKind.Object)
-                continue;
-
-            var record = RegisterControlPayloadReader.TryRead(transaction.Payload.GetRawText());
-            if (record?.Validators?.Validators is { Count: > 0 } genesisRoster)
-                return genesisRoster;
-        }
-
-        return null;
-    }
+    public static IReadOnlyList<ValidatorRosterEntry>? FromGenesisDocket(Docket docket) =>
+        // SEC-016 PR 11d: the one genesis rule, shared with the Peer's replication gate.
+        ValidatorRosterResolution.GenesisValidators(docket.Transactions
+            .Where(t => t.Payload.ValueKind == JsonValueKind.Object)
+            .Select(t => t.Payload.GetRawText()));
 }

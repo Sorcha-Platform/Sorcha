@@ -36,6 +36,7 @@
       source file is how the helper stays single-copy.
     -->
     <Compile Include="..\Shared\WireShape.cs" Link="WireShape.cs" />
+    <Compile Include="..\Sorcha.Peer.Service.Tests\Replication\ReplicatedChain.cs" Link="ReplicatedChain.cs" />
   </ItemGroup>
 
   <ItemGroup>
