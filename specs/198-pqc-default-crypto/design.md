@@ -314,6 +314,19 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
      `WalletIntegrationService` signs via gRPC `SignData` with the docket-signing context instead of
      exporting a private key over `GetDerivedKey` (derived from the primary key at non-purpose paths — the
      "known gap" left by PR 7); `GetDerivedKey` now refuses (`UNIMPLEMENTED`).
+   - **Peer as the only replication gate (PR 11b adversarial review).** The Register never refuses a
+     replicated write, so the Peer is the only gate. Rebuilt to fail closed throughout: required ledger
+     signature, Merkle root, creation time and parseable header; legacy `signatureValue` shape refused;
+     predecessor from the local Register; a different docket at a held height refused; every transaction
+     re-bound to the Merkle root (control payloads re-hashed); roster **as of N−1 from the local Register's
+     sealed history only** (docket 0: sealed genesis first, else its own bound control tx). Reproduced red
+     first: stripped signature, missing root / time, non-JSON data, unheld predecessor, legacy shape with an
+     off-purpose key, forged control tx behind a finalized docket, substituted transaction, swapped control
+     payload, post-genesis key removal surviving a restart, roster rollback, relay docket 0 outranking the
+     sealed genesis. This supersedes the cache-based "advance / refresh" built earlier in PR 11b.
+   - **Assumption recorded: no pre-PR 10 ledger compatibility.** SEC-016 ends in a re-genesis, so the Peer
+     requires the ledger-shaped proposer signature outright. **Prerequisite:** dockets 0 built by PR 10a–11a
+     validators are primary-key signed and are refused by an 11b Peer — re-genesis before deploying 11b.
    - **Peer enforcement (PR 11b, deferred from PR 10a).** The ledger-shaped proposer signature is
      verified with the same `ConsensusSignatureVerifier`, against the roster as of the previous docket
      (docket 0: its own control roster). The roster advances after each finalized docket and is rebuilt

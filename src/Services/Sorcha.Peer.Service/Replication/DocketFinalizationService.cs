@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Sorcha Contributors
 
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -24,6 +26,8 @@ public class DocketFinalizationService
 {
     private readonly ILogger<DocketFinalizationService> _logger;
     private readonly IServiceScopeFactory _scopeFactory;
+    // SEC-016 PR 11b review: no longer consulted — the roster comes only from the local Register's sealed history.
+    // Kept in the constructor so DI and callers are unchanged; ValidatorKeyCache is a deletion candidate.
     private readonly ValidatorKeyCache _validatorKeyCache;
     private readonly RegisterCache _registerCache;
     private readonly ICryptoModule _cryptoModule;
@@ -31,6 +35,7 @@ public class DocketFinalizationService
     private readonly ISystemRegisterSyncVerifier? _systemRegisterVerifier;
     private readonly ConcurrentDictionary<string, DocketFinalizationRecord> _records = new();
     private readonly ConsensusSignatureVerifier _signatureVerifier;
+    private readonly MerkleTree _merkleTree = new(new Sorcha.Cryptography.Core.HashProvider());
 
     public DocketFinalizationService(
         ILogger<DocketFinalizationService> logger,
@@ -70,9 +75,30 @@ public class DocketFinalizationService
     }
 
     /// <summary>
-    /// Finalizes a cached docket: verifies chain integrity, recomputes hash,
-    /// and persists to Register Service.
+    /// Finalizes a cached docket and persists it to the local Register Service.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// SEC-016 PR 11b (adversarial review). The Register never refuses a REPLICATED write (its signer-identity gate
+    /// records and accepts), so this is the only gate a relay's dockets pass. Every check fails closed; a refused
+    /// docket is retried on the next sync pass. In order:
+    /// </para>
+    /// <list type="number">
+    ///   <item>System-register genesis against the trusted genesis (Feature 099).</item>
+    ///   <item>The header parses and carries its Merkle root, creation time and a LEDGER-shaped proposer signature.
+    ///   The legacy <c>RegisterSignature</c> shape is refused; there is no pre-PR 10 ledger to stay compatible with
+    ///   (SEC-016 ends in a re-genesis — design §4.1).</item>
+    ///   <item>Chain: docket N−1 is in the LOCAL Register and its hash is this docket's previous hash.</item>
+    ///   <item>The docket hash recomputes from the header.</item>
+    ///   <item>Content: every listed transaction is held, and the leaves rebuilt from them reproduce the Merkle root;
+    ///   a control transaction's payload data hashes to its payload hash. Only these verified transactions are
+    ///   written — never an id-only stub.</item>
+    ///   <item>Proposer: <see cref="ConsensusSignatureVerifier"/> against the roster AS OF docket N−1, read from the
+    ///   local Register's sealed history (docket 0: the local Register's sealed genesis if it holds one, else the
+    ///   docket's own bound control transaction — trust on first use). Nothing here keeps a mutable "current"
+    ///   roster, so no refused docket can move it.</item>
+    /// </list>
+    /// </remarks>
     /// <param name="registerId">Register ID</param>
     /// <param name="docket">Cached docket from replication</param>
     /// <param name="cancellationToken">Cancellation token</param>
@@ -88,14 +114,31 @@ public class DocketFinalizationService
 
         var recordKey = $"{registerId}:{docket.Version}";
 
-        // Check if already finalized (idempotent)
+        // Idempotent for THE SAME docket. A different docket at a height already finalized is a conflict, not a
+        // success (the record used to be keyed by height alone, so any re-send read as finalized).
         if (_records.TryGetValue(recordKey, out var existing) &&
             existing.Status == FinalizationStatus.Finalized)
         {
-            _logger.LogDebug(
-                "Docket {DocketNumber} for register {RegisterId} already finalized, skipping",
-                docket.Version, registerId);
-            return existing;
+            if (string.Equals(existing.DocketHash, docket.DocketHash, StringComparison.OrdinalIgnoreCase))
+            {
+                _logger.LogDebug(
+                    "Docket {DocketNumber} for register {RegisterId} already finalized, skipping",
+                    docket.Version, registerId);
+                return existing;
+            }
+
+            _logger.LogWarning(
+                "SECURITY: a different docket {DocketHash} was offered at finalized height {DocketNumber} of register {RegisterId}",
+                docket.DocketHash, docket.Version, registerId);
+            return new DocketFinalizationRecord
+            {
+                RegisterId = registerId,
+                DocketNumber = docket.Version,
+                DocketHash = docket.DocketHash,
+                AttemptedAt = DateTimeOffset.UtcNow,
+                Status = FinalizationStatus.Rejected,
+                ErrorMessage = "A different docket is already finalized at this height"
+            };
         }
 
         var record = new DocketFinalizationRecord
@@ -111,94 +154,69 @@ public class DocketFinalizationService
         try
         {
             // Step 0: System register genesis trust verification (Feature 099)
-            // For system register genesis dockets only, verify the genesis transaction
-            // signature against the trusted public key from the genesis file.
             if (docket.Version == 0 && _systemRegisterVerifier?.IsSystemRegister(registerId) == true)
             {
                 var trusted = await _systemRegisterVerifier.VerifySystemRegisterGenesisAsync(
                     registerId, docket, cancellationToken);
                 if (!trusted)
-                {
-                    record.Status = FinalizationStatus.Rejected;
-                    record.ErrorMessage = "System register genesis rejected: signature does not match trusted genesis";
-                    _logger.LogError(
-                        "System register genesis docket rejected for register {RegisterId}: " +
-                        "genesis signature does not match trusted public key",
-                        registerId);
-                    return record;
-                }
+                    return Reject(record, "System register genesis rejected: signature does not match trusted genesis");
             }
 
-            // Step 1: Ensure validator key is cached (extract from genesis if needed)
-            await EnsureValidatorKeyCachedAsync(registerId, cancellationToken);
-
-            // Fail if validator key could not be resolved (except for genesis dockets)
-            if (!_validatorKeyCache.HasKey(registerId) && docket.Version != 0)
-            {
-                record.Status = FinalizationStatus.Rejected;
-                record.ErrorMessage = "Cannot verify: validator key not available";
-                _logger.LogWarning(
-                    "Docket {DocketNumber} for register {RegisterId} rejected: validator key not available",
-                    docket.Version, registerId);
-                return record;
-            }
-
-            // Step 2: Verify chain integrity (PreviousHash linkage)
-            if (!VerifyChainIntegrity(registerId, docket))
-            {
-                record.Status = FinalizationStatus.Rejected;
-                record.ErrorMessage = "Chain integrity check failed: PreviousHash mismatch";
-                _logger.LogWarning(
-                    "Docket {DocketNumber} for register {RegisterId} rejected: chain integrity failure",
-                    docket.Version, registerId);
-                return record;
-            }
-
-            // Step 3: Recompute and verify docket hash
-            if (!VerifyDocketHash(registerId, docket))
-            {
-                record.Status = FinalizationStatus.Rejected;
-                record.ErrorMessage = "Docket hash verification failed: computed hash does not match";
-                _logger.LogWarning(
-                    "Docket {DocketNumber} for register {RegisterId} rejected: hash mismatch",
-                    docket.Version, registerId);
-                return record;
-            }
-
-            // Step 4: Verify proposer signature cryptographically
-            if (!await VerifyProposerSignatureAsync(registerId, docket, cancellationToken))
-            {
-                record.Status = FinalizationStatus.Rejected;
-                record.ErrorMessage = "Proposer signature verification failed";
-                _logger.LogWarning(
-                    "Docket {DocketNumber} for register {RegisterId} rejected: signature verification failed",
-                    docket.Version, registerId);
-                return record;
-            }
-
-            // Step 5: Build DocketModel and persist to Register Service (scoped client)
-            var docketModel = BuildDocketModel(registerId, docket);
             await using var scope = _scopeFactory.CreateAsyncScope();
             var registerClient = scope.ServiceProvider.GetRequiredService<IRegisterServiceClient>();
-            var written = await registerClient.WriteDocketAsync(docketModel, cancellationToken);
+
+            // A docket the local Register already holds at this height: the same one is idempotent; a different
+            // one is a conflict. (A 409 from the write used to read as success whatever was offered.)
+            if (await registerClient.ReadDocketAsync(registerId, docket.Version, cancellationToken) is { } held)
+            {
+                if (!string.Equals(held.DocketHash, docket.DocketHash, StringComparison.OrdinalIgnoreCase))
+                    return Reject(record, "A different docket is already finalized at this height");
+
+                record.Status = FinalizationStatus.Finalized;
+                record.FinalizedAt = DateTimeOffset.UtcNow;
+                return record;
+            }
+
+            // Step 1: the header, with nothing optional.
+            if (!TryReadHeader(docket, out var header, out var headerError))
+                return Reject(record, headerError);
+
+            // Step 2: chain — docket N-1 must be held by the LOCAL Register.
+            var chainError = await VerifyChainAsync(registerId, docket, registerClient, cancellationToken);
+            if (chainError is not null)
+                return Reject(record, chainError);
+
+            // Step 3: the docket hash.
+            if (!_docketHasher.VerifyDocketHash(
+                    registerId, docket.Version, docket.PreviousHash, header.MerkleRoot, header.CreatedAt, docket.DocketHash))
+                return Reject(record, "Docket hash verification failed: computed hash does not match");
+
+            // Step 4: content bound to the Merkle root.
+            var bound = BindTransactions(registerId, docket, header.MerkleRoot, out var contentError);
+            if (bound is null)
+                return Reject(record, contentError!);
+
+            // Step 5: the proposer, against the roster as of docket N-1.
+            var proposerError = await VerifyProposerAsync(
+                registerId, docket, header.ProposerSignature, bound, registerClient, cancellationToken);
+            if (proposerError is not null)
+                return Reject(record, proposerError);
+
+            // Step 6: persist exactly what was verified.
+            var written = await registerClient.WriteDocketAsync(
+                BuildDocketModel(registerId, docket, header, bound), cancellationToken);
 
             if (written)
             {
                 record.Status = FinalizationStatus.Finalized;
                 record.FinalizedAt = DateTimeOffset.UtcNow;
-                // SEC-016 PR 11b: a roster change sealed in this docket governs the next one.
-                TryAdvanceRosterFromDocket(registerId, docket);
                 _logger.LogInformation(
                     "Docket {DocketNumber} for register {RegisterId} finalized successfully",
                     docket.Version, registerId);
             }
             else
             {
-                record.Status = FinalizationStatus.Rejected;
-                record.ErrorMessage = "Register Service refused the docket write";
-                _logger.LogWarning(
-                    "Docket {DocketNumber} for register {RegisterId} rejected by Register Service",
-                    docket.Version, registerId);
+                return Reject(record, "Register Service refused the docket write");
             }
         }
         catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Conflict)
@@ -206,7 +224,6 @@ public class DocketFinalizationService
             // Duplicate write — treat as success (idempotent)
             record.Status = FinalizationStatus.Finalized;
             record.FinalizedAt = DateTimeOffset.UtcNow;
-            TryAdvanceRosterFromDocket(registerId, docket);
             _logger.LogDebug(
                 "Docket {DocketNumber} for register {RegisterId} already exists in Register Service (idempotent)",
                 docket.Version, registerId);
@@ -220,6 +237,16 @@ public class DocketFinalizationService
                 docket.Version, registerId);
         }
 
+        return record;
+    }
+
+    private DocketFinalizationRecord Reject(DocketFinalizationRecord record, string reason)
+    {
+        record.Status = FinalizationStatus.Rejected;
+        record.ErrorMessage = reason;
+        _logger.LogWarning(
+            "Docket {DocketNumber} for register {RegisterId} rejected: {Reason}",
+            record.DocketNumber, record.RegisterId, reason);
         return record;
     }
 
@@ -251,625 +278,335 @@ public class DocketFinalizationService
     /// </summary>
     public int RecordCount => _records.Count;
 
-    private async Task EnsureValidatorKeyCachedAsync(string registerId, CancellationToken cancellationToken)
-    {
-        if (_validatorKeyCache.HasKey(registerId))
-            return;
+    /// <summary>The fields of a replicated docket header this Peer checks and writes.</summary>
+    private sealed record DocketHeaderFields(
+        string MerkleRoot,
+        DateTimeOffset CreatedAt,
+        LedgerSignature ProposerSignature,
+        string ProposerValidatorId,
+        string? DocketId);
 
-        // Strategy 1: Extract validator roster from genesis control transaction payload in cache.
-        // The genesis docket's transactions contain a Control transaction whose payload
-        // is a Base64Url-encoded RegisterControlRecord with a validators field.
-        var cacheEntry = _registerCache.Get(registerId);
-        var genesisDocket = cacheEntry?.GetDocket(0);
-
-        if (genesisDocket != null)
-        {
-            _logger.LogDebug(
-                "Strategy 1 (cached genesis docket) attempt for register {RegisterId}: docket 0 present, Data.Length={Length}",
-                registerId, genesisDocket.Data?.Length ?? 0);
-
-            if (TryExtractValidatorRosterFromDocket(registerId, genesisDocket))
-                return;
-
-            // Fall back to legacy ProposerSignature extraction for pre-086 registers
-            if (genesisDocket.Data is { } genesisData)
-            {
-                _validatorKeyCache.ExtractFromGenesisDocket(registerId, genesisData);
-                if (_validatorKeyCache.HasKey(registerId))
-                    return;
-            }
-
-            _logger.LogDebug(
-                "Strategy 1 did not yield a validator roster for register {RegisterId}; falling through to Register Service",
-                registerId);
-        }
-        else
-        {
-            _logger.LogDebug(
-                "Strategy 1 skipped for register {RegisterId}: no cached genesis docket",
-                registerId);
-        }
-
-        // Strategy 2: Read genesis transaction from Register Service (for locally-owned registers
-        // AND for replicated registers whose genesis has already been finalised locally).
-        await TryExtractValidatorRosterFromRegisterServiceAsync(registerId, cancellationToken);
-    }
+    private static readonly JsonSerializerOptions CaseInsensitiveJson = new() { PropertyNameCaseInsensitive = true };
 
     /// <summary>
-    /// Reads the genesis docket + transactions from the local Register Service and attempts to extract
-    /// a validator roster from the Control transaction's payload. Instrumented so each fall-through
-    /// condition is logged — the round-trip shape of replicated Control transactions (camelCase JSON
-    /// in → Mongo (MongoTransactionDocument binary) → TransactionModel JSON out) can drop fields
-    /// silently, and this log is the single source of truth for which step failed.
+    /// Reads the header. Fails closed on unparseable data, a missing Merkle root or creation time, a missing
+    /// proposer signature, or the legacy <c>RegisterSignature</c> shape (<c>signatureValue</c>) — which used to be
+    /// routed to a check that accepted any roster key of any purpose, and checked nothing when no key was cached.
     /// </summary>
-    private async Task TryExtractValidatorRosterFromRegisterServiceAsync(
-        string registerId,
-        CancellationToken cancellationToken)
+    private static bool TryReadHeader(CachedDocket docket, out DocketHeaderFields header, out string error)
     {
+        header = null!;
+        JsonDocument doc;
         try
         {
-            await using var scope = _scopeFactory.CreateAsyncScope();
-            var registerClient = scope.ServiceProvider.GetRequiredService<IRegisterServiceClient>();
-
-            var genesis = await registerClient.ReadDocketAsync(registerId, 0, cancellationToken);
-
-            if (genesis is null)
-            {
-                _logger.LogWarning(
-                    "Strategy 2 fell through for register {RegisterId}: Register Service ReadDocketAsync(0) returned null — docket 0 has not been finalised locally yet",
-                    registerId);
-                return;
-            }
-
-            if (genesis.Transactions is null || genesis.Transactions.Count == 0)
-            {
-                _logger.LogWarning(
-                    "Strategy 2 fell through for register {RegisterId}: genesis docket has no transaction stubs (Transactions null or empty)",
-                    registerId);
-                return;
-            }
-
-            int txIndex = -1;
-            foreach (var txStub in genesis.Transactions)
-            {
-                txIndex++;
-
-                var tx = await registerClient.GetTransactionAsync(
-                    registerId, txStub.TxId, cancellationToken);
-
-                if (tx is null)
-                {
-                    _logger.LogWarning(
-                        "Strategy 2 tx[{Index}] ({TxId}) for register {RegisterId}: GetTransactionAsync returned null",
-                        txIndex, txStub.TxId, registerId);
-                    continue;
-                }
-
-                if (tx.MetaData is null)
-                {
-                    _logger.LogWarning(
-                        "Strategy 2 tx[{Index}] ({TxId}) for register {RegisterId}: MetaData is null — " +
-                        "likely a round-trip shape failure (camelCase wire → Mongo → TransactionModel deserialise lost MetaData). " +
-                        "SenderWallet='{Sender}', PayloadCount={PayloadCount}",
-                        txIndex, tx.TxId, registerId, tx.SenderWallet, tx.PayloadCount);
-                    continue;
-                }
-
-                if (tx.MetaData.TransactionType != TransactionType.Control)
-                {
-                    _logger.LogDebug(
-                        "Strategy 2 tx[{Index}] ({TxId}) for register {RegisterId}: skipped — TransactionType={Type} (not Control)",
-                        txIndex, tx.TxId, registerId, tx.MetaData.TransactionType);
-                    continue;
-                }
-
-                if (tx.Payloads is null || tx.Payloads.Length == 0)
-                {
-                    _logger.LogWarning(
-                        "Strategy 2 tx[{Index}] ({TxId}) for register {RegisterId}: Control tx has no payloads (Payloads {State})",
-                        txIndex, tx.TxId, registerId, tx.Payloads is null ? "null" : "empty");
-                    continue;
-                }
-
-                var payloadData = tx.Payloads[0].Data;
-                if (string.IsNullOrEmpty(payloadData))
-                {
-                    _logger.LogWarning(
-                        "Strategy 2 tx[{Index}] ({TxId}) for register {RegisterId}: Control tx Payloads[0].Data is empty",
-                        txIndex, tx.TxId, registerId);
-                    continue;
-                }
-
-                byte[] controlRecordBytes;
-                try
-                {
-                    controlRecordBytes = DecodeBase64Url(payloadData);
-                }
-                catch (FormatException ex)
-                {
-                    _logger.LogWarning(ex,
-                        "Strategy 2 tx[{Index}] ({TxId}) for register {RegisterId}: Base64Url decode of Payloads[0].Data failed (length={Length})",
-                        txIndex, tx.TxId, registerId, payloadData.Length);
-                    continue;
-                }
-
-                if (_validatorKeyCache.ExtractFromControlRecord(registerId, controlRecordBytes))
-                {
-                    _logger.LogInformation(
-                        "Strategy 2 succeeded for register {RegisterId}: extracted validator roster from Control tx {TxId} (tx index {Index})",
-                        registerId, tx.TxId, txIndex);
-                    return;
-                }
-
-                _logger.LogWarning(
-                    "Strategy 2 tx[{Index}] ({TxId}) for register {RegisterId}: ExtractFromControlRecord returned false — " +
-                    "payload decoded to {ByteCount} bytes but did not contain a valid validators roster",
-                    txIndex, tx.TxId, registerId, controlRecordBytes.Length);
-            }
-
-            _logger.LogWarning(
-                "Strategy 2 fell through for register {RegisterId}: iterated {Count} genesis transaction(s), none yielded a validator roster (see per-tx diagnostics above)",
-                registerId, genesis.Transactions.Count);
+            doc = JsonDocument.Parse(docket.Data);
         }
-        catch (Exception ex)
+        catch (JsonException)
         {
-            _logger.LogWarning(ex,
-                "Strategy 2 errored for register {RegisterId}: {Message}",
-                registerId, ex.Message);
+            error = "Docket data is not valid JSON";
+            return false;
+        }
+
+        using (doc)
+        {
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                error = "Docket data is not a JSON object";
+                return false;
+            }
+
+            var merkleRoot = GetStringProperty(root, "MerkleRoot", "merkleRoot");
+            if (string.IsNullOrWhiteSpace(merkleRoot))
+            {
+                error = "Docket carries no Merkle root";
+                return false;
+            }
+
+            if (GetTimestampProperty(root, "CreatedAt", "createdAt") is not { } createdAt)
+            {
+                error = "Docket carries no creation time";
+                return false;
+            }
+
+            if ((!root.TryGetProperty("ProposerSignature", out var sig) && !root.TryGetProperty("proposerSignature", out sig))
+                || sig.ValueKind != JsonValueKind.Object)
+            {
+                error = "Proposer signature verification failed: the docket carries no proposer signature";
+                return false;
+            }
+
+            if (sig.TryGetProperty("SignatureValue", out _) || sig.TryGetProperty("signatureValue", out _))
+            {
+                error = "Proposer signature verification failed: the legacy RegisterSignature shape is not accepted";
+                return false;
+            }
+
+            LedgerSignature? ledger;
+            try
+            {
+                ledger = sig.Deserialize<LedgerSignature>(CaseInsensitiveJson);
+            }
+            catch (JsonException)
+            {
+                ledger = null;
+            }
+
+            if (ledger is not { Algorithm.Length: > 0, PublicKey.Length: > 0, Signature.Length: > 0 })
+            {
+                error = "Proposer signature verification failed: the proposer signature is incomplete";
+                return false;
+            }
+
+            header = new DocketHeaderFields(
+                merkleRoot,
+                createdAt,
+                ledger,
+                GetStringProperty(root, "ProposerValidatorId", "proposerValidatorId") ?? "unknown",
+                GetStringProperty(root, "DocketId", "docketId"));
+            error = string.Empty;
+            return true;
         }
     }
 
     /// <summary>
-    /// Attempts to extract the validator roster from a cached genesis docket's transaction data.
-    /// Parses the genesis transactions to find the Control transaction and its RegisterControlRecord payload.
+    /// Docket 0 has no predecessor. Docket N must follow docket N−1 AS THE LOCAL REGISTER HOLDS IT — not the cache,
+    /// which a relay can overwrite. A predecessor this node does not hold is a refusal (retried next pass), never a
+    /// pass.
     /// </summary>
-    private bool TryExtractValidatorRosterFromDocket(string registerId, CachedDocket genesisDocket)
+    private async Task<string?> VerifyChainAsync(
+        string registerId, CachedDocket docket, IRegisterServiceClient registerClient, CancellationToken ct)
     {
-        // CachedDocket.Data is JSON-serialised Sorcha.Register.Models.Docket which carries
-        // only TransactionIds (no inline transactions). Look up the Control transaction
-        // via the register cache instead — that's where full TransactionModel JSON lands
-        // after RegisterReplicationService pulls transactions in parallel with the docket.
-        var controlTx = GenesisControlTransactionLookup.TryFindControl(
-            registerId, genesisDocket, _registerCache, _logger);
-        if (controlTx is null)
-        {
-            _logger.LogDebug(
-                "No cached Control transaction yet for register {RegisterId} genesis docket — " +
-                "Strategy 1 cannot extract roster, falling through",
-                registerId);
-            return false;
-        }
-
-        if (controlTx.Payloads is null || controlTx.Payloads.Length == 0)
-        {
-            _logger.LogDebug(
-                "Cached Control transaction {TxId} for register {RegisterId} has no payloads — falling through",
-                controlTx.TxId, registerId);
-            return false;
-        }
-
-        foreach (var payload in controlTx.Payloads)
-        {
-            if (string.IsNullOrEmpty(payload.Data)) continue;
-
-            byte[] controlRecordBytes;
-            try
-            {
-                controlRecordBytes = DecodeBase64Url(payload.Data);
-            }
-            catch (FormatException)
-            {
-                continue; // Try next payload
-            }
-
-            if (_validatorKeyCache.ExtractFromControlRecord(registerId, controlRecordBytes))
-            {
-                _logger.LogInformation(
-                    "Extracted validator roster from cached genesis Control transaction for register {RegisterId}",
-                    registerId);
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private bool VerifyChainIntegrity(string registerId, CachedDocket docket)
-    {
-        // Genesis docket has no previous hash
         if (docket.Version == 0)
         {
-            return docket.PreviousHash == null || docket.PreviousHash == string.Empty;
+            return string.IsNullOrEmpty(docket.PreviousHash)
+                ? null
+                : "Chain integrity check failed: a genesis docket names a previous hash";
         }
 
-        // For non-genesis dockets, verify PreviousHash matches the preceding docket's hash
-        var cacheEntry = _registerCache.Get(registerId);
-        var previousDocket = cacheEntry?.GetDocket(docket.Version - 1);
+        var previous = await registerClient.ReadDocketAsync(registerId, docket.Version - 1, ct);
+        if (previous is null)
+            return $"Chain integrity check failed: docket {docket.Version - 1} is not yet held by the local Register";
 
-        if (previousDocket == null)
+        return string.Equals(docket.PreviousHash, previous.DocketHash, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : "Chain integrity check failed: PreviousHash mismatch";
+    }
+
+    /// <summary>
+    /// Binds the cached transactions to what the proposer signed: each listed transaction must be held, the leaves
+    /// <c>(TxId, Payloads[0].Hash, TimeStamp)</c> rebuilt from them in the docket's order must reproduce its Merkle
+    /// root (the Register's <c>DocketMerkleCommitment</c> rule), and a control transaction's payload data must hash
+    /// to its payload hash — the leaf commits to the hash, not the data. Null, with the reason, otherwise.
+    /// </summary>
+    /// <remarks>
+    /// Only control payloads are re-hashed: they are plaintext and they are what a roster is read from. Other
+    /// payloads may be encrypted (the hash is over the plaintext), so the Peer cannot bind their data; their
+    /// id, payload hash and timestamp are bound by the root.
+    /// </remarks>
+    private List<TransactionModel>? BindTransactions(
+        string registerId, CachedDocket docket, string merkleRoot, out string? error)
+    {
+        var entry = _registerCache.Get(registerId);
+        var transactions = new List<TransactionModel>(docket.TransactionIds.Count);
+        var leaves = new List<string>(docket.TransactionIds.Count);
+
+        foreach (var txId in docket.TransactionIds)
         {
-            _logger.LogWarning(
-                "Cannot verify chain integrity for docket {DocketNumber} in register {RegisterId}: " +
-                "previous docket {PreviousDocketNumber} not in cache",
-                docket.Version, registerId, docket.Version - 1);
-            // If we don't have the previous docket, we can't verify — allow it through
-            // with a warning (the Register Service will do its own validation)
-            return true;
+            var cached = entry?.GetTransaction(txId);
+            if (cached?.Data is not { Length: > 0 })
+            {
+                error = $"Transaction {txId} of this docket is not held yet";
+                return null;
+            }
+
+            TransactionModel? tx;
+            try
+            {
+                tx = JsonSerializer.Deserialize<TransactionModel>(cached.Data, RegisterSerializationOptions.Canonical);
+            }
+            catch (JsonException)
+            {
+                tx = null;
+            }
+
+            if (tx is null)
+            {
+                error = $"Transaction {txId} of this docket is not readable";
+                return null;
+            }
+
+            tx.RegisterId = registerId;
+            tx.TxId = txId;
+            var payloadHash = tx.Payloads?.FirstOrDefault()?.Hash ?? string.Empty;
+            leaves.Add(_docketHasher.ComputeTransactionHash(txId, payloadHash, new DateTimeOffset(tx.TimeStamp, TimeSpan.Zero)));
+
+            if (tx.MetaData?.TransactionType == TransactionType.Control && !ControlPayloadIsBound(tx))
+            {
+                error = $"Control transaction {txId}: its payload data does not hash to its payload hash";
+                return null;
+            }
+
+            transactions.Add(tx);
         }
 
-        if (!string.Equals(docket.PreviousHash, previousDocket.DocketHash, StringComparison.OrdinalIgnoreCase))
+        var recomputed = _merkleTree.ComputeMerkleRoot(leaves);
+        if (!string.Equals(recomputed, merkleRoot, StringComparison.OrdinalIgnoreCase))
         {
-            _logger.LogWarning(
-                "Chain break at docket {DocketNumber} in register {RegisterId}: " +
-                "PreviousHash={PreviousHash} but preceding docket hash={ExpectedHash}",
-                docket.Version, registerId, docket.PreviousHash, previousDocket.DocketHash);
+            error = "Merkle root verification failed: the held transactions do not reproduce the docket's Merkle root";
+            return null;
+        }
+
+        error = null;
+        return transactions;
+    }
+
+    /// <summary>The Validator's payload-hash rule (<c>ValidationEngine.ValidatePayloadHash</c>): SHA-256 of the
+    /// payload re-serialised compactly with relaxed escaping.</summary>
+    private static readonly JsonSerializerOptions PayloadHashOptions = new()
+    {
+        WriteIndented = false,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private static bool ControlPayloadIsBound(TransactionModel tx)
+    {
+        if (tx.Payloads is not { Length: > 0 })
             return false;
+
+        foreach (var payload in tx.Payloads)
+        {
+            if (string.IsNullOrEmpty(payload.Data) || string.IsNullOrEmpty(payload.Hash))
+                return false;
+
+            try
+            {
+                var element = JsonSerializer.Deserialize<JsonElement>(DecodeBase64Url(payload.Data));
+                var hash = Convert.ToHexString(SHA256.HashData(
+                    Encoding.UTF8.GetBytes(JsonSerializer.Serialize(element, PayloadHashOptions))));
+                if (!string.Equals(hash, payload.Hash, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+            catch (Exception ex) when (ex is FormatException or JsonException)
+            {
+                return false;
+            }
         }
 
         return true;
     }
 
-    private bool VerifyDocketHash(string registerId, CachedDocket docket)
-    {
-        // Deserialize the docket data to extract fields needed for hash computation
-        try
-        {
-            using var doc = JsonDocument.Parse(docket.Data);
-            var root = doc.RootElement;
-
-            var merkleRoot = GetStringProperty(root, "MerkleRoot", "merkleRoot") ?? string.Empty;
-
-            // If MerkleRoot is missing (not carried through DocketModel serialization),
-            // we cannot recompute the hash. Skip verification — the Register Service
-            // will validate when the docket is written via WriteDocketAsync.
-            if (string.IsNullOrEmpty(merkleRoot))
-            {
-                _logger.LogDebug(
-                    "Skipping hash verification for docket {DocketNumber} in register {RegisterId}: MerkleRoot not available in relay data",
-                    docket.Version, registerId);
-                return true;
-            }
-
-            var timestamp = GetTimestampProperty(root, "CreatedAt", "createdAt");
-
-            if (timestamp == null)
-            {
-                _logger.LogWarning(
-                    "Cannot verify docket hash for docket {DocketNumber} in register {RegisterId}: " +
-                    "missing CreatedAt timestamp in docket data",
-                    docket.Version, registerId);
-                // Allow through — Register Service will validate
-                return true;
-            }
-
-            // Use DocketHasher for deterministic hash verification
-            var verified = _docketHasher.VerifyDocketHash(
-                registerId,
-                docket.Version,
-                docket.PreviousHash,
-                merkleRoot,
-                timestamp.Value,
-                docket.DocketHash);
-
-            if (!verified)
-            {
-                _logger.LogWarning(
-                    "Docket hash mismatch for docket {DocketNumber} in register {RegisterId}: " +
-                    "expected={ExpectedHash}",
-                    docket.Version, registerId, docket.DocketHash);
-            }
-
-            return verified;
-        }
-        catch (JsonException ex)
-        {
-            _logger.LogWarning(ex,
-                "Failed to parse docket data for hash verification (docket {DocketNumber}, register {RegisterId})",
-                docket.Version, registerId);
-            // Allow through — Register Service will validate
-            return true;
-        }
-    }
-
-    private async Task<bool> VerifyProposerSignatureAsync(
+    /// <summary>
+    /// The proposer signature, verified by <see cref="ConsensusSignatureVerifier"/> (the Validator's rule) against
+    /// the roster as of docket N−1. Null when it verifies; the reason otherwise.
+    /// </summary>
+    private async Task<string?> VerifyProposerAsync(
         string registerId,
         CachedDocket docket,
-        CancellationToken cancellationToken)
+        LedgerSignature signature,
+        IReadOnlyList<TransactionModel> bound,
+        IRegisterServiceClient registerClient,
+        CancellationToken ct)
     {
-        try
-        {
-            using var doc = JsonDocument.Parse(docket.Data);
-            var root = doc.RootElement;
-
-            if ((!root.TryGetProperty("ProposerSignature", out var sigElement) &&
-                 !root.TryGetProperty("proposerSignature", out sigElement))
-                || sigElement.ValueKind != JsonValueKind.Object)
-            {
-                // ProposerSignature is not carried through DocketModel serialization
-                // (the Register Service API docket response doesn't include it).
-                // For relay-synced dockets, skip signature verification — the Register
-                // Service validates integrity when the docket is written via WriteDocketAsync.
-                _logger.LogDebug(
-                    "Skipping signature verification for docket {DocketNumber} in register {RegisterId}: ProposerSignature not available in relay data",
-                    docket.Version, registerId);
-                return true;
-            }
-
-            // Extract signature fields
-            byte[]? publicKeyBytes = null;
-            byte[]? signatureBytes = null;
-            string? algorithm = null;
-
-            // SEC-016 PR 11b: the LEDGER shape (DocketModel/DocketHeader.ProposerSignature, a LedgerSignature
-            // with `signature` in base64url) is ENFORCED: the signature must verify, under an enabled
-            // algorithm, by an Active sorcha:docket-signing key on the register's roster, under the algorithm
-            // the roster records — ConsensusSignatureVerifier, the rule the Validator applies. PR 10 carried it
-            // unenforced because GenesisManager signed docket 0 with the system wallet's PRIMARY key; PR 11b
-            // moves that to the docket-signing key. A master-era Peer (which demands SignatureValue) would
-            // refuse this shape, so Peers upgrade before validators start emitting it.
-            var isLedgerShape =
-                (sigElement.TryGetProperty("Signature", out _) || sigElement.TryGetProperty("signature", out _))
-                && !sigElement.TryGetProperty("SignatureValue", out _)
-                && !sigElement.TryGetProperty("signatureValue", out _);
-            if (isLedgerShape)
-            {
-                return await VerifyLedgerProposerSignatureAsync(registerId, docket, sigElement, cancellationToken);
-            }
-
-            if (sigElement.TryGetProperty("PublicKey", out var pkElement) ||
-                sigElement.TryGetProperty("publicKey", out pkElement))
-            {
-                publicKeyBytes = pkElement.GetBytesFromBase64();
-            }
-
-            if (sigElement.TryGetProperty("SignatureValue", out var svElement) ||
-                sigElement.TryGetProperty("signatureValue", out svElement))
-            {
-                signatureBytes = svElement.GetBytesFromBase64();
-            }
-
-            if (sigElement.TryGetProperty("Algorithm", out var algElement) ||
-                sigElement.TryGetProperty("algorithm", out algElement))
-            {
-                algorithm = algElement.GetString();
-            }
-
-            if (publicKeyBytes == null || signatureBytes == null || string.IsNullOrEmpty(algorithm))
-            {
-                _logger.LogWarning(
-                    "Docket {DocketNumber} for register {RegisterId} has incomplete ProposerSignature " +
-                    "(PublicKey: {HasPK}, SignatureValue: {HasSV}, Algorithm: {HasAlg})",
-                    docket.Version, registerId,
-                    publicKeyBytes != null, signatureBytes != null, algorithm);
-                return false;
-            }
-
-            // Parse the algorithm to get the WalletNetworks byte
-            if (!AlgorithmMapper.TryParseAlgorithm(algorithm, out var network))
-            {
-                _logger.LogWarning(
-                    "Docket {DocketNumber} for register {RegisterId} has unsupported algorithm: {Algorithm}",
-                    docket.Version, registerId, algorithm);
-                return false;
-            }
-
-            // Verify the signer is in the authorized validator roster (FR-008)
-            if (_validatorKeyCache.HasKey(registerId) &&
-                !_validatorKeyCache.IsAuthorizedSigner(registerId, publicKeyBytes))
-            {
-                _logger.LogWarning(
-                    "Docket {DocketNumber} for register {RegisterId}: proposer public key is not in the authorized validator roster",
-                    docket.Version, registerId);
-                return false;
-            }
-
-            // Recompute the docket hash bytes for verification
-            // DocketHash is a hex string; the Wallet Service signs Convert.FromHexString(hex) with isPreHashed,
-            // so verification must use the same raw bytes.
-            var hashBytes = Convert.FromHexString(docket.DocketHash);
-
-            // Cryptographically verify the signature
-            var status = await _cryptoModule.VerifyAsync(
-                signatureBytes, hashBytes, (byte)network, publicKeyBytes, cancellationToken);
-
-            if (status == CryptoStatus.Success)
-            {
-                return true;
-            }
-
-            _logger.LogWarning(
-                "Docket {DocketNumber} for register {RegisterId}: cryptographic signature verification failed (status: {Status})",
-                docket.Version, registerId, status);
-            return false;
-        }
-        catch (JsonException ex)
-        {
-            _logger.LogWarning(ex,
-                "Failed to parse docket data for signature verification (docket {DocketNumber}, register {RegisterId})",
-                docket.Version, registerId);
-            return true; // Allow through — Register Service will validate
-        }
-    }
-
-    private static readonly JsonSerializerOptions CaseInsensitiveJson = new() { PropertyNameCaseInsensitive = true };
-
-    /// <summary>
-    /// SEC-016 PR 11b: the ledger-shaped proposer signature, verified with <see cref="ConsensusSignatureVerifier"/>
-    /// against the roster as it stood before this docket. A key not on the cached roster gets one refresh from
-    /// the chain this node already holds before it is refused — a roster change sealed in an earlier docket
-    /// must not stall replication of the dockets its new validator proposes.
-    /// </summary>
-    private async Task<bool> VerifyLedgerProposerSignatureAsync(
-        string registerId, CachedDocket docket, JsonElement sigElement, CancellationToken cancellationToken)
-    {
-        LedgerSignature? signature;
-        try
-        {
-            signature = sigElement.Deserialize<LedgerSignature>(CaseInsensitiveJson);
-        }
-        catch (JsonException)
-        {
-            signature = null;
-        }
-
-        if (signature is null
-            || !GovernanceKeyMatcher.TryDecode(signature.PublicKey, out var publicKey)
+        if (!GovernanceKeyMatcher.TryDecode(signature.PublicKey, out var publicKey)
             || !GovernanceKeyMatcher.TryDecode(signature.Signature, out var signatureBytes))
         {
-            _logger.LogWarning(
-                "Docket {DocketNumber} for register {RegisterId} has a malformed ledger-shaped proposer signature",
-                docket.Version, registerId);
-            return false;
+            return "Proposer signature verification failed: the key or signature is not decodable";
         }
 
-        var digest = ConsensusSignatureVerifier.DocketDigest(docket.DocketHash);
+        var roster = docket.Version == 0
+            ? await GenesisRosterAsync(registerId, bound, registerClient, ct)
+            : await RosterAsOfAsync(registerId, docket.Version - 1, registerClient, ct);
+
         var result = await _signatureVerifier.VerifyAsync(
-            signature.Algorithm, publicKey, signatureBytes, digest,
-            _validatorKeyCache.GetRoster(registerId)?.RosterEntries, cancellationToken);
+            signature.Algorithm, publicKey, signatureBytes,
+            ConsensusSignatureVerifier.DocketDigest(docket.DocketHash), roster, ct);
 
-        if (result.Verdict is ConsensusSignatureVerdict.NotOnRoster or ConsensusSignatureVerdict.NoRoster
-            && (TryRefreshRosterFromChain(registerId, docket.Version)
-                || await TryRefreshRosterFromRegisterAsync(registerId, docket.Version, cancellationToken)))
-        {
-            result = await _signatureVerifier.VerifyAsync(
-                signature.Algorithm, publicKey, signatureBytes, digest,
-                _validatorKeyCache.GetRoster(registerId)?.RosterEntries, cancellationToken);
-        }
-
-        if (!result.IsValid)
-        {
-            _logger.LogWarning(
-                "Docket {DocketNumber} for register {RegisterId}: proposer signature refused ({Verdict}: {Reason})",
-                docket.Version, registerId, result.Verdict, result.Reason);
-        }
-
-        return result.IsValid;
+        return result.IsValid ? null : $"Proposer signature verification failed ({result.Verdict}): {result.Reason}";
     }
 
     /// <summary>
-    /// Rebuilds the cached roster from the latest roster-bearing control transaction in the cached dockets
-    /// BEFORE <paramref name="beforeVersion"/> that this Peer has FINALIZED (for the genesis docket, docket 0
-    /// itself — it carries the register's first roster). True when a roster was found.
+    /// The genesis roster. The LOCAL Register's sealed genesis outranks anything a relay cached; only when this node
+    /// holds no genesis is the docket's own (bound) control transaction used — trust on first use, as for any
+    /// genesis (the system register is checked against the trusted genesis first).
     /// </summary>
-    /// <remarks>
-    /// Only finalized dockets count: dockets enter the cache before they are checked, so a relay could
-    /// otherwise send a refused docket whose control transaction adds its own key and then a docket signed by
-    /// that key, and the refresh would adopt the forged roster (SEC-016 PR 11b review).
-    /// </remarks>
-    private bool TryRefreshRosterFromChain(string registerId, long beforeVersion)
+    private async Task<IReadOnlyList<ValidatorRosterEntry>?> GenesisRosterAsync(
+        string registerId, IReadOnlyList<TransactionModel> bound, IRegisterServiceClient registerClient, CancellationToken ct)
     {
-        var entry = _registerCache.Get(registerId);
-        if (entry is null)
-            return false;
-
-        var candidates = entry.GetDocketsFromVersion(0)
-            .Where(d => beforeVersion == 0
-                ? d.Version == 0
-                : d.Version < beforeVersion && GetRecord(registerId, d.Version)?.Status == FinalizationStatus.Finalized)
-            .OrderByDescending(d => d.Version);
-
-        foreach (var candidate in candidates)
+        var sealedGenesis = await registerClient.ReadDocketAsync(registerId, 0, ct);
+        if (sealedGenesis is not null)
         {
-            if (TryAdvanceRosterFromDocket(registerId, candidate))
-                return true;
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// Reads the roster from the LOCAL Register — the chain this node has already finalized — as the latest
-    /// roster-bearing control transaction sealed in a docket before <paramref name="beforeVersion"/>. Covers a
-    /// restarted Peer, whose key cache was rebuilt from genesis alone and whose register cache no longer holds
-    /// the docket that changed the roster. True when a roster was found and cached.
-    /// </summary>
-    /// <remarks>
-    /// Ordered by docket number only: two roster changes in ONE docket are not ordered here (the last one read
-    /// wins). Pages through the governance history, capped at <see cref="MaxControlHistoryPages"/> pages.
-    /// </remarks>
-    private async Task<bool> TryRefreshRosterFromRegisterAsync(
-        string registerId, long beforeVersion, CancellationToken cancellationToken)
-    {
-        if (beforeVersion == 0)
-            return false;
-
-        try
-        {
-            await using var scope = _scopeFactory.CreateAsyncScope();
-            var registerClient = scope.ServiceProvider.GetRequiredService<IRegisterServiceClient>();
-
-            RegisterControlRecord? latest = null;
-            ulong latestDocket = 0;
-            for (var page = 1; page <= MaxControlHistoryPages; page++)
+            var held = new List<TransactionModel>();
+            foreach (var stub in sealedGenesis.Transactions ?? [])
             {
-                var history = await registerClient.GetControlTransactionsAsync(
-                    registerId, page, ControlHistoryPageSize, cancellationToken);
-                if (history?.Transactions is not { Count: > 0 } transactions)
-                    break;
-
-                foreach (var tx in transactions)
-                {
-                    if (tx.DocketNumber is not { } sealedIn || (long)sealedIn >= beforeVersion)
-                        continue;
-                    if (latest is not null && sealedIn < latestDocket)
-                        continue;
-
-                    foreach (var payload in tx.Payloads ?? [])
-                    {
-                        if (string.IsNullOrEmpty(payload.Data))
-                            continue;
-
-                        byte[] bytes;
-                        try
-                        {
-                            bytes = DecodeBase64Url(payload.Data);
-                        }
-                        catch (FormatException)
-                        {
-                            continue;
-                        }
-
-                        if (RegisterControlPayloadReader.TryRead(bytes) is { Validators.Validators.Count: > 0 } record)
-                        {
-                            latest = record;
-                            latestDocket = sealedIn;
-                        }
-                    }
-                }
-
-                if (transactions.Count < ControlHistoryPageSize)
-                    break;
+                if (await registerClient.GetTransactionAsync(registerId, stub.TxId, ct) is { } tx)
+                    held.Add(tx);
             }
 
-            if (latest is null || !_validatorKeyCache.ExtractFromControlRecord(registerId, latest))
-                return false;
+            return LatestRoster(held);
+        }
 
-            _logger.LogInformation(
-                "Validator roster for register {RegisterId} read from the local Register (sealed in docket {DocketNumber})",
-                registerId, latestDocket);
-            return true;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogWarning(ex,
-                "Could not read the validator roster for register {RegisterId} from the local Register", registerId);
-            return false;
-        }
+        return LatestRoster(bound);
     }
+
+    /// <summary>
+    /// The roster in force AFTER docket <paramref name="asOfDocket"/>: the latest roster-bearing control transaction
+    /// the LOCAL Register sealed at or before it (its governance history is docket-descending). Sealed history does
+    /// not change, so the answer for a given docket number is immutable and memoised per register.
+    /// </summary>
+    private async Task<IReadOnlyList<ValidatorRosterEntry>?> RosterAsOfAsync(
+        string registerId, long asOfDocket, IRegisterServiceClient registerClient, CancellationToken ct)
+    {
+        if (_rosterMemo.TryGetValue(registerId, out var memo) && memo.AsOf == asOfDocket)
+            return memo.Roster;
+
+        IReadOnlyList<ValidatorRosterEntry>? roster = null;
+        for (var page = 1; page <= MaxControlHistoryPages && roster is null; page++)
+        {
+            var history = await registerClient.GetControlTransactionsAsync(registerId, page, ControlHistoryPageSize, ct);
+            if (history?.Transactions is not { Count: > 0 } transactions)
+                break;
+
+            foreach (var tx in transactions)
+            {
+                if (tx.DocketNumber is not { } sealedIn || (long)sealedIn > asOfDocket)
+                    continue;
+
+                if (LatestRoster([tx]) is { } found)
+                {
+                    roster = found;
+                    break;
+                }
+            }
+
+            if (transactions.Count < ControlHistoryPageSize)
+                break;
+        }
+
+        // A register whose history endpoint does not list the genesis control transaction: its sealed genesis.
+        roster ??= await GenesisRosterAsync(registerId, [], registerClient, ct);
+
+        if (roster is not null)
+            _rosterMemo[registerId] = (asOfDocket, roster);
+
+        return roster;
+    }
+
+    private readonly ConcurrentDictionary<string, (long AsOf, IReadOnlyList<ValidatorRosterEntry> Roster)> _rosterMemo = new();
 
     private const int ControlHistoryPageSize = 100;
     private const int MaxControlHistoryPages = 50;
 
-    /// <summary>
-    /// When <paramref name="docket"/> carries a roster-bearing control transaction, caches that roster (the last
-    /// one in the docket wins). It applies to the dockets AFTER this one.
-    /// </summary>
-    private bool TryAdvanceRosterFromDocket(string registerId, CachedDocket docket)
+    /// <summary>The roster carried by the last roster-bearing control transaction among <paramref name="transactions"/>.</summary>
+    private static IReadOnlyList<ValidatorRosterEntry>? LatestRoster(IEnumerable<TransactionModel> transactions)
     {
-        RegisterControlRecord? latest = null;
-        foreach (var control in GenesisControlTransactionLookup.FindControls(registerId, docket, _registerCache, _logger))
+        IReadOnlyList<ValidatorRosterEntry>? latest = null;
+        foreach (var tx in transactions)
         {
-            foreach (var payload in control.Payloads ?? [])
+            if (tx.MetaData?.TransactionType != TransactionType.Control)
+                continue;
+
+            foreach (var payload in tx.Payloads ?? [])
             {
                 if (string.IsNullOrEmpty(payload.Data))
                     continue;
@@ -885,120 +622,30 @@ public class DocketFinalizationService
                 }
 
                 if (RegisterControlPayloadReader.TryRead(bytes) is { Validators.Validators.Count: > 0 } record)
-                    latest = record;
+                    latest = record.Validators!.Validators;
             }
         }
 
-        if (latest is null)
-            return false;
-
-        var advanced = _validatorKeyCache.ExtractFromControlRecord(registerId, latest);
-        if (advanced)
-        {
-            _logger.LogInformation(
-                "Validator roster for register {RegisterId} advanced from docket {DocketNumber} (roster version {Version})",
-                registerId, docket.Version, latest.Validators!.Version);
-        }
-
-        return advanced;
+        return latest;
     }
 
-    private DocketModel BuildDocketModel(string registerId, CachedDocket docket)
+    private static DocketModel BuildDocketModel(
+        string registerId, CachedDocket docket, DocketHeaderFields header, List<TransactionModel> transactions) => new()
     {
-        // Extract proposer validator ID and other metadata from docket data
-        var proposerValidatorId = "unknown";
-        var merkleRoot = string.Empty;
-        string? docketId = null;
-        Sorcha.Register.Models.LedgerSignature? proposerSignature = null;
-
-        try
-        {
-            using var doc = JsonDocument.Parse(docket.Data);
-            var root = doc.RootElement;
-
-            proposerValidatorId = GetStringProperty(root, "ProposerValidatorId", "proposerValidatorId")
-                                  ?? "unknown";
-            merkleRoot = GetStringProperty(root, "MerkleRoot", "merkleRoot") ?? string.Empty;
-            docketId = GetStringProperty(root, "DocketId", "docketId");
-            // SEC-016 PR 10: carry the proposer signature onto the replica's docket so it stays
-            // re-verifiable there. Only the ledger shape (LedgerSignature) is carried.
-            if ((root.TryGetProperty("ProposerSignature", out var proposerElement)
-                 || root.TryGetProperty("proposerSignature", out proposerElement))
-                && proposerElement.ValueKind == JsonValueKind.Object)
-            {
-                var carried = proposerElement.Deserialize<Sorcha.Register.Models.LedgerSignature>(
-                    CaseInsensitiveJson);
-                if (carried is { Algorithm.Length: > 0, PublicKey.Length: > 0, Signature.Length: > 0 })
-                    proposerSignature = carried;
-            }
-        }
-        catch (JsonException)
-        {
-            _logger.LogWarning(
-                "Failed to extract metadata from docket data for docket {DocketNumber} in register {RegisterId}",
-                docket.Version, registerId);
-        }
-
-        // Use DocketId from the docket data if available, fall back to the DocketHash (unique and deterministic)
-        docketId ??= docket.DocketHash;
-
-        // Hydrate full TransactionModel objects from the register cache
-        var cacheEntry = _registerCache.Get(registerId);
-        var transactions = docket.TransactionIds.Select(txId =>
-        {
-            var cachedTx = cacheEntry?.GetTransaction(txId);
-            if (cachedTx != null)
-            {
-                // Deserialize the full transaction from cached data
-                try
-                {
-                    // Bytes were serialised using RegisterSerializationOptions.Canonical
-                    // (camelCase). Deserialising with default options is case-sensitive
-                    // so fields like SenderWallet silently default to empty, which wipes
-                    // the transaction's signature and participant routing downstream.
-                    var txModel = JsonSerializer.Deserialize<Sorcha.Register.Models.TransactionModel>(
-                        cachedTx.Data,
-                        Sorcha.Register.Models.RegisterSerializationOptions.Canonical);
-                    if (txModel != null)
-                    {
-                        txModel.RegisterId = registerId;
-                        txModel.TxId = txId;
-                        return txModel;
-                    }
-                }
-                catch (JsonException ex)
-                {
-                    _logger.LogWarning(ex,
-                        "Failed to deserialize cached transaction {TxId} for register {RegisterId}",
-                        txId, registerId);
-                }
-            }
-
-            // Fall back to minimal transaction if not in cache or deserialization failed
-            return new Sorcha.Register.Models.TransactionModel
-            {
-                RegisterId = registerId,
-                TxId = txId
-            };
-        }).ToList();
-
-        return new DocketModel
-        {
-            DocketId = docketId,
-            RegisterId = registerId,
-            DocketNumber = docket.Version,
-            PreviousHash = docket.PreviousHash,
-            DocketHash = docket.DocketHash,
-            CreatedAt = docket.CreatedAt,
-            Transactions = transactions,
-            ProposerValidatorId = proposerValidatorId,
-            MerkleRoot = merkleRoot,
-            ProposerSignature = proposerSignature,
-            // SEC-016 PR 10d: the Register verifies a replicated docket's signer identity as history and
-            // records the verdict; it never refuses one (that would stall replication at this height).
-            ReplicatedFromPeer = true
-        };
-    }
+        DocketId = header.DocketId ?? docket.DocketHash,
+        RegisterId = registerId,
+        DocketNumber = docket.Version,
+        PreviousHash = docket.PreviousHash,
+        DocketHash = docket.DocketHash,
+        CreatedAt = header.CreatedAt,
+        Transactions = transactions,
+        ProposerValidatorId = header.ProposerValidatorId,
+        MerkleRoot = header.MerkleRoot,
+        ProposerSignature = header.ProposerSignature,
+        // SEC-016 PR 10d: the Register verifies a replicated docket's signer identity as history and records the
+        // verdict; it never refuses one — which is why this service must.
+        ReplicatedFromPeer = true
+    };
 
     private static string? GetStringProperty(JsonElement element, params string[] propertyNames)
     {
