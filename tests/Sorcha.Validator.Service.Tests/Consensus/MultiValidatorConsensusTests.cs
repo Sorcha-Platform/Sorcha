@@ -252,25 +252,28 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AConfirmerThatMissesARound_CatchesUpWhenTheDocketIsReproposed()
+    public async Task AConfirmerThatMissesASealedRound_StaysBehindForThatWallet_TheDocumentedLimit()
     {
-        // With three validators both confirmers are needed, so a docket that one misses does not seal; when it
-        // is re-proposed the returning confirmer sees the transaction for the first time and stays in step.
-        // (With more validators a docket can seal WITHOUT a confirmer, which then stays one behind for that
-        // wallet — the documented limit of node-local sequence stores.)
-        var tx = await UserTxAsync(sequence: 1);
-        Accepted(await _a.Engine.ValidateTransactionAsync(tx));
-        var docket = await DocketAsync(5, tx);
+        // With the proposer counted (review R2), A + B carry a three-validator docket without C. C never saw the
+        // transaction, so its node-local store stays at 0 and it refuses the wallet's next number as a gap —
+        // while A + B still seal it. This pins the limit of node-local sequence stores (design §4.10); it is
+        // not a fix. (Before R2 both confirmers were needed, so a missed round could not seal at all.)
+        var first = await UserTxAsync(sequence: 1);
+        Accepted(await _a.Engine.ValidateTransactionAsync(first));
 
         _cDown = true;
-        (await _a.Consensus.AchieveConsensusAsync(docket)).Achieved.Should().BeFalse();
+        (await _a.Consensus.AchieveConsensusAsync(await DocketAsync(5, first))).Achieved.Should().BeTrue();
         (await _c.Sequences.GetSequenceNumberAsync(RegisterId, UserAddress)).Should().Be(0UL);
 
         _cDown = false;
-        var retry = await _a.Consensus.AchieveConsensusAsync(docket);
+        var second = await UserTxAsync(sequence: 2);
+        Accepted(await _a.Engine.ValidateTransactionAsync(second));
+        var round2 = await _a.Consensus.AchieveConsensusAsync(await DocketAsync(6, second));
 
-        retry.Achieved.Should().BeTrue(Reasons(retry));
-        (await _c.Sequences.GetSequenceNumberAsync(RegisterId, UserAddress)).Should().Be(1UL);
+        round2.Achieved.Should().BeTrue(Reasons(round2));
+        round2.Votes.Should().Contain(v => v.ValidatorId == "validator-c" && v.Decision == VoteDecision.Reject
+            && v.RejectionReason!.Contains("Sequence number 2 is invalid"));
+        (await _c.Sequences.GetSequenceNumberAsync(RegisterId, UserAddress)).Should().Be(0UL);
     }
 
     [Fact]

@@ -409,8 +409,10 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
    A number is claimed only for a transaction every other rule accepted (review: a refused submission used
    to claim it, leaving a permanent gap on every confirmer). Confirmers now also run chain validation
    against their own Register. **Consequences:** a validator that joins late or loses its store refuses a
-   wallet's next number as a gap [read]; with more than three validators a docket can seal without a given
-   confirmer, which then stays one behind for that wallet [read; three-validator catch-up tested]. Also found: the proposer does not count its own approval (`approvals / validators`), so two
+   wallet's next number as a gap [read]; since the proposer is counted (review R2) a docket can seal without a
+   given confirmer, which then stays one behind for that wallet and refuses its later numbers as a gap
+   while the others seal them [tested — three validators]. Fixing it needs the sequence number on the
+   ledger or a seeding protocol. Also found: the proposer does not count its own approval (`approvals / validators`), so two
    validators can never reach the default > 50 % threshold; three is the minimum.
 
 ## 5. Interaction with SEC-018

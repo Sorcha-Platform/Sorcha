@@ -688,9 +688,10 @@ share a docket — refused alike on submission and by the confirmers (`VAL_CHAIN
 Sealing does not commit anything further: a number consumed for a docket that fails consensus stays with
 its transaction, which passes again when re-proposed (a confirmer that missed the failed round sees it for
 the first time then). **Known limits:** a validator that joins late, or loses its store, starts at 0 and
-refuses a wallet's next number as a gap — the ledger carries no sequence numbers to seed it from; with
-more than three validators a docket can seal *without* a given confirmer, which then stays one behind for
-that wallet and refuses its later transactions; and `DocketConfirmer`'s parallel validation can reorder two transactions from one
+refuses a wallet's next number as a gap — the ledger carries no sequence numbers to seed it from; a docket
+can seal *without* a given confirmer (with the proposer counted, three validators is enough — pinned by
+`AConfirmerThatMissesASealedRound_StaysBehindForThatWallet_TheDocumentedLimit`), which then stays one
+behind for that wallet and refuses its later transactions while the others still seal them; and `DocketConfirmer`'s parallel validation can reorder two transactions from one
 wallet (it is reached only by `ReceiveConfirmedDocket`, which no client calls). `SequenceNumber` is outside
 the signature (pattern 23), so this is replay protection for the *signed* transaction, not a signed order.
 
@@ -699,7 +700,8 @@ Mongo store and a real `ConsensusEngine`; confirmers served by the real `Validat
 in-process gRPC): ordinary, governance-shaped and genesis-shaped dockets seal (docket 0 built by the real
 `GenesisManager`, transaction in `RegisterCreationOrchestrator`'s shape); a replayed number is refused by
 both confirmers; the same docket voted twice seals twice; a refused submission does not burn its number;
-a chained pair in one docket is refused alike; a confirmer that missed a failed round catches up. Rules on
+a chained pair in one docket is refused alike; two validators seal; a confirmer that misses a sealed
+round stays behind (the limit). Rules on
 in that harness: structure, payload hash, signatures, signed-field agreement, exemption authority, chain,
 replay, timing. Off: schema, blueprint conformance, governance rights, file references, routing, crypto
 policy.
