@@ -493,6 +493,10 @@ public class ValidatorGrpcService : Sorcha.Validator.Grpc.V1.ValidatorService.Va
             ExpiresAt = protoTx.ExpiresAt != null ? protoTx.ExpiresAt.ToDateTimeOffset() : null,
             Signatures = signatures,
             PayloadHash = protoTx.PayloadHash,
+            // SEC-016 PR 11c: empty on the wire means absent (an older proposer), as for signed_by.
+            SequenceNumber = protoTx.SequenceNumber,
+            PreviousTransactionId = string.IsNullOrEmpty(protoTx.PreviousTransactionId) ? null : protoTx.PreviousTransactionId,
+            RecipientsWallets = protoTx.RecipientsWallets.Count > 0 ? [.. protoTx.RecipientsWallets] : null,
             Priority = protoTx.Priority switch
             {
                 Grpc.V1.TransactionPriority.High => Models.TransactionPriority.High,

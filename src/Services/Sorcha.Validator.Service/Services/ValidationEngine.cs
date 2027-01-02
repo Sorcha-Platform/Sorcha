@@ -303,6 +303,14 @@ public class ValidationEngine : IValidationEngine
                 }
             }
 
+            // 6. Validate timing. (Before the sequence step since SEC-016 PR 11c, which claims a number only
+            //    for a transaction every other rule accepted.)
+            var timingResult = ValidateTiming(transaction, exemption);
+            if (!timingResult.IsValid)
+            {
+                errors.AddRange(timingResult.Errors);
+            }
+
             // 5b. Validate sequence number for replay protection (SEC-AUDIT 4.2)
             // SEC-016 PR 10b review: the sequence is keyed on SignedBy and ValidateAndIncrementAsync
             // CONSUMES a number. When the signature step failed (a bad signature, or a SignedBy claim
@@ -330,10 +338,24 @@ public class ValidationEngine : IValidationEngine
                                 "Cannot validate sequence — no signer wallet found on transaction signatures",
                                 ValidationErrorCategory.Structure, "SequenceNumber"));
                         }
+                        else if (errors.Count > 0)
+                        {
+                            // SEC-016 PR 11c review: claim a number only for a transaction every other
+                            // rule accepted. A transaction refused here (schema, timing, chain, …) never
+                            // reaches a docket, so the confirmers never see it; had it claimed the number,
+                            // the wallet's NEXT number would be a permanent gap on every confirmer.
+                            _logger.LogDebug(
+                                "Transaction {TransactionId} already refused; sequence {Sequence} not claimed",
+                                transaction.TransactionId, transaction.SequenceNumber);
+                        }
                         else
                         {
+                            // SEC-016 PR 11c: the number is claimed BY THIS TRANSACTION, so the same
+                            // transaction re-validated (a confirmer's retry, a re-proposed docket) passes,
+                            // and a different transaction reusing the number is refused.
                             var seqValid = await _walletSequenceRepository.ValidateAndIncrementAsync(
-                                transaction.RegisterId, senderWallet, transaction.SequenceNumber, ct);
+                                transaction.RegisterId, senderWallet, transaction.SequenceNumber,
+                                transaction.TransactionId, ct);
 
                             if (!seqValid)
                             {
@@ -356,13 +378,6 @@ public class ValidationEngine : IValidationEngine
                         "Sequence validation unavailable — transaction rejected for safety",
                         ValidationErrorCategory.Chain, "SequenceNumber"));
                 }
-            }
-
-            // 6. Validate timing
-            var timingResult = ValidateTiming(transaction, exemption);
-            if (!timingResult.IsValid)
-            {
-                errors.AddRange(timingResult.Errors);
             }
 
             if (errors.Count > 0)

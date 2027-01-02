@@ -599,147 +599,39 @@ public class WalletGrpcServiceTests
 
     #region GetDerivedKey Tests
 
-    [Fact]
-    public async Task GetDerivedKey_ValidRequest_ReturnsDerivedKey()
-    {
-        var wallet = CreateTestWallet();
-        var derivedPrivate = new byte[64];
-        var derivedPublic = new byte[32];
-        Random.Shared.NextBytes(derivedPrivate);
-        Random.Shared.NextBytes(derivedPublic);
-
-        _mockRepository
-            .Setup(r => r.GetByAddressAsync("ws11qtest123", false, false, false, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(wallet);
-
-        _mockKeyManagement
-            .Setup(k => k.DecryptPrivateKeyAsync("encrypted-key-data", "key-1"))
-            .ReturnsAsync(TestPrivateKey);
-
-        _mockKeyManagement
-            .Setup(k => k.DeriveKeyAtPathAsync(TestPrivateKey, It.IsAny<DerivationPath>(), "ED25519"))
-            .ReturnsAsync((derivedPrivate, derivedPublic));
-
-        var request = new GetDerivedKeyRequest
-        {
-            WalletId = "ws11qtest123",
-            DerivationPath = "m/44'/0'/0'/0/0"
-        };
-
-        var response = await _service.GetDerivedKey(request, _context);
-
-        response.PrivateKey.ToByteArray().Should().BeEquivalentTo(derivedPrivate);
-        response.PublicKey.ToByteArray().Should().BeEquivalentTo(derivedPublic);
-        response.Algorithm.Should().Be(WalletAlgorithm.Ed25519);
-        response.DerivationPath.Should().Contain("44");
-    }
-
-    [Fact]
-    public async Task GetDerivedKey_EmptyWalletId_ThrowsInvalidArgument()
-    {
-        var request = new GetDerivedKeyRequest
-        {
-            WalletId = "",
-            DerivationPath = "m/44'/0'/0'/0/0"
-        };
-
-        var act = async () => await _service.GetDerivedKey(request, _context);
-
-        var ex = await act.Should().ThrowAsync<RpcException>();
-        ex.Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
-    }
-
-    [Fact]
-    public async Task GetDerivedKey_EmptyDerivationPath_ThrowsInvalidArgument()
-    {
-        var request = new GetDerivedKeyRequest
-        {
-            WalletId = "ws11qtest123",
-            DerivationPath = ""
-        };
-
-        var act = async () => await _service.GetDerivedKey(request, _context);
-
-        var ex = await act.Should().ThrowAsync<RpcException>();
-        ex.Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
-    }
-
-    [Fact]
-    public async Task GetDerivedKey_InvalidPathFormat_ThrowsInvalidArgument()
-    {
-        var request = new GetDerivedKeyRequest
-        {
-            WalletId = "ws11qtest123",
-            DerivationPath = "not-a-valid-path!!!"
-        };
-
-        var act = async () => await _service.GetDerivedKey(request, _context);
-
-        var ex = await act.Should().ThrowAsync<RpcException>();
-        ex.Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
-    }
-
-    [Fact]
-    public async Task GetDerivedKey_WalletNotFound_ThrowsNotFound()
-    {
-        _mockRepository
-            .Setup(r => r.GetByAddressAsync("nonexistent", false, false, false, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((WalletEntity?)null);
-
-        var request = new GetDerivedKeyRequest
-        {
-            WalletId = "nonexistent",
-            DerivationPath = "m/44'/0'/0'/0/0"
-        };
-
-        var act = async () => await _service.GetDerivedKey(request, _context);
-
-        var ex = await act.Should().ThrowAsync<RpcException>();
-        ex.Which.StatusCode.Should().Be(StatusCode.NotFound);
-    }
+    // SEC-016 PR 11b: GetDerivedKey is RETIRED. It exported a PRIVATE key derived from the wallet's primary
+    // key at any caller-named path (not the stored purpose keys, research F2/F3). Its one caller, the Validator,
+    // now signs through SignData with a derivation context. The seven tests that pinned the export (valid
+    // request returns the private key; empty wallet id / empty path / bad path format / unknown wallet /
+    // inactive wallet / no encrypted key) encoded the retired behaviour and are replaced by the two below.
 
     [Theory]
-    [InlineData(WalletStatus.Locked)]
-    [InlineData(WalletStatus.Deleted)]
-    [InlineData(WalletStatus.Archived)]
-    public async Task GetDerivedKey_InactiveWallet_ThrowsFailedPrecondition(WalletStatus status)
+    [InlineData("m/44'/0'/0'/0/0")]
+    [InlineData("m/44'/0'/0'/1/0")]
+    [InlineData("sorcha:docket-signing")]
+    public async Task GetDerivedKey_IsRetired_AndExportsNoKey(string path)
     {
-        var wallet = CreateTestWallet(status: status);
+        var wallet = CreateTestWallet();
         _mockRepository
             .Setup(r => r.GetByAddressAsync("ws11qtest123", false, false, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(wallet);
 
-        var request = new GetDerivedKeyRequest
-        {
-            WalletId = "ws11qtest123",
-            DerivationPath = "m/44'/0'/0'/0/0"
-        };
-
-        var act = async () => await _service.GetDerivedKey(request, _context);
+        var act = async () => await _service.GetDerivedKey(
+            new GetDerivedKeyRequest { WalletId = "ws11qtest123", DerivationPath = path }, _context);
 
         var ex = await act.Should().ThrowAsync<RpcException>();
-        ex.Which.StatusCode.Should().Be(StatusCode.FailedPrecondition);
+        ex.Which.StatusCode.Should().Be(StatusCode.Unimplemented);
+        _mockKeyManagement.Verify(k => k.DecryptPrivateKeyAsync(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        _mockRepository.Verify(r => r.GetByAddressAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<bool>(),
+            It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
-    public async Task GetDerivedKey_NoEncryptedKey_ThrowsFailedPrecondition()
+    public async Task GetDerivedKey_EvenWithAnEmptyRequest_IsRetired()
     {
-        var wallet = CreateTestWallet();
-        wallet.EncryptedPrivateKey = "";
-        _mockRepository
-            .Setup(r => r.GetByAddressAsync("ws11qtest123", false, false, false, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(wallet);
+        var act = async () => await _service.GetDerivedKey(new GetDerivedKeyRequest(), _context);
 
-        var request = new GetDerivedKeyRequest
-        {
-            WalletId = "ws11qtest123",
-            DerivationPath = "m/44'/0'/0'/0/0"
-        };
-
-        var act = async () => await _service.GetDerivedKey(request, _context);
-
-        var ex = await act.Should().ThrowAsync<RpcException>();
-        ex.Which.StatusCode.Should().Be(StatusCode.FailedPrecondition);
+        (await act.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.Unimplemented);
     }
 
     #endregion

@@ -417,9 +417,23 @@ Validator-internal (CLAUDE.md §16). Deploy every validator together before mixe
   resolves its algorithm enum through the registry instead of casting it to a `WalletNetworks` byte
   (`ED25519 = 1` there is `NISTP256` in `WalletNetworks`).
 
-Votes themselves are still signed with the system wallet's **primary** key until SEC-016 PR 11b moves
-them to `sorcha:docket-signing`, so on this PR alone a multi-validator vote does not count — as before,
-when none could verify at all.
+### Votes and docket 0 sign with `sorcha:docket-signing` (SEC-016 PR 11b, design D4)
+
+- **Votes** are signed in the Wallet Service with the system wallet's docket-signing purpose key (the
+  key the roster holds) over a domain-separated digest, `VoteSigningHelper.VoteDigest`:
+  `SHA-256(UTF-8("sorcha:consensus-vote:v1" ␟ registerId ␟ docketHash ␟ approve|reject ␟ validatorId))`.
+  They used to be signed with the wallet's **primary** key over the bare docket hash. Moving them onto
+  the proposer's key without the tag would have made a vote and a proposer signature the same bytes
+  under the same key — a relay could pass a vote off as `ProposerSignature`; and approve and reject
+  signed identical bytes, so the decision was unsigned. The decision and the claimed voter id are now
+  inside the signature. (A wire change between validators — safe only because no vote could verify
+  before PR 11a.)
+- **The genesis docket** is signed with `sorcha:docket-signing` like every later docket; `GenesisManager`
+  used the primary key (`SignDataAsync`, no path) despite its comment.
+- **`WalletIntegrationService`** (used by `DocketConfirmer`) signs through gRPC `SignData` with the
+  docket-signing context and records the key and algorithm the Wallet reports. It used to fetch a
+  private key over `GetDerivedKey` at `m/44'/0'/0'/0/0` / `m/44'/0'/0'/1/0` (not purpose keys; on no
+  roster) and label it with the primary public key. `GetDerivedKey` is retired in the Wallet Service.
 
 ## Transaction-type carve-outs must come from SIGNED data
 
@@ -644,10 +658,53 @@ message VoteResponse {
 The proto `Signature` gains `signed_by = 4` (appended), mapped both ways (`ConsensusEngine.MapTransactionToProto`,
 `ValidatorGrpcService.MapProtoToTransaction`; empty ⇔ no claim). Before it, a confirming validator
 re-ran the full engine on received transactions with no `SignedBy`, so it could not apply the address
-anchor, replay protection or revocation authority. **Still missing from the proto `Transaction`:** the
-sequence number, previous transaction id and recipients — so a confirmer still reports
-`VAL_REPLAY_001` ("sequence number > 0") on every non-exempt transaction it re-validates [tested in a
-probe, not pinned]. Multi-validator confirmation has that pre-existing gap.
+anchor, replay protection or revocation authority.
+
+### Sequence number, previous transaction and recipients over gRPC (SEC-016 PR 11c)
+
+The proto `Transaction` gains `sequence_number = 12`, `previous_transaction_id = 13` and
+`recipients_wallets = 14` (appended; zero/empty ⇔ absent), mapped both ways. Without them every
+confirmer saw `SequenceNumber = 0` and refused each non-exempt transaction with `VAL_REPLAY_001`, so **no
+multi-validator docket could seal**.
+
+**How a confirmer's sequence store stays in step with the proposer's.** Each validator keeps its own
+store (Mongo, node-local; the sequence number is not on the ledger). A number is **claimed by exactly one
+transaction** (`wallet_sequence_claims`, id `{register}:{wallet}:{sequence}`), and the counter only moves
+from `n-1` to `n`:
+- the proposer claims on submission, each confirmer on first sight (gossip or a vote request);
+- **re-validating the same transaction is idempotent** (a vote retry, `RequestVote` then
+  `ValidateDocket`, a docket re-proposed after a failed round) — it used to be refused the second time;
+- a **different** transaction reusing a number is refused (`VAL_REPLAY_002`) on every node;
+- a gap is refused and releases its claim, so the rightful transaction is not later mistaken for a replay;
+- a claim whose counter did not advance (crash between the two writes) is repaired by the same transaction;
+- **a number is claimed only for a transaction every other rule accepted** (timing now runs before the
+  sequence step). A transaction refused on submission never reaches a docket, so confirmers never see it;
+  had it claimed its number, the wallet's next number would be a permanent gap on every confirmer.
+
+Carrying `previous_transaction_id` also switches **chain validation** on for confirmers: each checks the
+predecessor against its *own* Register. A predecessor must be sealed, so two chained transactions cannot
+share a docket — refused alike on submission and by the confirmers (`VAL_CHAIN_001`).
+
+Sealing does not commit anything further: a number consumed for a docket that fails consensus stays with
+its transaction, which passes again when re-proposed (a confirmer that missed the failed round sees it for
+the first time then). **Known limits:** a validator that joins late, or loses its store, starts at 0 and
+refuses a wallet's next number as a gap — the ledger carries no sequence numbers to seed it from; a docket
+can seal *without* a given confirmer (with the proposer counted, three validators is enough — pinned by
+`AConfirmerThatMissesASealedRound_StaysBehindForThatWallet_TheDocumentedLimit`), which then stays one
+behind for that wallet and refuses its later transactions while the others still seal them; and `DocketConfirmer`'s parallel validation can reorder two transactions from one
+wallet (it is reached only by `ReceiveConfirmedDocket`, which no client calls). `SequenceNumber` is outside
+the signature (pattern 23), so this is replay protection for the *signed* transaction, not a signed order.
+
+Proven by `MultiValidatorConsensusTests` (three validators, each with a real `ValidationEngine`, a real
+Mongo store and a real `ConsensusEngine`; confirmers served by the real `ValidatorGrpcService` over
+in-process gRPC): ordinary, governance-shaped and genesis-shaped dockets seal (docket 0 built by the real
+`GenesisManager`, transaction in `RegisterCreationOrchestrator`'s shape); a replayed number is refused by
+both confirmers; the same docket voted twice seals twice; a refused submission does not burn its number;
+a chained pair in one docket is refused alike; two validators seal; a confirmer that misses a sealed
+round stays behind (the limit). Rules on
+in that harness: structure, payload hash, signatures, signed-field agreement, exemption authority, chain,
+replay, timing. Off: schema, blueprint conformance, governance rights, file references, routing, crypto
+policy.
 
 **Deploy order (SEC-016 PR 10):** Peers, then Register, then validators — all validators together.
 

@@ -258,7 +258,7 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
      carried one. Enforcing it now would refuse every replicated genesis docket: `GenesisManager` signs
      docket 0 with the system wallet's **primary** key (`SignDataAsync`, no derivation path) while the
      roster holds the docket-signing key [read]. So the ledger shape is carried to the replica and its
-     verification is deferred to PR 11, together with the genesis signer.
+     verification is deferred to PR 11, together with the genesis signer. **Enforced in PR 11b** (see item 5).
    - **Re-verification and agreement (PR 10d).** `StoredSignatureVerifier` (`Sorcha.Validator.Core`)
      re-verifies a stored transaction or docket from its own data, both shapes: `Signatures[]` by its
      algorithm with entry 0 anchored to a `ws1`/`ws2` sender; a legacy `ws1` document by the address's
@@ -272,7 +272,9 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
    - **Verified ≠ provenance.** Signer identity is outside every hash, so a hostile relay can strip it
      (the document then reads as legacy, undetectably) or replace it with its own valid signature over
      the same digest. "Re-verifiable from the register" means signature-valid, not provenance-proven,
-     until signer identity is committed (candidate: PR 11, roster-checked proposer).
+     until signer identity is committed. PR 11b made the Peer's proposer check roster-checked (item 5), which
+     narrows *replacement* to another roster validator's signature; committing signer identity inside a
+     hash was not done in PR 11 and remains open.
    - **Deploy order for this field is Peers first.** A master-era Peer finds `proposerSignature`,
      demands `signatureValue`, and refuses the docket. This refines §4.8 ("validators and register
      first"): for PR 10 the order is Peers, then Register, then validators.
@@ -303,6 +305,25 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
      paragraph alone; the reference is dangling.
 5. **Receipts and votes.** Votes sign with slot 102 (docket-signing), not the primary key, so they are
    roster-verifiable (D4).
+   - **As built (PR 11b).** Votes sign `VoteSigningHelper.VoteDigest` —
+     `SHA-256("sorcha:consensus-vote:v1" ␟ registerId ␟ docketHash ␟ approve|reject ␟ validatorId)` —
+     pre-hashed with slot 102. **Code differed / design gap:** the design moved the key only; on the
+     proposer's key a vote over the bare docket hash would be byte-identical to a proposer signature
+     (a relay could present a vote as `ProposerSignature`), and approve/reject signed the same bytes. The
+     domain tag closes both. `GenesisManager` signs docket 0 with slot 102 (it used the primary key).
+     `WalletIntegrationService` signs via gRPC `SignData` with the docket-signing context instead of
+     exporting a private key over `GetDerivedKey` (derived from the primary key at non-purpose paths — the
+     "known gap" left by PR 7); `GetDerivedKey` now refuses (`UNIMPLEMENTED`).
+   - **The Peer gate is split out of PR 11b into PR 11d (T038b).** PR 11b leaves the Peer's
+     `DocketFinalizationService` exactly as master has it — the PR 10a deferral: the ledger-shaped proposer
+     signature is carried to the replica, not enforced. Two rewrites of the gate inside PR 11b each came back
+     from review with new criticals (a second payload installing a roster, content outside the Merkle leaf
+     rewritable, an error read as an empty history and memoised), and the gate is its own concern. See
+     PR 11d.
+   - **Deploy prerequisite (R1).** From PR 11b, docket 0 is signed with `sorcha:docket-signing`. Dockets 0
+     built by PR 10a–11a validators are primary-key signed; the PR 11d Peer will refuse them. SEC-016 ends
+     in a re-genesis of n1 and tiny, so there is no pre-PR 10 ledger to stay compatible with — re-genesis
+     before deploying the PR 11d Peer.
 6. **Consensus verification.** It moves off wallet `/verify` to local `ICryptoModule.VerifyAsync` via the
    registry (F8), with the pre-hash fixed. This is a separate prerequisite PR with its own multi-validator
    test.
@@ -363,6 +384,22 @@ register's policy accepts for **new** wrapping. Default policy: PQC only.
    claim cannot consume the named wallet's sequence number; a `SignedBy` with whitespace or
    non-printable-ASCII characters is refused. Confirming validators do not receive `SignedBy` over
    gRPC, so on them `VAL_SIG_004`, replay and `VAL_REV_005` see no claim — PR 10e.
+10. **Chain fields over gRPC and confirmer replay (as built, PR 11c; consensus-affecting).** The proto
+   `Transaction` gains `sequence_number`, `previous_transaction_id` and `recipients_wallets` (appended,
+   12–14). Without them no multi-validator docket could seal (`VAL_REPLAY_001` on every confirmer;
+   reproduced red by the new multi-validator test before the change). **Decision:** each validator keeps its
+   own node-local store, and a sequence number is *claimed by one transaction*: re-validating that
+   transaction is idempotent, a different transaction reusing it is refused, a gap is refused without
+   keeping a claim. **Not chosen:** deriving the expected number from the ledger (it is not persisted there)
+   or committing on seal (a confirmer never learns reliably that a docket it voted on sealed).
+   A number is claimed only for a transaction every other rule accepted (review: a refused submission used
+   to claim it, leaving a permanent gap on every confirmer). Confirmers now also run chain validation
+   against their own Register. **Consequences:** a validator that joins late or loses its store refuses a
+   wallet's next number as a gap [read]; since the proposer is counted (review R2) a docket can seal without a
+   given confirmer, which then stays one behind for that wallet and refuses its later numbers as a gap
+   while the others seal them [tested — three validators]. Fixing it needs the sequence number on the
+   ledger or a seeding protocol. Also found: the proposer does not count its own approval (`approvals / validators`), so two
+   validators can never reach the default > 50 % threshold; three is the minimum.
 
 ## 5. Interaction with SEC-018
 

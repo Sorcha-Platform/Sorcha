@@ -384,9 +384,10 @@ it (tests, hosts other than this service) stores slots 100-103 only.
   recovery (where the service cannot read it). The Ethereum identity (below) therefore derives from the
   primary key for every wallet, restored ones included.
 - **gRPC.** `SignData` with a `derivationPath` reads the stored key too (`FailedPrecondition` when the
-  wallet holds none). `GetDerivedKey` is a **known gap**: it still derives from the primary key at any
-  path and returns the private key (its only caller, the Validator, asks for non-purpose paths); it is
-  replaced with the D4 vote-key / local-verification work.
+  wallet holds none). `GetDerivedKey` is **retired** (SEC-016 PR 11b): it always
+  refuses with `UNIMPLEMENTED` and exports no key. It used to derive from the primary key at any
+  caller-named path and return the private key; its only caller, the Validator, now signs dockets and
+  votes through `SignData` with `sorcha:docket-signing`. The RPC stays declared for wire compatibility.
 - **Known pre-existing defect (not introduced here):** for a P-256 / ES256 key, `HolderBindingKeyService`
   and `HolderKeyService` read the public key as SPKI and the private key as DER, but the crypto module's
   P-256 key is a raw point, so their JWK step throws. Ed25519 wallets work; P-256 wallets, and PQC wallets

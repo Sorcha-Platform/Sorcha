@@ -21,8 +21,8 @@ namespace Sorcha.Validator.Service.Tests.GrpcServices;
 /// and re-runs the full <c>ValidationEngine</c> on them (<c>DocketConfirmer</c>). The proto
 /// <c>Signature</c> carried no <c>signed_by</c>, so on a confirmer every transaction arrived with no
 /// signer claim, and no confirmer could apply the address anchor, replay protection or revocation
-/// authority to it. (The proto <c>Transaction</c> also carries no sequence number, previous
-/// transaction id or recipients — a separate, pre-existing gap; see the PR.)
+/// authority to it. (The sequence number, previous transaction id and recipients were a separate gap,
+/// closed in SEC-016 PR 11c — <see cref="ChainFieldsOverGrpcTests"/>.)
 /// </summary>
 public class SignedByOverGrpcTests
 {
