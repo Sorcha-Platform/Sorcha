@@ -19,6 +19,7 @@ using Sorcha.Register.Core.Services;
 using Sorcha.Cryptography.Interfaces;
 using Sorcha.Cryptography.Utilities;
 using Sorcha.Validator.Core.Validators;
+using Sorcha.Wallet.Contracts.Constants;
 // The gRPC contract also declares a ConsensusVote (Sorcha.Validator.Grpc.V1). Bare
 // ConsensusVote means the canonical ledger type; the proto one stays Grpc.V1.ConsensusVote.
 using ConsensusVote = Sorcha.Register.Models.ConsensusVote;
@@ -539,11 +540,14 @@ public class ConsensusEngine : IConsensusEngine
                 continue;
             }
 
+            // SEC-016 PR 11b: the vote signs a domain-separated digest binding the register, the docket, the
+            // DECISION and the voter's claimed id — never the bare docket hash a proposer signs.
             var voteCheck = await _signatureVerifier.VerifyAsync(
                 vote.ValidatorSignature?.Algorithm,
                 vote.ValidatorSignature?.PublicKey,
                 vote.ValidatorSignature?.SignatureValue,
-                ConsensusSignatureVerifier.DocketDigest(docket.DocketHash),
+                VoteSigningHelper.VoteDigest(
+                    docket.RegisterId, docket.DocketHash, vote.Decision == VoteDecision.Approve, vote.ValidatorId),
                 roster,
                 cancellationToken);
 
@@ -600,6 +604,28 @@ public class ConsensusEngine : IConsensusEngine
     }
 
     /// <summary>
+    /// Signs this validator's vote on <paramref name="docket"/> with its <c>sorcha:docket-signing</c> key — the
+    /// key the roster holds — over <see cref="VoteSigningHelper.VoteDigest"/> (SEC-016 PR 11b, design D4). Votes
+    /// used to be signed with the system wallet's PRIMARY key over the bare docket hash, which no roster holds.
+    /// </summary>
+    private async Task<WalletSignResult> SignVoteAsync(Docket docket, bool approved, CancellationToken cancellationToken)
+    {
+        var systemWalletAddress = _validatorConfig.SystemWalletAddress;
+        if (string.IsNullOrEmpty(systemWalletAddress))
+        {
+            systemWalletAddress = await _walletClient.CreateOrRetrieveSystemWalletAsync(
+                _validatorConfig.ValidatorId, cancellationToken);
+        }
+
+        return await _walletClient.SignTransactionAsync(
+            systemWalletAddress,
+            VoteSigningHelper.VoteDigest(docket.RegisterId, docket.DocketHash, approved, _validatorConfig.ValidatorId),
+            derivationPath: SorchaDerivationPaths.DocketSigning,
+            isPreHashed: true,
+            cancellationToken);
+    }
+
+    /// <summary>
     /// Creates an approval vote
     /// </summary>
     private async Task<ConsensusVote> CreateApprovalVoteAsync(
@@ -608,14 +634,7 @@ public class ConsensusEngine : IConsensusEngine
         DateTimeOffset votedAt,
         CancellationToken cancellationToken)
     {
-        var systemWalletId = await _walletClient.CreateOrRetrieveSystemWalletAsync(
-            _validatorConfig.ValidatorId,
-            cancellationToken);
-
-        var signResult = await _walletClient.SignDataAsync(
-            systemWalletId,
-            docket.DocketHash,
-            cancellationToken);
+        var signResult = await SignVoteAsync(docket, approved: true, cancellationToken);
 
         return new ConsensusVote
         {
@@ -645,14 +664,7 @@ public class ConsensusEngine : IConsensusEngine
         DateTimeOffset votedAt,
         CancellationToken cancellationToken)
     {
-        var systemWalletId = await _walletClient.CreateOrRetrieveSystemWalletAsync(
-            _validatorConfig.ValidatorId,
-            cancellationToken);
-
-        var signResult = await _walletClient.SignDataAsync(
-            systemWalletId,
-            docket.DocketHash,
-            cancellationToken);
+        var signResult = await SignVoteAsync(docket, approved: false, cancellationToken);
 
         return new ConsensusVote
         {

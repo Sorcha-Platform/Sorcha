@@ -31,7 +31,7 @@ namespace Sorcha.Wallet.Service.GrpcServices;
 ///   <item>GetWalletDetails - Retrieve wallet metadata and public key</item>
 ///   <item>SignData - Sign arbitrary data using wallet private key</item>
 ///   <item>VerifySignature - Verify signatures using wallet public key</item>
-///   <item>GetDerivedKey - Retrieve BIP44-derived private keys (FR-017)</item>
+///   <item>GetDerivedKey - RETIRED (SEC-016 PR 11b): refuses; private keys are not exported</item>
 /// </list>
 ///
 /// <para><b>Security:</b></para>
@@ -357,118 +357,33 @@ public class WalletGrpcService : Protos.WalletService.WalletServiceBase
     }
 
     /// <summary>
-    /// Retrieves a BIP44-derived private key for local cryptographic operations.
+    /// RETIRED (SEC-016 PR 11b): always refuses with <see cref="StatusCode.Unimplemented"/>. Exports no key.
     /// </summary>
-    /// <param name="request">Request containing wallet ID and BIP44 derivation path.</param>
-    /// <param name="context">gRPC server call context.</param>
-    /// <returns>Derived key response containing private key bytes.</returns>
     /// <remarks>
     /// <para>
-    /// This method allows consuming services (e.g., Validator Service) to retrieve
-    /// derived private keys for local signing operations, achieving 12x performance
-    /// improvement over remote signing. The root private key is NEVER exposed.
+    /// This returned a PRIVATE key derived from the wallet's primary key at any BIP44 path the caller named. Its
+    /// one caller, the Validator's <c>WalletIntegrationService</c>, asked for <c>m/44'/0'/0'/0/0</c> (dockets) and
+    /// <c>m/44'/0'/0'/1/0</c> (votes) — keys that are not the stored purpose keys (research F2/F3) and are on no
+    /// roster — and it failed outright for ML-DSA-65 and SLH-DSA-192s wallets (F2). The Validator now signs
+    /// through <see cref="SignData"/> with the <c>sorcha:docket-signing</c> derivation context, so the private key
+    /// never leaves this service.
     /// </para>
-    ///
-    /// <para><b>Security:</b></para>
-    /// <list type="bullet">
-    ///   <item>CRITICAL: Only derived keys returned, never root key (FR-012)</item>
-    ///   <item>Derivation path must be valid BIP44 format (m/44'/...)</item>
-    ///   <item>Future: Restrict derivation paths to authorized patterns per service</item>
-    ///   <item>Log all derived key retrievals for audit</item>
-    /// </list>
-    ///
-    /// <para><b>Performance:</b> Target p95 &lt; 100ms (PBKDF2 + BIP32 derivation)</para>
-    ///
-    /// <para><b>Supported Derivation Paths:</b></para>
-    /// <list type="bullet">
-    ///   <item>Docket signing: m/44'/0'/0'/0/0</item>
-    ///   <item>Vote signing: m/44'/0'/0'/1/0</item>
-    ///   <item>Future: Custom paths per service authorization</item>
-    /// </list>
-    ///
-    /// <para><b>Error Handling:</b></para>
-    /// <list type="bullet">
-    ///   <item>NotFound - Wallet ID does not exist</item>
-    ///   <item>InvalidArgument - Invalid derivation path format</item>
-    ///   <item>FailedPrecondition - Wallet is not HD wallet</item>
-    /// </list>
-    ///
-    /// <para><b>Related Requirements:</b></para>
-    /// <list type="bullet">
-    ///   <item>FR-012: Root private key never exposed</item>
-    ///   <item>FR-017: Support derived key retrieval for performance</item>
-    ///   <item>SC-006: Private keys never persisted outside secure storage</item>
-    /// </list>
+    /// <para>
+    /// The RPC stays declared so the proto remains wire-compatible; a caller gets a clear refusal rather than an
+    /// unknown-method error. Nothing in <c>src/</c> calls it.
+    /// </para>
     /// </remarks>
-    public override async Task<GetDerivedKeyResponse> GetDerivedKey(
+    public override Task<GetDerivedKeyResponse> GetDerivedKey(
         GetDerivedKeyRequest request,
         ServerCallContext context)
     {
-        _logger.LogInformation(
-            "GetDerivedKey called for wallet ID: {WalletId}, derivation path: {DerivationPath}",
-            request.WalletId,
-            request.DerivationPath);
+        _logger.LogWarning(
+            "Refused retired GetDerivedKey call for wallet {WalletId} (SEC-016 PR 11b: private-key export removed)",
+            request.WalletId);
 
-        if (string.IsNullOrWhiteSpace(request.WalletId))
-            throw new RpcException(new Status(StatusCode.InvalidArgument, "Wallet ID is required"));
-
-        if (string.IsNullOrWhiteSpace(request.DerivationPath))
-            throw new RpcException(new Status(StatusCode.InvalidArgument, "Derivation path is required"));
-
-        // Validate derivation path format
-        DerivationPath derivationPath;
-        try
-        {
-            derivationPath = new DerivationPath(request.DerivationPath);
-        }
-        catch (ArgumentException ex)
-        {
-            throw new RpcException(new Status(StatusCode.InvalidArgument,
-                $"Invalid derivation path format: {ex.Message}"));
-        }
-
-        var wallet = await _repository.GetByAddressAsync(
-            request.WalletId,
-            cancellationToken: context.CancellationToken);
-
-        if (wallet is null)
-            throw new RpcException(new Status(StatusCode.NotFound, $"Wallet '{request.WalletId}' not found"));
-
-        if (wallet.Status != WalletStatus.Active)
-            throw new RpcException(new Status(StatusCode.FailedPrecondition,
-                $"Wallet is {wallet.Status} and cannot provide derived keys"));
-
-        // Verify this is an HD wallet (has encrypted private key that can derive children)
-        if (string.IsNullOrEmpty(wallet.EncryptedPrivateKey))
-            throw new RpcException(new Status(StatusCode.FailedPrecondition,
-                "Wallet does not support key derivation"));
-
-        // SEC-016 KNOWN GAP (left by PR 7, D5 = A): this still derives from the wallet's primary key at
-        // ANY path and returns the private key, so it fails for ML-DSA-65 / SLH-DSA-192s (research F2)
-        // and differs from the stored purpose keys. Its one caller (the Validator's
-        // WalletIntegrationService) asks for m/44'/0'/0'/0/0 and m/44'/0'/0'/1/0, which are not stored
-        // contexts, so routing it through IPurposeKeyCustodian would turn it into a hard error. Replacing
-        // it is tied to D4 (votes sign with slot 102) and local verification (design section 4).
-        // Decrypt master key and derive child key
-        var masterKey = await _keyManagement.DecryptPrivateKeyAsync(
-            wallet.EncryptedPrivateKey, wallet.EncryptionKeyId);
-
-        var (privateKey, publicKey) = await _keyManagement.DeriveKeyAtPathAsync(
-            masterKey, derivationPath, wallet.Algorithm);
-
-        var response = new GetDerivedKeyResponse
-        {
-            PrivateKey = ByteString.CopyFrom(privateKey),
-            PublicKey = ByteString.CopyFrom(publicKey),
-            Algorithm = ConvertAlgorithmToProto(wallet.Algorithm),
-            DerivationPath = derivationPath.Path
-        };
-
-        _logger.LogInformation(
-            "GetDerivedKey succeeded for wallet {WalletId} at path {DerivationPath}",
-            request.WalletId, derivationPath.Path);
-
-        return response;
+        throw new RpcException(new Status(StatusCode.Unimplemented,
+            "GetDerivedKey is retired (SEC-016): private keys are not exported. "
+            + "Sign with SignData and a derivation context such as 'sorcha:docket-signing'."));
     }
 
     /// <summary>

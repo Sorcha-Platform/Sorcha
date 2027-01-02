@@ -11,6 +11,8 @@ using Sorcha.Validator.Service.Configuration;
 using Sorcha.Validator.Service.Models;
 using Sorcha.Validator.Service.Services;
 
+using Sorcha.Wallet.Contracts.Constants;
+
 namespace Sorcha.Validator.Service.Tests.Services;
 
 /// <summary>
@@ -45,17 +47,19 @@ public class GenesisManagerTests
             SystemWalletAddress = "system-wallet-1"
         };
 
+        // SEC-016 PR 11b: a real SHA-256, because the genesis signer now signs the raw bytes of the hex docket
+        // hash. The old stub returned UTF-8 "hash-N", which is not a hash and not hex.
         _mockHashProvider
             .Setup(h => h.ComputeHash(It.IsAny<byte[]>(), It.IsAny<HashType>()))
-            .Returns((byte[] data, HashType _) =>
-                System.Text.Encoding.UTF8.GetBytes($"hash-{data.Length}"));
+            .Returns((byte[] data, HashType _) => System.Security.Cryptography.SHA256.HashData(data));
 
         _mockSystemWalletProvider
             .Setup(p => p.GetSystemWalletId())
             .Returns("system-wallet-1");
 
         _mockWalletClient
-            .Setup(w => w.SignDataAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(w => w.SignTransactionAsync(
+                It.IsAny<string>(), It.IsAny<byte[]>(), SorchaDerivationPaths.DocketSigning, true, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new WalletSignResult
             {
                 Signature = System.Text.Encoding.UTF8.GetBytes("sig"),
@@ -185,6 +189,19 @@ public class GenesisManagerTests
         docket.DocketNumber.Should().Be(0);
         docket.PreviousHash.Should().BeNull();
         docket.Transactions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CreateGenesisDocketAsync_SignsWithTheDocketSigningKey_OverTheRawDocketDigest()
+    {
+        // SEC-016 PR 11b: docket 0 was signed with the system wallet's PRIMARY key (SignDataAsync, no path),
+        // which no roster holds, so no roster-checked verifier could accept it.
+        var docket = await _genesisManager.CreateGenesisDocketAsync("register-1", []);
+
+        _mockWalletClient.Verify(w => w.SignTransactionAsync(
+            "system-wallet-1", It.Is<byte[]>(d => d.SequenceEqual(Convert.FromHexString(docket.DocketHash))),
+            SorchaDerivationPaths.DocketSigning, true, It.IsAny<CancellationToken>()), Times.Once);
+        _mockWalletClient.Verify(w => w.SignDataAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     #endregion

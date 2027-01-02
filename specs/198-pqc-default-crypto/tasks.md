@@ -112,6 +112,8 @@ master); **11b** votes and genesis on `sorcha:docket-signing`, Peer proposer enf
 | ID | PR | Task | Status |
 |---|---|---|---|
 | T037 | 11a | `ConsensusSignatureVerifier`: raw docket digest, registry resolve (fail closed), Active `sorcha:docket-signing` roster key, algorithm agreement; `ConsensusEngine` proposer + votes and `DocketConfirmer` routed through it; docket hash + Merkle recomputed; structural fallback removed; `ValidatorRosterEntry.Algorithm` required on read; `WalletIntegrationService` algorithm via registry; second genesis refused | 🚧 #1832 |
+| T038 | 11b | Votes sign `VoteDigest` (domain-tagged; decision and voter id bound) with `sorcha:docket-signing`; `GenesisManager` signs docket 0 with it; `WalletIntegrationService` signs via `SignData` + context, `GetDerivedKey` retired. The Peer gate was split out (T038b) | 🚧 #1833 |
+| T038b | 11d | Peer replication gate: enforce the ledger-shaped proposer signature against the roster as of N−1 (shared resolver), bind content, fail closed (review F1–F4, F9) | 🚧 |
 
 PRs 12–14 get their rows here when they start.
 

@@ -285,6 +285,22 @@ public class ConsensusEngineLocalVerificationTests
     }
 
     [Fact]
+    public async Task VoteSignedOverTheBareDocketHash_IsDropped()
+    {
+        // SEC-016 PR 11b: a vote over the bare docket hash is the same bytes a proposer signs — with votes on the
+        // proposer's key, it would let a relay pass a vote off as a ProposerSignature. Votes sign VoteDigest.
+        var proposer = await KeysAsync();
+        var voter = await KeysAsync();
+        SealedRoster(Entry(proposer), Entry(voter));
+        var docket = await DocketAsync(proposer, 5);
+
+        var valid = await Engine().ValidateVotesAsync(
+            [await VoteAsync(voter, docket, "validator-b", legacyDigest: true)], docket, default);
+
+        valid.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task P7_AByzantineVoteClaimingAnotherValidatorsId_DoesNotDisplaceItsGenuineVote()
     {
         // Review P7: B signs with ITS OWN key but claims "validator-c". Dedupe was on the claimed id, so C's
@@ -315,6 +331,60 @@ public class ConsensusEngineLocalVerificationTests
         var valid = await Engine().ValidateVotesAsync([await VoteAsync(proposer, docket, "validator-b")], docket, default);
 
         valid.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RejectionRelabelledAsAnApproval_IsDropped()
+    {
+        // The decision is signed: a reject vote cannot be presented as an approve.
+        var proposer = await KeysAsync();
+        var voter = await KeysAsync();
+        SealedRoster(Entry(proposer), Entry(voter));
+        var docket = await DocketAsync(proposer, 5);
+
+        var relabelled = await VoteAsync(voter, docket, "validator-b", signedApproval: false);
+
+        var valid = await Engine().ValidateVotesAsync([relabelled], docket, default);
+
+        valid.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task VoteClaimingAnotherValidatorId_IsDropped()
+    {
+        // The claimed id is signed too: a vote signed as "validator-b" cannot be counted as "validator-c".
+        var proposer = await KeysAsync();
+        var voter = await KeysAsync();
+        SealedRoster(Entry(proposer), Entry(voter));
+        var docket = await DocketAsync(proposer, 5);
+        var signedAsB = await VoteAsync(voter, docket, "validator-b");
+        var claimedAsC = new ConsensusVote
+        {
+            VoteId = signedAsB.VoteId, DocketId = signedAsB.DocketId, ValidatorId = "validator-c",
+            Decision = signedAsB.Decision, VotedAt = signedAsB.VotedAt, DocketHash = signedAsB.DocketHash,
+            ValidatorSignature = signedAsB.ValidatorSignature,
+        };
+
+        var valid = await Engine().ValidateVotesAsync([claimedAsC], docket, default);
+
+        valid.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task OwnVote_IsSignedWithTheDocketSigningKey_OverTheVoteDigest()
+    {
+        var proposer = await KeysAsync();
+        SealedRoster(Entry(proposer));
+        var docket = await DocketAsync(proposer, 5);
+        PreviousDocketExists(docket);
+
+        await Engine().ValidateAndVoteAsync(docket);
+
+        var expected = VoteSigningHelper.VoteDigest(docket.RegisterId, docket.DocketHash, true, "validator-self");
+        _wallet.Verify(w => w.SignTransactionAsync(
+            "system-wallet", It.Is<byte[]>(d => d.SequenceEqual(expected)),
+            SorchaDerivationPaths.DocketSigning, true, It.IsAny<CancellationToken>()), Times.Once);
+        _wallet.Verify(w => w.SignDataAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Theory]
@@ -447,9 +517,13 @@ public class ConsensusEngineLocalVerificationTests
         ProposerValidatorId = d.ProposerValidatorId, ProposerSignature = d.ProposerSignature, MerkleRoot = d.MerkleRoot,
     };
 
-    private async Task<ConsensusVote> VoteAsync(Keys voter, Docket docket, string validatorId, string? docketHash = null)
+    private async Task<ConsensusVote> VoteAsync(
+        Keys voter, Docket docket, string validatorId, string? docketHash = null,
+        bool signedApproval = true, bool legacyDigest = false)
     {
-        var digest = ConsensusSignatureVerifier.DocketDigest(docket.DocketHash)!;
+        var digest = legacyDigest
+            ? ConsensusSignatureVerifier.DocketDigest(docket.DocketHash)!
+            : VoteSigningHelper.VoteDigest(docket.RegisterId, docket.DocketHash, signedApproval, validatorId);
         var signature = (await _crypto.SignAsync(digest, (byte)WalletNetworks.ED25519, voter.Private)).Value!;
         return new ConsensusVote
         {

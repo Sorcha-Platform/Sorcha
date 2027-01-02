@@ -8,6 +8,7 @@ using Sorcha.ServiceClients.Wallet;
 using Sorcha.ServiceClients.Register;
 using Sorcha.Cryptography.Utilities;
 using Sorcha.Register.Models;
+using Sorcha.Wallet.Contracts.Constants;
 
 namespace Sorcha.Validator.Service.Services;
 
@@ -92,7 +93,16 @@ public class GenesisManager : IGenesisManager
                 throw new InvalidOperationException("System wallet not initialized - cannot sign genesis docket");
             }
 
-            var signResult = await _walletClient.SignDataAsync(systemWalletId, docketHash, cancellationToken);
+            // SEC-016 PR 11b: the PURPOSE key, as DocketBuilder signs every later docket. This used to call
+            // SignDataAsync with no derivation path — the system wallet's PRIMARY key — despite the comment
+            // above, so docket 0 was signed by a key the roster does not hold and no roster-checked verifier
+            // (a confirming validator, the Peer's replica) could accept it.
+            var signResult = await _walletClient.SignTransactionAsync(
+                systemWalletId,
+                Convert.FromHexString(docketHash),
+                derivationPath: SorchaDerivationPaths.DocketSigning,
+                isPreHashed: true,
+                cancellationToken);
 
             _logger.LogDebug(
                 "Docket signed by system wallet {WalletId} using {Algorithm}",

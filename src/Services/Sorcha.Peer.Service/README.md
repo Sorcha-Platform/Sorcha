@@ -639,6 +639,11 @@ as before.
 **Deploy order:** a Peer from before PR 10 demands `signatureValue` and refuses the ledger shape, so
 Peers must be upgraded before validators start writing `proposerSignature`.
 
+**Deploy prerequisite (SEC-016 PR 11b, R1):** from PR 11b docket 0 is signed with the validator's
+`sorcha:docket-signing` key. Enforcement of the proposer signature here is SEC-016 PR 11d; a PR 11d Peer
+refuses the primary-key-signed dockets 0 that PR 10a–11a validators built, so re-genesis before deploying
+it (SEC-016 ends in a re-genesis of n1 and tiny).
+
 ### Running Tests
 
 ```bash
