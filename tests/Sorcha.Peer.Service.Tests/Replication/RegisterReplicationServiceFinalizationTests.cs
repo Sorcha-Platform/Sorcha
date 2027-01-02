@@ -35,10 +35,7 @@ namespace Sorcha.Peer.Service.Tests.Replication;
 /// </summary>
 public class RegisterReplicationServiceFinalizationTests : IAsyncDisposable
 {
-    // SEC-016 PR 11b review: a real chain (the Peer now recomputes the Merkle root and verifies the proposer
-    // with real cryptography against the roster); the old fixture was a legacy-shaped docket with a literal
-    // root and a mocked ICryptoModule that verified anything. Intent of every test is unchanged.
-    private readonly ReplicatedChain _chain = new("reg-replication");
+    private readonly Mock<IRegisterServiceClient> _registerClientMock = new();
     private readonly RegisterCache _registerCache;
     private readonly DocketFinalizationService _finalizationService;
     private readonly RegisterReplicationService _service;
@@ -73,12 +70,33 @@ public class RegisterReplicationServiceFinalizationTests : IAsyncDisposable
             _metrics,
             _activitySource);
 
-        _registerCache = _chain.Cache;
+        _registerCache = new RegisterCache(new Mock<ILogger<RegisterCache>>().Object);
 
         var advertisementService = new RegisterAdvertisementService(
             new Mock<ILogger<RegisterAdvertisementService>>().Object, _peerListManager);
 
-        _finalizationService = _chain.Service;
+        var cryptoModuleMock = new Mock<ICryptoModule>();
+        cryptoModuleMock
+            .Setup(c => c.VerifyAsync(
+                It.IsAny<byte[]>(), It.IsAny<byte[]>(), It.IsAny<byte>(),
+                It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CryptoStatus.Success);
+
+        var validatorKeyCache = new ValidatorKeyCache(new Mock<ILogger<ValidatorKeyCache>>().Object);
+        var docketHasher = new DocketHasher(new HashProvider());
+
+        var services = new ServiceCollection();
+        services.AddScoped<IRegisterServiceClient>(_ => _registerClientMock.Object);
+        var sp = services.BuildServiceProvider();
+        var scopeFactory = sp.GetRequiredService<IServiceScopeFactory>();
+
+        _finalizationService = new DocketFinalizationService(
+            new Mock<ILogger<DocketFinalizationService>>().Object,
+            scopeFactory,
+            validatorKeyCache,
+            _registerCache,
+            cryptoModuleMock.Object,
+            docketHasher);
 
         _service = new RegisterReplicationService(
             new Mock<ILogger<RegisterReplicationService>>().Object,
@@ -95,9 +113,16 @@ public class RegisterReplicationServiceFinalizationTests : IAsyncDisposable
     [Fact]
     public async Task FinalizeAndRecordAsync_AllDocketsFinalize_RecordsSyncSuccess()
     {
-        var registerId = _chain.RegisterId;
-        await ChainAsync(2);
+        var registerId = "reg-success";
+        var docket0 = CreateValidCachedDocket(registerId, 0, null);
+        var docket1 = CreateValidCachedDocket(registerId, 1, docket0.DocketHash);
         var cacheEntry = _registerCache.GetOrCreate(registerId);
+        cacheEntry.AddOrUpdateDocket(docket0);
+        cacheEntry.AddOrUpdateDocket(docket1);
+
+        _registerClientMock
+            .Setup(c => c.WriteDocketAsync(It.IsAny<DocketModel>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
 
         var subscription = new RegisterSubscription
         {
@@ -114,7 +139,9 @@ public class RegisterReplicationServiceFinalizationTests : IAsyncDisposable
         subscription.ConsecutiveFailures.Should().Be(0);
         subscription.ErrorMessage.Should().BeNull();
         subscription.LastSyncedDocketVersion.Should().Be(1);
-        _chain.Register.Writes.Should().Equal(0, 1);
+        _registerClientMock.Verify(
+            c => c.WriteDocketAsync(It.IsAny<DocketModel>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(2));
     }
 
     /// <summary>
@@ -127,10 +154,14 @@ public class RegisterReplicationServiceFinalizationTests : IAsyncDisposable
     [Fact]
     public async Task FinalizeAndRecordAsync_FinalizationFails_RecordsFailureNotSuccess()
     {
-        var registerId = _chain.RegisterId;
-        await ChainAsync(1);
+        var registerId = "reg-fail";
+        var docket0 = CreateValidCachedDocket(registerId, 0, null);
         var cacheEntry = _registerCache.GetOrCreate(registerId);
-        _chain.Register.WriteOverride = _ => false;
+        cacheEntry.AddOrUpdateDocket(docket0);
+
+        _registerClientMock
+            .Setup(c => c.WriteDocketAsync(It.IsAny<DocketModel>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
 
         var subscription = new RegisterSubscription
         {
@@ -156,10 +187,24 @@ public class RegisterReplicationServiceFinalizationTests : IAsyncDisposable
     [Fact]
     public async Task FinalizeAndRecordAsync_SecondDocketFails_StopsAndDoesNotFinalizeLaterDockets()
     {
-        var registerId = _chain.RegisterId;
-        await ChainAsync(3);
+        var registerId = "reg-partial";
+        var docket0 = CreateValidCachedDocket(registerId, 0, null);
+        var docket1 = CreateValidCachedDocket(registerId, 1, docket0.DocketHash);
+        var docket2 = CreateValidCachedDocket(registerId, 2, docket1.DocketHash);
         var cacheEntry = _registerCache.GetOrCreate(registerId);
-        _chain.Register.WriteOverride = d => d.DocketNumber == 1 ? false : null;
+        cacheEntry.AddOrUpdateDocket(docket0);
+        cacheEntry.AddOrUpdateDocket(docket1);
+        cacheEntry.AddOrUpdateDocket(docket2);
+
+        _registerClientMock
+            .Setup(c => c.WriteDocketAsync(It.Is<DocketModel>(d => d.DocketNumber == 0), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _registerClientMock
+            .Setup(c => c.WriteDocketAsync(It.Is<DocketModel>(d => d.DocketNumber == 1), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        _registerClientMock
+            .Setup(c => c.WriteDocketAsync(It.Is<DocketModel>(d => d.DocketNumber == 2), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
 
         var subscription = new RegisterSubscription
         {
@@ -174,7 +219,15 @@ public class RegisterReplicationServiceFinalizationTests : IAsyncDisposable
 
         result.Success.Should().BeFalse();
         result.ErrorMessage.Should().Contain("Docket 1");
-        _chain.Register.Writes.Should().Equal([0, 1],
+        _registerClientMock.Verify(
+            c => c.WriteDocketAsync(It.Is<DocketModel>(d => d.DocketNumber == 0), It.IsAny<CancellationToken>()),
+            Times.Once);
+        _registerClientMock.Verify(
+            c => c.WriteDocketAsync(It.Is<DocketModel>(d => d.DocketNumber == 1), It.IsAny<CancellationToken>()),
+            Times.Once);
+        _registerClientMock.Verify(
+            c => c.WriteDocketAsync(It.Is<DocketModel>(d => d.DocketNumber == 2), It.IsAny<CancellationToken>()),
+            Times.Never,
             "docket 2 must not be attempted once docket 1's write fails — chain order matters");
     }
 
@@ -209,21 +262,65 @@ public class RegisterReplicationServiceFinalizationTests : IAsyncDisposable
     }
 
     /// <summary>
-    /// Caches an honest chain of <paramref name="count"/> dockets (docket 0 carrying the roster), each linked to
-    /// the one before, as a sync pull delivers them — nothing finalized yet.
+    /// Builds a docket whose data + hash + signature all pass <see cref="DocketFinalizationService"/>'s
+    /// verification steps, so the finalization outcome is driven purely by the mocked
+    /// <see cref="IRegisterServiceClient.WriteDocketAsync"/> result. Mirrors
+    /// <c>DocketFinalizationServiceTests.CreateValidCachedDocket</c> — every docket shares the same
+    /// proposer public key so the roster extracted from docket 0 (legacy ProposerSignature fallback)
+    /// authorizes every later docket in the same chain.
     /// </summary>
-    private async Task ChainAsync(int count)
+    private static CachedDocket CreateValidCachedDocket(
+        string registerId,
+        long version,
+        string? previousHash)
     {
-        var a = await _chain.KeysAsync();
-        string? previous = null;
-        for (var n = 0; n < count; n++)
+        var createdAt = DateTimeOffset.UtcNow;
+        var merkleRoot = "abcd1234abcd1234abcd1234abcd1234abcd1234abcd1234abcd1234abcd1234";
+
+        var hashInput = new
         {
-            var transactions = n == 0
-                ? new[] { ReplicatedChain.ControlTx(ReplicatedChain.Roster(ReplicatedChain.Signer(a))) }
-                : [];
-            var docket = await _chain.DocketAsync(n, a, transactions, previousHash: previous);
-            previous = docket.DocketHash;
-        }
+            RegisterId = registerId,
+            DocketNumber = version,
+            PreviousHash = previousHash ?? string.Empty,
+            MerkleRoot = merkleRoot,
+            Timestamp = createdAt.ToUnixTimeMilliseconds()
+        };
+
+        var hashJson = JsonSerializer.Serialize(hashInput, new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = null,
+            WriteIndented = false
+        });
+
+        var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(hashJson));
+        var docketHash = Convert.ToHexString(hashBytes).ToLowerInvariant();
+
+        var docketData = JsonSerializer.Serialize(new
+        {
+            DocketNumber = version,
+            RegisterId = registerId,
+            MerkleRoot = merkleRoot,
+            CreatedAt = createdAt,
+            ProposerValidatorId = "validator-1",
+            ProposerSignature = new
+            {
+                PublicKey = Convert.ToBase64String(new byte[] { 1, 2, 3, 4, 5 }),
+                SignatureValue = Convert.ToBase64String(new byte[] { 10, 20, 30 }),
+                Algorithm = "ED25519",
+                SignedAt = createdAt
+            }
+        });
+
+        return new CachedDocket
+        {
+            RegisterId = registerId,
+            Version = version,
+            Data = Encoding.UTF8.GetBytes(docketData),
+            DocketHash = docketHash,
+            PreviousHash = previousHash,
+            TransactionIds = new List<string> { $"tx-{version}-a", $"tx-{version}-b" },
+            CreatedAt = createdAt
+        };
     }
 
     public async ValueTask DisposeAsync()

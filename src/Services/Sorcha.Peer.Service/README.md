@@ -623,43 +623,26 @@ Location: `src/Services/Sorcha.Register.Service/Services/SystemRegisterService.c
 | `PublishBlueprintAsync()` | Publish blueprint to system register |
 | `ValidateSystemRegisterIntegrityAsync()` | Validate system register consistency |
 
-### Replicated docket finalization is the only gate (SEC-016 PR 10, enforced in PR 11b)
+### Replicated docket finalization: proposer signature (SEC-016 PR 10)
 
-The Register **never refuses a replicated docket write** (its signer-identity gate records the verdict
-and accepts, so replication cannot stall on history). `DocketFinalizationService` is therefore the only
-check a relay's dockets pass. Every step fails closed; a refused docket is retried on the next sync
-pass.
+`DocketFinalizationService` has a proposer-signature check (roster membership, then a cryptographic
+verify over the docket hash) before it writes a replicated docket to the local Register. Until SEC-016
+PR 10 no docket the Peer saw carried a proposer signature, so the check always **skipped**.
 
-1. **System-register genesis** against the trusted genesis (Feature 099).
-2. **Height:** if the local Register already holds this docket number, the same docket is idempotent and
-   a *different* one is refused (a 409 used to read as "finalized" whatever was offered).
-3. **Header:** parseable JSON with a Merkle root, a creation time and a **ledger-shaped** proposer
-   signature (`{ algorithm, publicKey, signature }`). A missing signature and the legacy
-   `RegisterSignature` shape (`signatureValue`) are refused.
-4. **Chain:** docket N−1 must be held by the **local Register** (not the relay-writable cache) and be this
-   docket's previous hash.
-5. **Docket hash** recomputed from the header.
-6. **Content bound to the Merkle root:** every listed transaction must be held; the leaves
-   `(TxId, Payloads[0].Hash, TimeStamp)` rebuilt in the docket's order must reproduce the root; a control
-   transaction's payload data must hash to its payload hash (the leaf commits to the hash, not the data).
-   Only these verified transactions are written — never an id-only stub.
-7. **Proposer:** `ConsensusSignatureVerifier` (the Validator's rule) — verifies over the raw docket
-   digest, by an **Active `sorcha:docket-signing`** key, under the algorithm the roster records — against
-   the roster **as of docket N−1**, read from the local Register's sealed governance history (docket 0:
-   the local Register's sealed genesis if it holds one, else the docket's own bound control transaction —
-   trust on first use). There is no shared mutable roster, so no refused docket can move it.
+Dockets now carry `proposerSignature` in the ledger shape (`{ algorithm, publicKey, signature }`,
+base64url). The Peer **carries it onto the replica's docket but does not enforce it yet**: the genesis
+docket is signed by the system wallet's primary key while the roster holds the docket-signing key, so
+enforcing the check would refuse every replicated genesis docket. Enforcement moves with consensus
+verification (SEC-016 PR 11). The older `RegisterSignature` shape (`signatureValue`) is still verified
+as before.
 
-**Assumption:** there is no pre-PR 10 ledger to stay compatible with — SEC-016 ends in a re-genesis of
-n1 and tiny. Dockets 0 built by a PR 10a–11a validator are signed with the system wallet's primary key
-and are refused by this Peer; re-genesis before deploying it.
+**Deploy order:** a Peer from before PR 10 demands `signatureValue` and refuses the ledger shape, so
+Peers must be upgraded before validators start writing `proposerSignature`.
 
-**Not closed:** non-control payloads may be encrypted, so only their id, payload hash and timestamp are
-bound, not their data. Which transactions count as roster-bearing uses the stored `TransactionType`,
-which is not in the Merkle leaf (the #1777 unsigned-label class): a sealed action whose payload parses as
-a control record could be relabelled by a relay. Signer identity is still not committed inside a hash.
-
-**Deploy order:** Peers first. A Peer from before PR 10 refuses the ledger shape; one from before PR 11b
-accepts it unchecked.
+**Deploy prerequisite (SEC-016 PR 11b, R1):** from PR 11b docket 0 is signed with the validator's
+`sorcha:docket-signing` key. Enforcement of the proposer signature here is SEC-016 PR 11d; a PR 11d Peer
+refuses the primary-key-signed dockets 0 that PR 10a–11a validators built, so re-genesis before deploying
+it (SEC-016 ends in a re-genesis of n1 and tiny).
 
 ### Running Tests
 

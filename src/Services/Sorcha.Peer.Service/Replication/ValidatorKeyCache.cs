@@ -127,8 +127,7 @@ public class ValidatorKeyCache
             RequiredSignatures = controlRecord.Validators.RequiredSignatures,
             RosterVersion = controlRecord.Validators.Version,
             ResolvedFrom = "genesis-control-record",
-            ResolvedAt = DateTimeOffset.UtcNow,
-            RosterEntries = controlRecord.Validators.Validators.ToList()
+            ResolvedAt = DateTimeOffset.UtcNow
         };
 
         _rosters[registerId] = rosterCache;
@@ -161,11 +160,10 @@ public class ValidatorKeyCache
             }
 
             // SEC-016 PR 10: since dockets persist the proposer signature, a genesis docket can carry
-            // one in the LEDGER shape (LedgerSignature: `signature`, base64url). That is NOT a roster: a
-            // proposer's key says nothing about who else may sign, and caching it here would also skip the
-            // Register Service roster lookup. (Before PR 11b docket 0 was also signed with the system
-            // wallet's primary key, not the docket-signing key the roster holds.) This fallback is only for
-            // the legacy (pre-086) RegisterSignature shape.
+            // one in the LEDGER shape (LedgerSignature: `signature`, base64url). That is NOT a roster:
+            // docket 0 is signed with the system wallet's primary key, not the docket-signing key the
+            // roster holds, and caching it here would also skip the Register Service roster lookup.
+            // This fallback is only for the legacy (pre-086) RegisterSignature shape.
             if (sigElement.ValueKind != JsonValueKind.Object
                 || sigElement.TryGetProperty("Signature", out _)
                 || sigElement.TryGetProperty("signature", out _))
@@ -273,14 +271,6 @@ public class ValidatorRosterCache
     public int RosterVersion { get; init; }
     public required string ResolvedFrom { get; init; }
     public required DateTimeOffset ResolvedAt { get; init; }
-
-    /// <summary>
-    /// The full roster entries (every purpose, with derivation context, status and algorithm) when the roster
-    /// came from a control record; empty for the pre-086 single-key fallback. The ledger-shaped proposer check
-    /// (SEC-016 PR 11b) judges against these, not <see cref="AuthorizedKeys"/>, because it needs the context
-    /// and algorithm of the entry a key matches.
-    /// </summary>
-    public IReadOnlyList<ValidatorRosterEntry> RosterEntries { get; init; } = [];
 }
 
 /// <summary>
