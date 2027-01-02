@@ -189,11 +189,25 @@ public class ConsensusEngine : IConsensusEngine
             // Step 4: Validate votes and check for consensus
             var validVotes = await ValidateVotesAsync(collectedVotes!, docket, cancellationToken);
 
-            var approvalCount = validVotes.Count(v => v.Decision == VoteDecision.Approve);
-            var totalValidators = validators.Count;
-            var approvalPercentage = (double)approvalCount / totalValidators;
+            // SEC-016 PR 11a review (R2): the proposer's own verified signature counts as an approval, and the
+            // denominator is the on-ledger roster's active docket-signing entries — not the peer registry's
+            // count, which included the proposer in the denominator but never in the numerator (so two
+            // validators could never seal, and the quorum depended on peer discovery).
+            var roster = await _roster.ResolveAsync(docket, cancellationToken);
+            var proposerSigned = (await _signatureVerifier.VerifyAsync(
+                docket.ProposerSignature?.Algorithm, docket.ProposerSignature?.PublicKey,
+                docket.ProposerSignature?.SignatureValue, ConsensusSignatureVerifier.DocketDigest(docket.DocketHash),
+                roster, cancellationToken)).IsValid;
+            var tally = Tally(
+                validVotes.Count(v => v.Decision == VoteDecision.Approve),
+                proposerSigned,
+                ConsensusSignatureVerifier.DocketSigners(roster).Count,
+                _consensusConfig.ApprovalThreshold);
 
-            var consensusAchieved = approvalPercentage > _consensusConfig.ApprovalThreshold;
+            var approvalCount = tally.Approvals;
+            var totalValidators = tally.Total;
+            var approvalPercentage = tally.Percentage;
+            var consensusAchieved = tally.Achieved;
 
             _logger.LogInformation(
                 "Consensus {Result} for docket {DocketNumber}: {ApprovalCount}/{TotalValidators} ({ApprovalPercentage:P2}) validators approved (threshold: {Threshold:P2})",
@@ -462,6 +476,24 @@ public class ConsensusEngine : IConsensusEngine
         }
     }
 
+    /// <summary>The outcome of counting a docket's approvals against its roster.</summary>
+    internal readonly record struct ConsensusTally(int Approvals, int Total, double Percentage, bool Achieved);
+
+    /// <summary>
+    /// Counts approvals (SEC-016 PR 11a review, R2): confirmers' verified approvals plus the proposer's own verified
+    /// signature, over the roster's active docket-signing entries. Achieved when the share exceeds the threshold.
+    /// No roster ⇒ not achieved.
+    /// </summary>
+    internal static ConsensusTally Tally(int confirmingApprovals, bool proposerSigned, int rosterSigners, double threshold)
+    {
+        var approvals = confirmingApprovals + (proposerSigned ? 1 : 0);
+        if (rosterSigners <= 0)
+            return new ConsensusTally(approvals, 0, 0, false);
+
+        var percentage = (double)Math.Min(approvals, rosterSigners) / rosterSigners;
+        return new ConsensusTally(approvals, rosterSigners, percentage, percentage > threshold);
+    }
+
     /// <summary>
     /// Validates collected votes (signature verification, double-vote detection)
     /// </summary>
@@ -471,27 +503,15 @@ public class ConsensusEngine : IConsensusEngine
         CancellationToken cancellationToken)
     {
         var validVotes = new List<ConsensusVote>();
-        var seenValidators = new HashSet<string>();
         var seenKeys = new HashSet<string>(StringComparer.Ordinal);
         var roster = await _roster.ResolveAsync(docket, cancellationToken);
 
         foreach (var vote in votes)
         {
-            // Check for double-vote
-            if (seenValidators.Contains(vote.ValidatorId))
-            {
-                _logger.LogWarning(
-                    "SECURITY: Detected double-vote from validator {ValidatorId} on docket {DocketNumber}",
-                    vote.ValidatorId, docket.DocketNumber);
-
-                await _peerClient.ReportValidatorBehaviorAsync(
-                    vote.ValidatorId,
-                    "DoubleVote",
-                    $"Validator cast multiple votes on docket {docket.DocketNumber}",
-                    cancellationToken);
-
-                continue;
-            }
+            // SEC-016 PR 11a review (P7): no dedupe or "double vote" report on the CLAIMED validator id. The id
+            // is the responder's claim; a Byzantine B signing with its own key could claim C's id, displace C's
+            // genuine vote and get C reported. Votes are deduplicated on the signing KEY below, and a second
+            // vote by one key is attributed to that key's roster entry.
 
             // SEC-AUDIT 4.1: Verify voter is a registered, Active validator
             var registeredValidator = await _validatorRegistry.GetValidatorAsync(
@@ -556,18 +576,34 @@ public class ConsensusEngine : IConsensusEngine
                 continue;
             }
 
+            // R3: the proposer's own key. Its signature is already on the docket and is counted once, as the
+            // proposer's approval; a "vote" by the same key is not a second one.
+            if (docket.ProposerSignature?.PublicKey is { Length: > 0 } proposerKey
+                && GovernanceKeyMatcher.Matches(proposerKey, vote.ValidatorSignature!.PublicKey))
+            {
+                _logger.LogWarning(
+                    "SECURITY: A vote on docket {DocketNumber} is signed by the proposer's own key; not counted",
+                    docket.DocketNumber);
+                continue;
+            }
+
             // One vote per roster KEY, not per claimed validator id: a single key must not be counted
-            // twice by voting under two names.
+            // twice by voting under two names. Attributed to the key's roster entry, never the claim.
             if (!seenKeys.Add(Convert.ToBase64String(vote.ValidatorSignature!.PublicKey)))
             {
                 _logger.LogWarning(
-                    "SECURITY: Second vote from the same docket-signing key (validator {ValidatorId}) on docket {DocketNumber} ignored",
-                    vote.ValidatorId, docket.DocketNumber);
+                    "SECURITY: Second vote from docket-signing key of roster entry {RosterValidatorId} on docket {DocketNumber} ignored",
+                    voteCheck.RosterEntry?.ValidatorId, docket.DocketNumber);
+
+                await _peerClient.ReportValidatorBehaviorAsync(
+                    voteCheck.RosterEntry?.ValidatorId ?? "unknown",
+                    "DoubleVote",
+                    $"One docket-signing key cast multiple votes on docket {docket.DocketNumber}",
+                    cancellationToken);
                 continue;
             }
 
             validVotes.Add(vote);
-            seenValidators.Add(vote.ValidatorId);
         }
 
         return validVotes;
