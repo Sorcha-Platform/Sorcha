@@ -100,6 +100,19 @@ public class ConsensusEngineTests
                                 DerivationContext = SorchaDerivationPaths.DocketSigning,
                                 Status = ValidatorKeyStatus.Active,
                                 AuthorizedAt = DateTimeOffset.UtcNow,
+                            },
+                            // SEC-016 PR 11a review (R2): consensus is now counted against the roster's
+                            // docket signers, with the proposer's own signature as one approval. A second
+                            // signer keeps these tests' intent — with no confirmer reachable in a unit test,
+                            // the proposer alone is exactly half, which is not a majority.
+                            new ValidatorRosterEntry
+                            {
+                                ValidatorId = "ws1-confirmer",
+                                PublicKey = Convert.ToBase64String(new byte[32]),
+                                Algorithm = SignatureAlgorithm.ED25519,
+                                DerivationContext = SorchaDerivationPaths.DocketSigning,
+                                Status = ValidatorKeyStatus.Active,
+                                AuthorizedAt = DateTimeOffset.UtcNow,
                             }
                         ],
                     },

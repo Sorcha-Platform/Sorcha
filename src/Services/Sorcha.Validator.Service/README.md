@@ -397,7 +397,16 @@ Validator-internal (CLAUDE.md §16). Deploy every validator together before mixe
   second genesis and is refused. None ⇒ refused.
 - **Votes** are counted once per roster key (a key voting under two validator ids counts once), must name
   this docket's hash, and replace a comparison against the validator *registry's* `PublicKey` — which
-  auto-registration fills with the system wallet **address**, so it could never match a key.
+  auto-registration fills with the system wallet **address**, so it could never match a key. There is no
+  dedupe or "double vote" report on the *claimed* validator id (a Byzantine voter could claim another's id,
+  displace its genuine vote and get it reported); a second vote by one key is attributed to that key's
+  roster entry. A vote signed by the **proposer's own key** is not counted.
+- **The tally (review R2):** approvals = verified confirmer approvals **+ the proposer's own verified
+  signature**, over the roster's active docket-signing entries (not the peer registry's count); sealed when
+  the share is strictly greater than `ApprovalThreshold` (default 0.51). Two validators can now seal (2/2);
+  before, the proposer was in the denominator but never the numerator, so N=2 never could. ⚠ A roster of
+  one whose peer query returns the proposer itself now seals on the proposer's signature alone, in every
+  environment (an empty peer query still takes the old `SingleValidatorAutoApprove` path).
 - **The docket's own integrity is checked.** `ValidateAndVoteAsync` recomputes the Merkle root from the
   transactions and the docket hash from the header before approving; a valid proposer signature over a
   hash says nothing about transactions the hash does not bind.
