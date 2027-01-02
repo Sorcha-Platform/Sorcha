@@ -56,28 +56,11 @@ public class GovernanceRosterService : IGovernanceRosterService
         // This loop is defensive — for a normal register with N genuine governance commits, it
         // immediately picks the newest one; for a register that has accumulated a non-roster
         // Control tx newer than the latest real roster commit, it skips past the noise.
-        TransactionModel? matchedTx = null;
-        ControlTransactionPayload? payload = null;
-        for (var i = controlTransactions.Count - 1; i >= 0; i--)
-        {
-            var candidate = controlTransactions[i];
-            var candidatePayload = DeserializeControlPayload(candidate);
-            if (candidatePayload?.Roster == null) continue;
-
-            // A populated roster snapshot has at least one attestation OR a non-null Validators
-            // section. A wrapper that deserialised silently from non-governance bytes will have
-            // Roster set (default-constructed) but no attestations and no validators — treat
-            // that as "this control tx does not carry a real roster" and keep scanning.
-            var roster = candidatePayload.Roster;
-            var hasAttestations = roster.Attestations is { Count: > 0 };
-            var hasValidatorRoster = roster.Validators is not null
-                && roster.Validators.Validators is { Count: > 0 };
-            if (!hasAttestations && !hasValidatorRoster) continue;
-
-            matchedTx = candidate;
-            payload = candidatePayload;
-            break;
-        }
+        // SEC-016 PR 11d: the rule lives in ValidatorRosterResolution so the Peer's replication gate resolves the
+        // same roster from the same ledger (Payloads[0] only; the last populated wrapper wins).
+        var latest = ValidatorRosterResolution.LatestRoster(controlTransactions);
+        var matchedTx = latest?.Transaction;
+        var payload = latest is { } found ? new ControlTransactionPayload { Roster = found.Roster } : null;
 
         if (matchedTx is null || payload?.Roster is null)
         {
@@ -406,32 +389,5 @@ public class GovernanceRosterService : IGovernanceRosterService
             cancellationToken: cancellationToken);
 
         return controlTxs.ToList();
-    }
-
-    private ControlTransactionPayload? DeserializeControlPayload(TransactionModel transaction)
-    {
-        try
-        {
-            if (transaction.Payloads == null || transaction.Payloads.Length == 0)
-                return null;
-
-            var payloadData = transaction.Payloads[0].Data;
-            if (string.IsNullOrWhiteSpace(payloadData))
-                return null;
-
-            // Smart decode: legacy Base64 (+, /, =) or Base64url
-            var payloadBytes = payloadData.Contains('+') || payloadData.Contains('/') || payloadData.Contains('=')
-                ? Convert.FromBase64String(payloadData)
-                : System.Buffers.Text.Base64Url.DecodeFromChars(payloadData);
-            return JsonSerializer.Deserialize<ControlTransactionPayload>(payloadBytes, new JsonSerializerOptions
-            {
-                PropertyNameCaseInsensitive = true
-            });
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to deserialize Control transaction payload for TX {TxId}", transaction.TxId);
-            return null;
-        }
     }
 }

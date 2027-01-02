@@ -103,11 +103,12 @@ public class SystemRegisterSyncVerifierTests : IDisposable
                 RegisterId = registerId,
                 TransactionType = Sorcha.Register.Models.Enums.TransactionType.Control
             },
+            PayloadCount = 1,
             Payloads = new[]
             {
                 new Sorcha.Register.Models.PayloadModel
                 {
-                    Data = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("{\"registerId\":\"test\"}")),
+                    Data = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(GenesisPayloadJson)),
                     Hash = "deadbeef",
                     ContentEncoding = "base64url"
                 }
@@ -147,6 +148,84 @@ public class SystemRegisterSyncVerifierTests : IDisposable
     }
 
     [Fact]
+    public async Task VerifyGenesis_AGenesisTransactionWithASecondPayload_ReturnsFalse()
+    {
+        // SEC-016 PR 11d (review F1): a second payload is unbound by the Merkle leaf — refused.
+        var registerId = SystemRegisterConstants.SystemRegisterId;
+        var (verifier, cache) = CreateVerifierWithGenesisAndCache();
+        var docket = StageGenesisTx(cache, registerId, payloads: 2);
+        _cryptoModule.Setup(c => c.VerifyAsync(It.IsAny<byte[]>(), It.IsAny<byte[]>(), It.IsAny<byte>(),
+                It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Sorcha.Cryptography.Enums.CryptoStatus.Success);
+
+        (await verifier.VerifySystemRegisterGenesisAsync(registerId, docket, CancellationToken.None)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task VerifyGenesis_ChecksTheTransactionTheRosterIsReadFrom_NotTheFirstControlLabel()
+    {
+        // A forged roster-bearing tx ahead of the genuine one: the roster would be read from the forged tx, so the
+        // verifier must verify the forged tx (and fail), not the genuine one that happens to carry the label.
+        var registerId = SystemRegisterConstants.SystemRegisterId;
+        var (verifier, cache) = CreateVerifierWithGenesisAndCache();
+        var genuine = StageGenesisTx(cache, registerId, payloads: 1, txId: new string('1', 64));
+        var forged = StageGenesisTx(cache, registerId, payloads: 1, txId: new string('2', 64), signature: "forged",
+            labelAsControl: false);
+        var docket = new CachedDocket
+        {
+            RegisterId = registerId, Version = 0, Data = Array.Empty<byte>(), DocketHash = "h",
+            TransactionIds = [forged.TransactionIds[0], genuine.TransactionIds[0]],
+        };
+        byte[]? verifiedSignature = null;
+        _cryptoModule.Setup(c => c.VerifyAsync(It.IsAny<byte[]>(), It.IsAny<byte[]>(), It.IsAny<byte>(),
+                It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+            .Callback((byte[] sig, byte[] _, byte _, byte[] _, CancellationToken _) => verifiedSignature = sig)
+            .ReturnsAsync(Sorcha.Cryptography.Enums.CryptoStatus.Success);
+
+        await verifier.VerifySystemRegisterGenesisAsync(registerId, docket, CancellationToken.None);
+
+        verifiedSignature.Should().Equal(Convert.FromBase64String("forged=="),
+            "the verifier checked the forged transaction — the one the roster would be read from");
+    }
+
+    private static CachedDocket StageGenesisTx(
+        RegisterCache cache, string registerId, int payloads, string? txId = null, string? signature = null,
+        bool labelAsControl = true)
+    {
+        txId ??= new string('0', 64);
+        var payload = new Sorcha.Register.Models.PayloadModel
+        {
+            Data = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(GenesisPayloadJson)),
+            Hash = "deadbeef",
+        };
+        var tx = new Sorcha.Register.Models.TransactionModel
+        {
+            RegisterId = registerId,
+            TxId = txId,
+            Signature = signature ?? "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            MetaData = new Sorcha.Register.Models.TransactionMetaData
+            {
+                RegisterId = registerId,
+                TransactionType = labelAsControl
+                    ? Sorcha.Register.Models.Enums.TransactionType.Control
+                    : Sorcha.Register.Models.Enums.TransactionType.Action,
+            },
+            PayloadCount = (ulong)payloads,
+            Payloads = Enumerable.Repeat(payload, payloads).ToArray(),
+        };
+        cache.GetOrCreate(registerId).AddOrUpdateTransaction(new CachedTransaction
+        {
+            RegisterId = registerId,
+            TransactionId = txId,
+            Data = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(tx, Sorcha.Register.Models.RegisterSerializationOptions.Canonical),
+        });
+        return new CachedDocket
+        {
+            RegisterId = registerId, Version = 0, Data = Array.Empty<byte>(), DocketHash = "h", TransactionIds = [txId],
+        };
+    }
+
+    [Fact]
     public async Task VerifyGenesis_DocketReferencesUncachedTx_ReturnsFalse()
     {
         // Sync race: docket arrived before transactions did. Don't crash, don't
@@ -169,6 +248,14 @@ public class SystemRegisterSyncVerifierTests : IDisposable
         result.Should().BeFalse();
     }
 
+    /// <summary>
+    /// SEC-016 PR 11d: a genesis control payload that carries a validator roster, in the wrapper shape the embedded
+    /// genesis uses. The verifier now selects the transaction by that content (the one the roster is read from),
+    /// so the old fixture payload <c>{"registerId":"test"}</c> — no roster — no longer names a genesis transaction.
+    /// </summary>
+    private const string GenesisPayloadJson =
+        "{\"version\":1,\"roster\":{\"registerId\":\"test\",\"name\":\"s\",\"attestations\":[],\"validators\":{\"validators\":[{\"validatorId\":\"v\",\"publicKey\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\",\"algorithm\":\"ED25519\",\"derivationContext\":\"sorcha:docket-signing\",\"status\":\"Active\",\"authorizedAt\":\"2026-09-19T00:00:00+00:00\"}],\"requiredSignatures\":1,\"version\":1}}}";
+
     private SystemRegisterSyncVerifier CreateVerifier(string? genesisFile = null)
     {
         var options = Options.Create(new SystemRegisterOptions { GenesisFile = genesisFile });
@@ -187,7 +274,7 @@ public class SystemRegisterSyncVerifierTests : IDisposable
         Array.Fill(publicKey, (byte)0x01);
         var fingerprint = Register.Models.Genesis.GenesisFileLoader.ComputeFingerprint(publicKey);
 
-        var payload = System.Text.Encoding.UTF8.GetBytes("{\"registerId\":\"test\"}");
+        var payload = System.Text.Encoding.UTF8.GetBytes(GenesisPayloadJson);
         var payloadHash = Convert.ToHexString(
             System.Security.Cryptography.SHA256.HashData(payload)).ToLowerInvariant();
 

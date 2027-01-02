@@ -189,6 +189,16 @@ public class ValidationEngine : IValidationEngine
                 return RecordResult(CreateFailureResult(transaction, sw.Elapsed, errors), sw.Elapsed);
             }
 
+            // SEC-016 PR 11d (review F2): a payload that carries a register roster must be a Control transaction.
+            // The Peer's replication gate reads rosters from bound CONTENT (the type label is outside the Merkle
+            // leaf and a relay can rewrite it), while GovernanceRosterService reads Control-typed transactions.
+            // They agree only if no roster-bearing payload is ever sealed under another type.
+            var rosterShapeResult = ValidateRosterShapeIsControl(transaction);
+            if (!rosterShapeResult.IsValid)
+            {
+                errors.AddRange(rosterShapeResult.Errors);
+            }
+
             // Feature 196 (#1591): resolve the administrative exemption decision ONCE, here, and pass
             // it to every rule that used to derive its own answer from an unsigned field. Placed
             // after the fatal structure and payload-hash gates so authority is never resolved for a
@@ -2329,6 +2339,33 @@ public class ValidationEngine : IValidationEngine
         WriteIndented = false,
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
+
+    /// <summary>
+    /// <c>VAL_STRUCT_012</c>: a payload the shared roster rule (<see cref="Sorcha.Register.Models.ValidatorRosterResolution"/>) reads as a
+    /// populated roster must belong to a transaction the ledger will type Control
+    /// (<see cref="DocketRegisterProjection.ResolveTransactionType"/>).
+    /// </summary>
+    private ValidationEngineResult ValidateRosterShapeIsControl(Transaction transaction)
+    {
+        if (transaction.Payload.ValueKind != JsonValueKind.Object
+            || DocketRegisterProjection.ResolveTransactionType(transaction) == Sorcha.Register.Models.Enums.TransactionType.Control)
+        {
+            return ValidationEngineResult.Success(transaction.TransactionId, transaction.RegisterId, TimeSpan.Zero);
+        }
+
+        var payload = Sorcha.Register.Models.ValidatorRosterResolution.TryReadControlPayload(Encoding.UTF8.GetBytes(transaction.Payload.GetRawText()));
+        if (!Sorcha.Register.Models.ValidatorRosterResolution.IsPopulatedRoster(payload))
+        {
+            return ValidationEngineResult.Success(transaction.TransactionId, transaction.RegisterId, TimeSpan.Zero);
+        }
+
+        return CreateFailureResult(transaction, TimeSpan.Zero,
+        [
+            CreateError("VAL_STRUCT_012",
+                "The payload carries a register roster, so the transaction must be a Control transaction",
+                ValidationErrorCategory.Structure, "Payload")
+        ]);
+    }
 
     private ValidationEngineResult ValidatePayloadHash(Transaction transaction)
     {

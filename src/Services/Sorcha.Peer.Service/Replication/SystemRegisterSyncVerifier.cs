@@ -92,8 +92,11 @@ public class SystemRegisterSyncVerifier : ISystemRegisterSyncVerifier
         // Locate the control transaction via the register cache. The docket itself
         // only carries TransactionIds — full transactions are pulled separately and
         // stored in the cache by RegisterReplicationService.
-        var controlTx = GenesisControlTransactionLookup.TryFindControl(
-            registerId, genesisDocket, _registerCache, _logger);
+        // SEC-016 PR 11d (review F1): verify the transaction the roster is READ from — chosen by content with the
+        // shared genesis rule, not by its unsigned type label — and it must carry exactly one payload (a Merkle
+        // leaf commits to Payloads[0] alone; a second payload is unbound).
+        var controlTx = GenesisControlTransactionLookup.TryFindGenesisRosterTransaction(
+            registerId, genesisDocket, _registerCache);
 
         if (controlTx is null)
         {
@@ -104,7 +107,16 @@ public class SystemRegisterSyncVerifier : ISystemRegisterSyncVerifier
             return false;
         }
 
-        var encodedPayload = controlTx.Payloads is { Length: > 0 } ? controlTx.Payloads[0].Data : null;
+        if (controlTx.Payloads is not { Length: 1 } || controlTx.PayloadCount != 1)
+        {
+            _logger.LogWarning(
+                "System register genesis control tx {TxId} for register {RegisterId} carries {Count} payload(s); " +
+                "exactly one is required — rejecting",
+                controlTx.TxId, registerId, controlTx.Payloads?.Length ?? 0);
+            return false;
+        }
+
+        var encodedPayload = controlTx.Payloads[0].Data;
         var encodedSignature = controlTx.Signature;
         if (string.IsNullOrEmpty(encodedPayload) || string.IsNullOrEmpty(encodedSignature))
         {

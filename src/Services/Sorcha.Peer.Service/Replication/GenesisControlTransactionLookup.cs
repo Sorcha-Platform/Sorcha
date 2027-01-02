@@ -94,4 +94,48 @@ internal static class GenesisControlTransactionLookup
 
         return null;
     }
+
+    /// <summary>
+    /// The transaction a genesis docket's roster is read from, by CONTENT, with the shared genesis rule
+    /// (<see cref="ValidatorRosterResolution.GenesisValidators"/>: the first transaction whose <c>Payloads[0]</c>
+    /// carries a validator roster, in either control-payload shape) — never by its unsigned type label. The
+    /// system-register sync verifier must check THIS transaction, or a relay could put a forged roster ahead of
+    /// the genuine, verifiable one (SEC-016 PR 11d, review F1). Null when none is cached.
+    /// </summary>
+    public static TransactionModel? TryFindGenesisRosterTransaction(
+        string registerId, CachedDocket docket, RegisterCache cache)
+    {
+        var entry = cache.Get(registerId);
+        if (entry is null || docket.TransactionIds is not { Count: > 0 })
+            return null;
+
+        foreach (var txId in docket.TransactionIds)
+        {
+            if (entry.GetTransaction(txId)?.Data is not { Length: > 0 } data)
+                continue;
+
+            TransactionModel? tx;
+            try
+            {
+                tx = JsonSerializer.Deserialize<TransactionModel>(data, RegisterSerializationOptions.Canonical);
+            }
+            catch (JsonException)
+            {
+                continue;
+            }
+
+            if (tx?.Payloads is not { Length: > 0 }
+                || ValidatorRosterResolution.DecodePayloadData(tx.Payloads[0].Data) is not { } bytes
+                || ValidatorRosterResolution.GenesisValidators([System.Text.Encoding.UTF8.GetString(bytes)]) is null)
+            {
+                continue;
+            }
+
+            tx.RegisterId = registerId;
+            tx.TxId = txId;
+            return tx;
+        }
+
+        return null;
+    }
 }

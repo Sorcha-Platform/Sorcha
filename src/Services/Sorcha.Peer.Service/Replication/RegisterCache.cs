@@ -129,6 +129,16 @@ public class RegisterCacheEntry
         EvictOldDocketsIfNeeded();
     }
 
+    /// <summary>
+    /// Removes the cached docket at <paramref name="version"/> only if it is the one with
+    /// <paramref name="docketHash"/> — evicting a conflicting docket a relay cached over a finalized height
+    /// (SEC-016 PR 11d, review F4) without racing a legitimate replacement.
+    /// </summary>
+    public bool TryRemoveDocket(long version, string docketHash) =>
+        _dockets.TryGetValue(version, out var cached)
+        && string.Equals(cached.DocketHash, docketHash, StringComparison.OrdinalIgnoreCase)
+        && ((ICollection<KeyValuePair<long, CachedDocket>>)_dockets).Remove(new KeyValuePair<long, CachedDocket>(version, cached));
+
     private void EvictOldTransactionsIfNeeded()
     {
         if (_transactions.Count <= _maxTransactions) return;

@@ -353,6 +353,21 @@ public class RelayMessageHandlerTests : IAsyncDisposable
     }
 
     [Fact]
+    public void DocketsAfter_DropsEveryDocketAtOrBelowTheRequestedHeight()
+    {
+        // SEC-016 PR 11d (review F4): a peer answering with already-held heights would overwrite them in the cache.
+        var dockets = new long[] { 3, 4, 5, 6, 2 }
+            .Select(v => new Sorcha.Peer.Service.Communication.Models.DocketEntry
+            {
+                Version = v, Data = [], DocketHash = $"h{v}", PreviousHash = "p",
+            })
+            .ToList();
+
+        RelayMessageHandler.DocketsAfter(dockets, fromDocketVersion: 4).Select(d => d.Version).Should().Equal(5, 6);
+        RelayMessageHandler.DocketsAfter(dockets, fromDocketVersion: -1).Should().HaveCount(5);
+    }
+
+    [Fact]
     public async Task HandleAsync_UnknownMessageType_DoesNotThrow()
     {
         var message = new PeerMessage
