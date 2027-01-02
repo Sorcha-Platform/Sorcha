@@ -85,6 +85,7 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
     private IMongoClient _client = null!;
     private readonly Dictionary<string, TransactionModel> _sealedOnEveryNode = new();
     private bool _cDown;
+    private string[] _peerIds = ["validator-a", "validator-b", "validator-c"];
     private Node _a = null!, _b = null!, _c = null!;
     private Keys _user = null!, _member = null!;
 
@@ -272,6 +273,21 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
         (await _c.Sequences.GetSequenceNumberAsync(RegisterId, UserAddress)).Should().Be(1UL);
     }
 
+    [Fact]
+    public async Task TwoValidators_Seal()
+    {
+        // Review R2: the tally left the proposer out of the numerator but in the denominator, so a two-validator
+        // network could never seal (1/2 is not > 0.51). The roster here holds A and B only.
+        _peerIds = ["validator-a", "validator-b"];
+        _sealedRoster = RosterOf(_a, _b);
+        var tx = await UserTxAsync(sequence: 1);
+        Accepted(await _a.Engine.ValidateTransactionAsync(tx));
+
+        var round = await _a.Consensus.AchieveConsensusAsync(await DocketAsync(5, tx));
+
+        round.Achieved.Should().BeTrue(Reasons(round));
+    }
+
     /// <summary>A confirmer that is down: every call fails as unreachable.</summary>
     private sealed class UnreachableHandler : HttpMessageHandler
     {
@@ -382,12 +398,9 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
 
         var peer = new Mock<IPeerServiceClient>();
         peer.Setup(p => p.QueryValidatorsAsync(RegisterId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() =>
-            [
-                new Sorcha.ServiceClients.Peer.ValidatorInfo { ValidatorId = "validator-a", GrpcEndpoint = "http://validator-a" },
-                new Sorcha.ServiceClients.Peer.ValidatorInfo { ValidatorId = "validator-b", GrpcEndpoint = "http://validator-b" },
-                new Sorcha.ServiceClients.Peer.ValidatorInfo { ValidatorId = "validator-c", GrpcEndpoint = "http://validator-c" },
-            ]);
+            .ReturnsAsync(() => _peerIds
+                .Select(p => new Sorcha.ServiceClients.Peer.ValidatorInfo { ValidatorId = p, GrpcEndpoint = $"http://{p}" })
+                .ToList());
 
         var host = new Mock<IHostEnvironment>();
         host.Setup(h => h.EnvironmentName).Returns(Environments.Production);
@@ -431,6 +444,13 @@ public sealed class MultiValidatorConsensusTests : IAsyncLifetime
     }
 
     private AdminRoster Roster() => RosterRecord();
+
+    private AdminRoster RosterOf(params Node[] nodes)
+    {
+        var roster = RosterRecord();
+        roster.ControlRecord.Validators!.Validators = [.. nodes.Select(DocketSigner)];
+        return roster;
+    }
 
     private AdminRoster RosterRecord() => new()
     {
