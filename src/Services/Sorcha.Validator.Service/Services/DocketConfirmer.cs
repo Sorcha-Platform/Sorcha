@@ -5,7 +5,10 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
 using Microsoft.Extensions.Options;
+using Sorcha.Cryptography.Interfaces;
 using Sorcha.Cryptography.Utilities;
+using Sorcha.Register.Core.Services;
+using Sorcha.Validator.Core.Validators;
 using Sorcha.Validator.Service.Configuration;
 using Sorcha.Validator.Service.Models;
 using Sorcha.Validator.Service.Services.Interfaces;
@@ -29,6 +32,8 @@ public class DocketConfirmer : IDocketConfirmer
     private readonly MerkleTree _merkleTree;
     private readonly DocketHasher _docketHasher;
     private readonly ILogger<DocketConfirmer> _logger;
+    private readonly ConsensusSignatureVerifier _signatureVerifier;
+    private readonly DocketSigningRoster _roster;
 
     // Statistics
     private long _totalConfirmations;
@@ -45,7 +50,9 @@ public class DocketConfirmer : IDocketConfirmer
         IBadActorDetector badActorDetector,
         MerkleTree merkleTree,
         DocketHasher docketHasher,
-        ILogger<DocketConfirmer> logger)
+        ILogger<DocketConfirmer> logger,
+        ICryptoModule cryptoModule,
+        IGovernanceRosterService rosterService)
     {
         _config = config?.Value ?? throw new ArgumentNullException(nameof(config));
         _validationEngine = validationEngine ?? throw new ArgumentNullException(nameof(validationEngine));
@@ -56,6 +63,9 @@ public class DocketConfirmer : IDocketConfirmer
         _merkleTree = merkleTree ?? throw new ArgumentNullException(nameof(merkleTree));
         _docketHasher = docketHasher ?? throw new ArgumentNullException(nameof(docketHasher));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _signatureVerifier = new ConsensusSignatureVerifier(
+            cryptoModule ?? throw new ArgumentNullException(nameof(cryptoModule)));
+        _roster = new DocketSigningRoster(rosterService ?? throw new ArgumentNullException(nameof(rosterService)));
     }
 
     /// <inheritdoc/>
@@ -338,23 +348,18 @@ public class DocketConfirmer : IDocketConfirmer
     {
         try
         {
-            // Get the docket hash that should have been signed
-            var docketHashBytes = Encoding.UTF8.GetBytes(docket.DocketHash);
-
-            // Parse algorithm
-            if (!Enum.TryParse<WalletAlgorithm>(initiatorSignature.Algorithm, true, out var algorithm))
-            {
-                return CreateRejection(DocketRejectionReason.InvalidInitiatorSignature,
-                    $"Unknown signature algorithm: {initiatorSignature.Algorithm}");
-            }
-
-            // Verify signature
-            var isValid = await _walletService.VerifySignatureAsync(
-                initiatorSignature.SignatureValue,
-                docketHashBytes,
+            // SEC-016 PR 11a: the same local, roster-checked verification ConsensusEngine applies. This
+            // used to hand UTF8.GetBytes(hex docket hash) — 64 bytes — to a verifier that requires 32 and
+            // threw, and parse the label into an enum whose values are not WalletNetworks bytes.
+            var roster = await _roster.ResolveAsync(docket, ct);
+            var check = await _signatureVerifier.VerifyAsync(
+                initiatorSignature.Algorithm,
                 initiatorSignature.PublicKey,
-                algorithm,
+                initiatorSignature.SignatureValue,
+                ConsensusSignatureVerifier.DocketDigest(docket.DocketHash),
+                roster,
                 ct);
+            var isValid = check.IsValid;
 
             if (!isValid)
             {
@@ -367,10 +372,10 @@ public class DocketConfirmer : IDocketConfirmer
                     docket.ProposerValidatorId,
                     docket.DocketId,
                     DocketRejectionReason.InvalidInitiatorSignature,
-                    "Signature verification failed");
+                    $"{check.Verdict}: {check.Reason}");
 
                 return CreateRejection(DocketRejectionReason.InvalidInitiatorSignature,
-                    "Initiator signature verification failed");
+                    $"Initiator signature verification failed: {check.Reason}");
             }
 
             return null;
@@ -549,7 +554,10 @@ public class DocketConfirmer : IDocketConfirmer
 
     private async Task<RegisterSignature> SignDocketAsync(Docket docket, CancellationToken ct)
     {
-        var docketHashBytes = Encoding.UTF8.GetBytes(docket.DocketHash);
+        // The raw 32 bytes of the hex docket hash, as every docket signer signs (SEC-016 PR 11a). This used
+        // to pass UTF8.GetBytes(hex) — 64 bytes — which SignDocketAsync refuses, so nothing was ever confirmed.
+        var docketHashBytes = ConsensusSignatureVerifier.DocketDigest(docket.DocketHash)
+            ?? throw new InvalidOperationException("The docket hash is not 64 hex characters");
         return await _walletService.SignDocketAsync(docketHashBytes, ct);
     }
 

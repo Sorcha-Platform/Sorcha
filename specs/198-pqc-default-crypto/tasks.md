@@ -104,7 +104,16 @@ stored document and enforces `Signatures[0]` ↔ `Signature` agreement (depends 
 | T035 | 10d | Stored-document re-verifier (both shapes; legacy `ws1` by network byte; legacy `ws2` and P-256 `ws1` reported unverifiable); `Signatures[0]` must agree with `Signature` at the Register docket write; direct submit refuses unverifiable signer identity | 🚧 #1829 |
 | T036 | 10e | `validator.proto` `Signature.signed_by` (appended) mapped both ways, so confirming validators see the signer claim. Found: proto `Transaction` carries no sequence number / previous tx id / recipients, so confirmers report `VAL_REPLAY_001` (pre-existing) | 🚧 #1830 |
 
-PRs 11–14 get their rows here when they start.
+PR 11 is a stack, one concern each: **11a** local consensus verification + roster algorithm (based on
+master); **11b** votes and genesis on `sorcha:docket-signing`, Peer proposer enforcement (on 11a);
+**11c** sequence / previous-tx / recipients over gRPC, confirmer sequence semantics, multi-validator test
+(on 11b).
+
+| ID | PR | Task | Status |
+|---|---|---|---|
+| T037 | 11a | `ConsensusSignatureVerifier`: raw docket digest, registry resolve (fail closed), Active `sorcha:docket-signing` roster key, algorithm agreement; `ConsensusEngine` proposer + votes and `DocketConfirmer` routed through it; docket hash + Merkle recomputed; structural fallback removed; `ValidatorRosterEntry.Algorithm` required on read; `WalletIntegrationService` algorithm via registry; second genesis refused | 🚧 #1832 |
+
+PRs 12–14 get their rows here when they start.
 
 ## Phases 4–5
 

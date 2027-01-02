@@ -80,7 +80,9 @@ public class DocketConfirmerTests
             _badActorDetectorMock.Object,
             _merkleTreeMock.Object,
             _docketHasherMock.Object,
-            _loggerMock.Object);
+            _loggerMock.Object,
+            new Sorcha.Cryptography.Core.CryptoModule(),
+            new Mock<Sorcha.Register.Core.Services.IGovernanceRosterService>().Object);
     }
 
     #region Constructor Tests
@@ -98,7 +100,9 @@ public class DocketConfirmerTests
             _badActorDetectorMock.Object,
             _merkleTreeMock.Object,
             _docketHasherMock.Object,
-            _loggerMock.Object);
+            _loggerMock.Object,
+            new Sorcha.Cryptography.Core.CryptoModule(),
+            new Mock<Sorcha.Register.Core.Services.IGovernanceRosterService>().Object);
 
         // Assert
         act.Should().Throw<ArgumentNullException>()
@@ -118,7 +122,9 @@ public class DocketConfirmerTests
             _badActorDetectorMock.Object,
             _merkleTreeMock.Object,
             _docketHasherMock.Object,
-            _loggerMock.Object);
+            _loggerMock.Object,
+            new Sorcha.Cryptography.Core.CryptoModule(),
+            new Mock<Sorcha.Register.Core.Services.IGovernanceRosterService>().Object);
 
         // Assert
         act.Should().Throw<ArgumentNullException>()
@@ -138,7 +144,9 @@ public class DocketConfirmerTests
             _badActorDetectorMock.Object,
             _merkleTreeMock.Object,
             _docketHasherMock.Object,
-            _loggerMock.Object);
+            _loggerMock.Object,
+            new Sorcha.Cryptography.Core.CryptoModule(),
+            new Mock<Sorcha.Register.Core.Services.IGovernanceRosterService>().Object);
 
         // Assert
         act.Should().Throw<ArgumentNullException>()
@@ -158,7 +166,9 @@ public class DocketConfirmerTests
             _badActorDetectorMock.Object,
             _merkleTreeMock.Object,
             _docketHasherMock.Object,
-            _loggerMock.Object);
+            _loggerMock.Object,
+            new Sorcha.Cryptography.Core.CryptoModule(),
+            new Mock<Sorcha.Register.Core.Services.IGovernanceRosterService>().Object);
 
         // Assert
         act.Should().Throw<ArgumentNullException>()
@@ -178,7 +188,9 @@ public class DocketConfirmerTests
             null!,
             _merkleTreeMock.Object,
             _docketHasherMock.Object,
-            _loggerMock.Object);
+            _loggerMock.Object,
+            new Sorcha.Cryptography.Core.CryptoModule(),
+            new Mock<Sorcha.Register.Core.Services.IGovernanceRosterService>().Object);
 
         // Assert
         act.Should().Throw<ArgumentNullException>()

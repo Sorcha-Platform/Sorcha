@@ -16,6 +16,11 @@ using Sorcha.Validator.Service.Services.Interfaces;
 using RegisterModels = Sorcha.Register.Models;
 using ValidatorInfo = Sorcha.ServiceClients.Peer.ValidatorInfo;
 using Sorcha.Register.Models;
+using Sorcha.Register.Core.Services;
+using Sorcha.Cryptography.Core;
+using Sorcha.Cryptography.Enums;
+using Sorcha.Cryptography.Utilities;
+using Sorcha.Wallet.Contracts.Constants;
 
 namespace Sorcha.Validator.Service.Tests.Services;
 
@@ -36,6 +41,17 @@ public class ConsensusEngineTests
     private readonly ConsensusConfiguration _consensusConfig;
     private readonly ValidatorConfiguration _validatorConfig;
     private readonly ConsensusEngine _engine;
+
+    // SEC-016 PR 11a: real cryptography, a real docket hash and Merkle root, and a real roster. The
+    // proposer signature is verified locally now, so a fixture docket must be one a validator could
+    // actually have produced — the old fixture used literal strings ("docket-hash-5") that only a
+    // mocked Wallet /verify could pass.
+    private readonly CryptoModule _crypto = new();
+    private readonly DocketHasher _docketHasher = new(new HashProvider());
+    private readonly MerkleTree _merkleTree = new(new HashProvider());
+    private readonly Mock<IGovernanceRosterService> _mockRosterService = new();
+    private readonly byte[] _proposerPublicKey;
+    private readonly byte[] _proposerPrivateKey;
 
     public ConsensusEngineTests()
     {
@@ -62,18 +78,65 @@ public class ConsensusEngineTests
             SystemWalletAddress = "system-wallet-self"
         };
 
-        _engine = new ConsensusEngine(
-            _mockPeerClient.Object,
-            _mockWalletClient.Object,
-            _mockRegisterClient.Object,
-            _mockTransactionValidator.Object,
-            _mockValidationEngine.Object,
-            _mockValidatorRegistry.Object,
-            Options.Create(_consensusConfig),
-            Options.Create(_validatorConfig),
-            _mockHostEnvironment.Object,
-            _mockLogger.Object);
+        var keys = _crypto.GenerateKeySetAsync(WalletNetworks.ED25519).GetAwaiter().GetResult().Value!;
+        _proposerPublicKey = keys.PublicKey.Key!;
+        _proposerPrivateKey = keys.PrivateKey.Key!;
+        _mockRosterService
+            .Setup(r => r.GetCurrentRosterAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string registerId, CancellationToken _) => new AdminRoster
+            {
+                RegisterId = registerId,
+                ControlRecord = new RegisterControlRecord
+                {
+                    Validators = new ValidatorRoster
+                    {
+                        Validators =
+                        [
+                            new ValidatorRosterEntry
+                            {
+                                ValidatorId = "ws1-proposer",
+                                PublicKey = Convert.ToBase64String(_proposerPublicKey),
+                                Algorithm = SignatureAlgorithm.ED25519,
+                                DerivationContext = SorchaDerivationPaths.DocketSigning,
+                                Status = ValidatorKeyStatus.Active,
+                                AuthorizedAt = DateTimeOffset.UtcNow,
+                            },
+                            // SEC-016 PR 11a review (R2): consensus is now counted against the roster's
+                            // docket signers, with the proposer's own signature as one approval. A second
+                            // signer keeps these tests' intent — with no confirmer reachable in a unit test,
+                            // the proposer alone is exactly half, which is not a majority.
+                            new ValidatorRosterEntry
+                            {
+                                ValidatorId = "ws1-confirmer",
+                                PublicKey = Convert.ToBase64String(new byte[32]),
+                                Algorithm = SignatureAlgorithm.ED25519,
+                                DerivationContext = SorchaDerivationPaths.DocketSigning,
+                                Status = ValidatorKeyStatus.Active,
+                                AuthorizedAt = DateTimeOffset.UtcNow,
+                            }
+                        ],
+                    },
+                },
+            });
+
+        _engine = NewEngine();
     }
+
+    private ConsensusEngine NewEngine() => new(
+        _mockPeerClient.Object,
+        _mockWalletClient.Object,
+        _mockRegisterClient.Object,
+        _mockTransactionValidator.Object,
+        _mockValidationEngine.Object,
+        _mockValidatorRegistry.Object,
+        Options.Create(_consensusConfig),
+        Options.Create(_validatorConfig),
+        _mockHostEnvironment.Object,
+        _mockLogger.Object,
+        _crypto,
+        _mockRosterService.Object,
+        _docketHasher,
+        _merkleTree);
 
     #region Constructor Tests
 
@@ -91,7 +154,11 @@ public class ConsensusEngineTests
             Options.Create(_consensusConfig),
             Options.Create(_validatorConfig),
             _mockHostEnvironment.Object,
-            _mockLogger.Object));
+            _mockLogger.Object,
+            _crypto,
+            _mockRosterService.Object,
+            _docketHasher,
+            _merkleTree));
 
         exception.ParamName.Should().Be("peerClient");
     }
@@ -110,7 +177,11 @@ public class ConsensusEngineTests
             Options.Create(_consensusConfig),
             Options.Create(_validatorConfig),
             _mockHostEnvironment.Object,
-            _mockLogger.Object));
+            _mockLogger.Object,
+            _crypto,
+            _mockRosterService.Object,
+            _docketHasher,
+            _merkleTree));
 
         exception.ParamName.Should().Be("walletClient");
     }
@@ -264,7 +335,11 @@ public class ConsensusEngineTests
             Options.Create(config),
             Options.Create(_validatorConfig),
             _mockHostEnvironment.Object,
-            _mockLogger.Object);
+            _mockLogger.Object,
+            _crypto,
+            _mockRosterService.Object,
+            _docketHasher,
+            _merkleTree);
 
         var docket = CreateTestDocket("register-1", 5);
 
@@ -482,15 +557,9 @@ public class ConsensusEngineTests
             .Setup(r => r.ReadDocketAsync(docket.RegisterId, docket.DocketNumber - 1, It.IsAny<CancellationToken>()))
             .ReturnsAsync(previousDocket);
 
-        // Invalid proposer signature (use It.IsAny<string>() since actual implementation converts byte[] to Base64)
-        _mockWalletClient
-            .Setup(w => w.VerifySignatureAsync(
-                It.IsAny<string>(),
-                It.IsAny<string>(),
-                It.IsAny<string>(),
-                It.IsAny<string>(),
-                It.IsAny<CancellationToken>()))
-            .ReturnsAsync(false);
+        // Invalid proposer signature: a real signature with one byte flipped. (Before SEC-016 PR 11a this
+        // mocked Wallet /verify to return false; verification is local now.)
+        docket.ProposerSignature.SignatureValue[0] ^= 0xFF;
 
         // Act
         var vote = await _engine.ValidateAndVoteAsync(docket);
@@ -622,9 +691,10 @@ public class ConsensusEngineTests
 
         SetupWalletForVoting();
 
-        _mockWalletClient
-            .Setup(w => w.VerifySignatureAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("Wallet service error"));
+        // The roster read throws (it replaced the Wallet /verify call as the first dependency reached).
+        _mockRosterService
+            .Setup(r => r.GetCurrentRosterAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Register unavailable"));
 
         // Act
         var vote = await _engine.ValidateAndVoteAsync(docket);
@@ -643,6 +713,7 @@ public class ConsensusEngineTests
     /// </summary>
     private Docket CreateTestDocket(string registerId, long docketNumber)
     {
+        var createdAt = DateTimeOffset.UtcNow;
         var transactions = new List<Transaction>
         {
             new Transaction
@@ -663,30 +734,38 @@ public class ConsensusEngineTests
                         SignedAt = DateTimeOffset.UtcNow
                     }
                 },
-                CreatedAt = DateTimeOffset.UtcNow,
+                CreatedAt = createdAt,
                 Priority = TransactionPriority.Normal
             }
         };
+
+        var previousHash = docketNumber > 0 ? $"prev-hash-{docketNumber - 1}" : null;
+        var merkleRoot = _merkleTree.ComputeMerkleRoot(transactions
+            .Select(t => _docketHasher.ComputeTransactionHash(t.TransactionId, t.PayloadHash, t.CreatedAt))
+            .ToList());
+        var docketHash = _docketHasher.ComputeDocketHash(registerId, docketNumber, previousHash, merkleRoot, createdAt);
+        var signature = _crypto.SignAsync(Convert.FromHexString(docketHash), (byte)WalletNetworks.ED25519, _proposerPrivateKey)
+            .GetAwaiter().GetResult().Value!;
 
         return new Docket
         {
             DocketId = $"docket-{docketNumber}",
             RegisterId = registerId,
             DocketNumber = docketNumber,
-            PreviousHash = docketNumber > 0 ? $"prev-hash-{docketNumber - 1}" : null,
-            DocketHash = $"docket-hash-{docketNumber}",
-            CreatedAt = DateTimeOffset.UtcNow,
+            PreviousHash = previousHash,
+            DocketHash = docketHash,
+            CreatedAt = createdAt,
             Transactions = transactions,
             Status = DocketStatus.Proposed,
             ProposerValidatorId = "validator-proposer",
             ProposerSignature = new RegisterSignature
             {
-                PublicKey = System.Text.Encoding.UTF8.GetBytes("proposer-key"),
-                SignatureValue = System.Text.Encoding.UTF8.GetBytes("proposer-sig"),
+                PublicKey = _proposerPublicKey,
+                SignatureValue = signature,
                 Algorithm = "ED25519",
-                SignedAt = DateTimeOffset.UtcNow
+                SignedAt = createdAt
             },
-            MerkleRoot = "merkle-root"
+            MerkleRoot = merkleRoot
         };
     }
 

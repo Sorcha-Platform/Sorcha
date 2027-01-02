@@ -8,6 +8,7 @@ using Polly;
 using Polly.Retry;
 using Sorcha.Cryptography.Enums;
 using Sorcha.Cryptography.Interfaces;
+using Sorcha.Cryptography.Utilities;
 using Sorcha.Validator.Service.Configuration;
 using Sorcha.Validator.Service.Models;
 using Sorcha.Wallet.Service.Protos;
@@ -181,7 +182,7 @@ public class WalletIntegrationService : IWalletIntegrationService, IDisposable
         // Sign locally using Sorcha.Cryptography (FR-017)
         var signResult = await _cryptoModule.SignAsync(
             hash: docketHash,
-            network: (byte)wallet.Algorithm,
+            network: ToNetwork(wallet.Algorithm),
             privateKey: derivedKey,
             cancellationToken: ct);
 
@@ -229,7 +230,7 @@ public class WalletIntegrationService : IWalletIntegrationService, IDisposable
         // Sign locally using Sorcha.Cryptography (FR-017)
         var signResult = await _cryptoModule.SignAsync(
             hash: voteHash,
-            network: (byte)wallet.Algorithm,
+            network: ToNetwork(wallet.Algorithm),
             privateKey: derivedKey,
             cancellationToken: ct);
 
@@ -280,7 +281,7 @@ public class WalletIntegrationService : IWalletIntegrationService, IDisposable
         var verifyStatus = await _cryptoModule.VerifyAsync(
             signature: signature,
             hash: hash,
-            network: (byte)algorithm,
+            network: ToNetwork(algorithm),
             publicKey: publicKey,
             cancellationToken: ct);
 
@@ -398,6 +399,19 @@ public class WalletIntegrationService : IWalletIntegrationService, IDisposable
     }
 
     /// <summary>
+    /// The <see cref="Sorcha.Cryptography.Enums.WalletNetworks"/> byte for this service's algorithm enum, via
+    /// the registry (SEC-016 PR 11a).
+    /// </summary>
+    /// <remarks>
+    /// This enum's values are NOT <c>WalletNetworks</c> bytes — <c>ED25519 = 1</c> here, while in
+    /// <c>WalletNetworks</c> <c>1</c> is <c>NISTP256</c> and Ed25519 is <c>0x00</c>. The sign and verify paths
+    /// used to cast one straight to the other, so an Ed25519 wallet was handed to the P-256 provider. The name
+    /// is resolved instead; an unknown one throws (fail closed).
+    /// </remarks>
+    internal static byte ToNetwork(Models.WalletAlgorithm algorithm) =>
+        (byte)AlgorithmRegistry.Resolve(algorithm.ToString()).Network;
+
+    /// <summary>
     /// Maps proto WalletAlgorithm enum to domain WalletAlgorithm enum.
     /// </summary>
     private static Models.WalletAlgorithm MapProtoAlgorithm(Wallet.Service.Protos.WalletAlgorithm protoAlgorithm)
@@ -407,11 +421,10 @@ public class WalletIntegrationService : IWalletIntegrationService, IDisposable
             Wallet.Service.Protos.WalletAlgorithm.Ed25519 => Models.WalletAlgorithm.ED25519,
             Wallet.Service.Protos.WalletAlgorithm.Nistp256 => Models.WalletAlgorithm.NISTP256,
             Wallet.Service.Protos.WalletAlgorithm.Rsa4096 => Models.WalletAlgorithm.RSA4096,
-            // SEC-016 PR 10: the proto now carries the post-quantum values, but this validator-local
-            // enum is cast straight to a WalletNetworks byte by the local sign/verify paths above, and
-            // its values do not line up with WalletNetworks (ED25519 = 1 here, 0x00 there). Extending
-            // the cast would mis-route PQC keys too, so refuse explicitly; local signing moves to the
-            // registry with consensus verification (SEC-016 PR 11).
+            // SEC-016: the proto carries the post-quantum values, but this validator-local enum has no
+            // members for them. The sign/verify paths now resolve through the registry (ToNetwork), so
+            // the old cast is gone; PQC still refuses explicitly here until the enum or the signing path
+            // stops needing it (SEC-016 PR 11b).
             Wallet.Service.Protos.WalletAlgorithm.MlDsa65
                 or Wallet.Service.Protos.WalletAlgorithm.SlhDsa128S
                 or Wallet.Service.Protos.WalletAlgorithm.SlhDsa192S => throw new NotSupportedException(
